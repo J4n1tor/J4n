@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # b <cargo args…> — cargo behind a memory cap, for a small machine. A proxy is the caller's: set https_proxy (or
 # HTTPS_PROXY) and it is passed on; unset, there is none. For a hermetic run use scripts/t.
+# Like scripts/t it waits while swap is high and for the machine's build slot (scripts/cap.sh).
 set -uo pipefail
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2
 used=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 [ "${used:-0}" -ge 90 ] && echo "b: / is ${used}% full — clear target/debug/incremental first" >&2
-if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true >/dev/null 2>&1; then
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/cap.sh" || exit 2
+cap_probe 5G 1G
+swap_wait b
+take_slot b "$HOME"
+if [ "${#CAP[@]}" -gt 0 ]; then
   pass=(-E CARGO_PROFILE_DEV_DEBUG -E CARGO_BUILD_JOBS)
   for v in https_proxy HTTPS_PROXY; do [ -n "${!v:-}" ] && pass+=(-E "$v"); done
-  exec systemd-run --user --scope -q -p MemoryMax=5G "${pass[@]}" cargo "$@"
+  "${CAP[@]}" "${pass[@]}" cargo "$@" 9>&-
+  exit $?
 fi
 echo "b: no systemd user manager, running without the 5G cap" >&2
-exec cargo "$@"
+cargo "$@" 9>&-

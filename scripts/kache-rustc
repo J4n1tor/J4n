@@ -1,0 +1,6 @@
+#!/bin/sh
+# kache-rustc — the RUSTC_WRAPPER scripts/t sets when kache is installed.
+# kache writes its log, and a daemon it starts keeps its state, in its default cache folder, which follows
+# XDG_CACHE_HOME; the run's HOME is an empty folder that must stay empty, so that folder is the real one here.
+[ -n "${J4N_T_KACHE_BIN:-}" ] && [ -n "${KACHE_CACHE_DIR:-}" ] || { echo "kache-rustc: only scripts/t runs this" >&2; exit 2; }
+XDG_CACHE_HOME="${KACHE_CACHE_DIR%/*}" exec "$J4N_T_KACHE_BIN" "$@"

@@ -29,6 +29,9 @@ mkdir -p "$HOME/.cache" && SCRATCH="$(mktemp -d "$HOME/.cache/j4n-selftest.XXXXX
 trap 'chmod -R u+rwX "$SCRATCH" 2>/dev/null; rm -rf "$SCRATCH"' EXIT
 export J4N_T_ROOT="$SCRATCH/runs"
 mkdir "$J4N_T_ROOT" "$SCRATCH/nosd" "$SCRATCH/nocap-cargo"
+# the real kache config, named before XDG_CONFIG_HOME becomes a canary: the runs, and a kache daemon one of them
+# starts, must read the same file as every other run
+export KACHE_CONFIG="${KACHE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/kache/config.toml}"
 for name in "${CANARIES[@]}"; do export "$name=/j4n-selftest-canary"; done
 
 # A CARGO_HOME whose bin/ holds the real toolchain (every entry of the real bin/ but the agent CLIs, whatever is
@@ -109,7 +112,7 @@ ok "no run directory, no run: exit $rc, and cargo never started"
 run "$T" test "${MANIFEST[@]}" --test hermetic -- --exact leaves_a_read_only_directory_in_tmpdir
 [ "$rc" -eq 0 ] && grep -q "test result: ok. 1 passed" <<<"$out" ||
   fail "the read-only directory test does not pass under the runner (exit $rc)"
-out="$(ls -A "$J4N_T_ROOT")"
+out="$(ls -A "$J4N_T_ROOT" | grep -v '^j4n-t-cargo-')"   # the fixed cargo mirror stays by design
 [ -z "$out" ] || fail "a read-only directory left in TMPDIR keeps the run directory"
 ok "a read-only directory left in TMPDIR does not keep the run directory"
 
@@ -143,6 +146,6 @@ run "$GATE/scripts/check.sh"
   fail "the gate does not pass when every stage passes and no pack test exists (exit $rc)"
 ok "the gate fails on a pack test file, names no step for the runner, and passes without one"
 
-out="$(ls -A "$J4N_T_ROOT")"
+out="$(ls -A "$J4N_T_ROOT" | grep -v '^j4n-t-cargo-')"   # the fixed cargo mirror stays by design
 [ -z "$out" ] || fail "the runs left a run directory behind"
 ok "no run directory left behind"

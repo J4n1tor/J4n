@@ -11,7 +11,8 @@
 #
 # What it does, stopping at the first problem:
 #   1. this checkout is on main with no uncommitted changes in tracked files;
-#   2. works out the next version; if it differs from Cargo.toml, writes it into Cargo.toml and Cargo.lock and commits;
+#   2. works out the next version; if it differs from Cargo.toml, writes it into Cargo.toml, Cargo.lock and the golden
+#      screens (which show it) and commits;
 #   3. tags the private commit `release/vX.Y.Z` (a local tag; this repository has no remote);
 #   4. exports the public tree (export.sh: leak scans before and after) with the message "J4n vX.Y.Z";
 #   5. tags the public commit vX.Y.Z;
@@ -69,8 +70,27 @@ fi
 
 if [ "$next" != "$current" ]; then
   python3 -I - "$current" "$next" <<'EOF'
-import re, sys
+import glob, re, sys
 old, new = sys.argv[1], sys.argv[2]
+# The golden screens show `j4n <version>` at the right end of the tab bar (a bare `<version>` at the end of the row when
+# an overlay covers the rest), so the bump rewrites them in the same commit (the commit made here gets no gate of its
+# own). A version in the middle of a row is a pack's own version and stays. A version of another width moves that
+# text: ship.sh stops and says how to bump by hand and bless instead.
+shown = re.compile(rf"(?m)j4n {re.escape(old)}|(?<= ){re.escape(old)}(?=[ \t]*$)")
+goldens = {}
+for p in glob.glob("crates/*/tests/**/*.txt", recursive=True):
+    with open(p, encoding="utf-8") as f:
+        s = f.read()
+    t = shown.sub(lambda m: m.group(0).replace(old, new), s)
+    if t != s:
+        goldens[p] = t
+if goldens and len(new) != len(old):
+    sys.exit(f"ship: {len(goldens)} golden screens show j4n {old}, and {new} is not as wide, so the bump would move the "
+             f"tab bar. Set version = \"{new}\" in Cargo.toml (and the j4n crates in Cargo.lock), bless the screens with "
+             f"J4N_BLESS=1, gate and commit; ship.sh then ships the version Cargo.toml holds")
+for p, t in goldens.items():
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(t)
 with open("Cargo.toml") as f:
     s = f.read()
 s, n = re.subn(rf'(?m)^version = "{re.escape(old)}"$', f'version = "{new}"', s, count=1)
@@ -84,9 +104,9 @@ s, n = re.subn(rf'(name = "j4n[^"]*"\n)version = "{re.escape(old)}"\n(?!source)'
 assert n > 0, "Cargo.lock: no workspace crate found"
 with open("Cargo.lock", "w") as f:
     f.write(s)
-print(f"ship: version {old} -> {new} in Cargo.toml and {n} Cargo.lock entries")
+print(f"ship: version {old} -> {new} in Cargo.toml, {n} Cargo.lock entries and {len(goldens)} golden screens")
 EOF
-  git add Cargo.toml Cargo.lock
+  git add -u Cargo.toml Cargo.lock crates   # -u: tracked files only, never something new lying in crates/
   git commit -q -m "J4n: version $next
 
 Models-used: none (scripts/release/ship.sh)"

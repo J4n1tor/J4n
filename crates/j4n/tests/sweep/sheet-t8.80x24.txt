@@ -1,5 +1,5 @@
         ╭─ keys · Features ────────────────────────────────────────────╮
- 󰍩 Chat │                                                              │ 0.1.0
+ 󰍩 Chat │                                                              │ 0.1.1
  ───────│ ⏎        change    Change the row: a switch flips, words     │───────
 Features│                    open their picker.                        │
 ━━━━━━━━│ space    flip      Flip the switch, or take the next of its  │────────

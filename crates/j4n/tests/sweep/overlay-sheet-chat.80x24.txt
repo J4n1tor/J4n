@@ -1,5 +1,5 @@
         ╭─ keys · Chat ────────────────────────────────────────────────╮
- 󰍩 Chat │                                                              │ 0.1.0
+ 󰍩 Chat │                                                              │ 0.1.1
  ━━━━━━─│ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │───────
         │                    Option as Meta or Alt.                    │
         │ ⏎        send      Send the line.                            │
