@@ -193,13 +193,16 @@ fn a_draft_that_is_wrong_is_sent_back_with_what_is_wrong_and_one_that_names_anot
     op.until("the leave to try it a few ways", |s| asked(s) && flat(s).contains("a few ways"));
     op.press(vec![alt('y')]);
     // each lane that folded says its last words under its head, so the flow's own lane, the first, is above the screen when it ends: the end is
-    // read from the Log, and the ledger row under the lanes says the flow failed
+    // read from the Log, and so is that the flow failed
     let end = Instant::now() + crate::support::PATIENCE;
     while !world.front.log().read(0).any(|e| e.data.to_string().contains("still not right")) {
         assert!(Instant::now() < end, "never saw the end of the flow: {}", op.look());
         std::thread::sleep(Duration::from_millis(20));
     }
-    let s = op.until("the end", |s| s.contains("needs you: t1"));
+    crate::screen_drive::wait_idle(&world);
+    let flow = world.front.tasks().book().get("t1").unwrap_or_else(|| panic!("no t1: {}", op.look()));
+    assert!(flow.state.is_terminal() && !matches!(flow.state, j4n_core::task::State::Done { ok: true }), "{:?}", flow.state);
+    let s = op.until("the end", |s| flat(s).contains("runs that program and no other"));
     // the concern names the program by its path, so where its words wrap depends on how long the path is
     assert!(flat(&s).contains("runs that program and no other"), "{s}");
     assert!(!s.contains("once, to see"), "the canary never ran: {s}");

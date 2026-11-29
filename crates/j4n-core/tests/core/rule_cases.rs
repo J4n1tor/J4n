@@ -324,6 +324,21 @@ fn a_limit_can_be_per_thread_or_for_all_and_can_look_back_only_so_far() {
 }
 
 #[test]
+fn a_limit_with_a_key_counts_each_value_of_it_on_its_own_and_a_bare_key_is_no_taint() {
+    // the key is counted, never said: what a doer wrote may be in it bare
+    let r = rules(&rule("then = \"notice\"\ntext = \"x\"\nlimit = { key = \"{ev.data.file}\", max = 1 }"));
+    let (w, mut st) = (World::new(), State::default());
+    let fired = |st: &mut State, seq: u64, task: &str, file: &str| w.react(&r, st, &settled(seq, task, json!({ "file": file })), seq).len();
+    assert_eq!((fired(&mut st, 1, "t1", "a.rs"), fired(&mut st, 2, "t1", "a.rs"), fired(&mut st, 3, "t1", "b.rs"), fired(&mut st, 4, "t1", "b.rs")), (1, 0, 1, 0), "once for each file");
+    assert_eq!(fired(&mut st, 5, "t2", "a.rs"), 1, "and still inside the task");
+    let kept = w.react(&r, &mut State::default(), &settled(6, "t3", json!({ "file": "c.rs" })), 6);
+    assert_eq!(kept[0].key.as_deref(), Some("c.rs"), "what was counted goes with the action, for the notice to keep");
+    let bare = refused(&rule_on("run.notice", "then = \"notice\"\ntext = \"{ev.data.key}\""));
+    assert!(bare.contains("bare: ev.data.key"), "a notice's key holds what a doer wrote, so it is said only quoted: {bare}");
+    assert!(refused(&rule("then = \"notice\"\ntext = \"x\"\nlimit = { key = \"{nope.x}\", max = 1 }")).contains("limit.key"));
+}
+
+#[test]
 fn a_cooldown_is_a_least_time_between_two_sayings() {
     let r = rules(&rule("then = \"notice\"\ntext = \"x\"\ncooldown = \"10s\""));
     let (w, mut st) = (World::new(), State::default());

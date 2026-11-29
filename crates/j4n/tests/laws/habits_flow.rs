@@ -303,3 +303,103 @@ fn what_a_doer_wrote_reaches_a_row_only_as_a_quoted_line() {
     assert_eq!(found.len(), 1, "{}", dump(&w));
     assert!(!found[0].contains('\n') && found[0].contains("\\\"and\\\""), "{:?}", found[0]);
 }
+
+#[test]
+fn reads_of_one_file_that_come_in_a_burst_say_it_once_for_each_file() {
+    let d = Dirs::new("habits-burst");
+    let w = rig(&d, "show", &[]);
+    // the doer writes every call before the loop answers the first: the count is read as it is when the rule runs
+    let t = start(&w, "tool read a.py; tool read a.py; tool read a.py; tool read a.py; tool read b.py; tool read b.py; tool read b.py; say done");
+    ended(&w, &t);
+    let said = of(&w, "habit-reread");
+    assert_eq!(said.len(), 2, "one row for each file read three times: {said:?}\n{}", dump(&w));
+    assert!(said.iter().any(|s| s.contains("a.py")) && said.iter().any(|s| s.contains("b.py")), "{said:?}");
+}
+
+#[test]
+fn a_file_said_reread_in_one_task_is_not_said_again_when_a_later_task_reads_it_once() {
+    let d = Dirs::new("habits-reread-tasks");
+    let w = rig(&d, "show", &[]);
+    let t1 = start(&w, "tool read a.py; tool read a.py; tool read a.py; say done");
+    ended(&w, &t1);
+    assert_eq!(of(&w, "habit-reread").len(), 1, "{}", dump(&w));
+    // the count is of the last half hour in every task, so the next task's one read finds it above three: it was said already
+    let t2 = start(&w, "tool read a.py; say done");
+    ended(&w, &t2);
+    assert_ne!(t1, t2);
+    let said = rows(&w).into_iter().filter(|r| r.0 == "habit-reread").collect::<Vec<_>>();
+    assert_eq!(said.len(), 1, "one row for the file in half an hour: {said:?}\n{}", dump(&w));
+}
+
+#[test]
+fn a_file_said_reread_before_a_restart_is_not_said_again_after_it_by_one_read() {
+    let d = Dirs::new("habits-reread-restart");
+    let w = rig(&d, "show", &[]);
+    let t1 = start(&w, "tool read a.py; tool read a.py; tool read a.py; say done");
+    ended(&w, &t1);
+    assert_eq!(of(&w, "habit-reread").len(), 1, "{}", dump(&w));
+    w.close();
+    drop(w);
+    let w = open(&d);
+    let t2 = start(&w, "tool read a.py; say done");
+    ended(&w, &t2);
+    let said = rows(&w).into_iter().filter(|r| r.0 == "habit-reread").collect::<Vec<_>>();
+    assert_eq!(said.len(), 1, "the row said before the restart still counts: {said:?}\n{}", dump(&w));
+}
+
+#[test]
+fn two_rules_that_answer_one_event_are_two_rows_each_listed_and_labelled_on_its_own() {
+    let d = Dirs::new("habits-two");
+    let w = rig(&d, "show", &[]);
+    let t = start(&w, "todo 3; window 0.9; say a");
+    ended(&w, &t);
+    let found = rows(&w);
+    assert_eq!(found.len(), 2, "{}", dump(&w));
+    assert_eq!(found[0].2, found[1].2, "both answer the task's end");
+    let id = format!("h{}", found[0].2);
+    // the page lists both
+    use j4n_core::front::serve::Serve;
+    use j4n_proto::{Down, Up};
+    let mut serve = Serve::new(w.front.clone());
+    let (downs, _) = serve.up(Up::Watch { bind: "view:habits".into() });
+    let page: Vec<_> = downs.iter().filter_map(|d| if let Down::Rows { rows, .. } = d { Some(rows.clone()) } else { None }).flatten().collect();
+    assert_eq!(page.len(), 2, "{page:?}");
+    // the id alone is two rows: it says which to name
+    let both = habit(&w, &format!("keep {id}"));
+    assert!(both.contains("habit-tiny-steps") && both.contains("habit-late-compact") && both.contains("Failed"), "{both}");
+    assert!(labels(&w).is_empty());
+    assert!(habit(&w, &format!("keep {id} habit-tiny-steps")).starts_with(&format!("{id} is kept (habit-tiny-steps)")));
+    // the rule's name without its `habit-` is enough, and the first word on one row leaves the other free
+    assert!(habit(&w, &format!("wrong {id} late-compact")).starts_with(&format!("{id} is wrong (habit-late-compact)")), "{}", dump(&w));
+    assert!(habit(&w, &format!("wrong {id} tiny-steps")).contains("already kept"));
+    assert!(habit(&w, &format!("keep {id} big-output")).contains("there is no habit row"));
+    assert_eq!(labels(&w).len(), 2);
+    let all = habit(&w, "list");
+    assert!(all.contains("habit-tiny-steps · 1 rows · kept 1 · wrong 0") && all.contains("habit-late-compact · 1 rows · kept 0 · wrong 1"), "{all}");
+}
+
+#[test]
+fn a_row_and_its_label_as_the_released_version_wrote_them_still_count_and_still_hold_the_first_word() {
+    let d = Dirs::new("habits-old");
+    {
+        // a Log in the shape the released version wrote: the event, the rule's row naming it as its cause, and the operator's label
+        let w = rig(&d, "off", &[]);
+        let log = w.front.log();
+        let read = log.append(New::of("run.tool_call", Actor::Doer("test".into()), json!({ "name": "read", "detail": "src/a.rs" })).thread("main")).unwrap();
+        log.append(New::of("run.notice", Actor::Rule("habit-reread".into()), json!({ "text": format!("◇ reread · \"src/a.rs\" 3 times, nothing changed · h{}", read.seq), "rule": "habit-reread" })).thread("main").cause(read.seq)).unwrap();
+        log.append(New::of("label", Actor::Operator, json!({ "subject_kind": "habit", "subject": format!("h{}", read.seq), "producer": "habit-reread", "model": "", "point": "", "label": "kept", "weight": 1.0 })).thread("main")).unwrap();
+        log.sync();
+        w.close();
+    }
+    let w = rig(&d, "show", &[]);
+    let id = { w.front.log().sync(); w.front.log().read(0).find(|e| e.kind == "run.tool_call").map(|e| format!("h{}", e.seq)).unwrap() };
+    assert!(habit(&w, "list").contains("habit-reread · 1 rows · kept 1 · wrong 0 · precision 1.00 of 1"), "{}", dump(&w));
+    assert!(habit(&w, &format!("wrong {id}")).contains("already kept"), "{}", dump(&w));
+    assert!(habit(&w, &format!("wrong {id} habit-reread")).contains("already kept"));
+    assert_eq!(labels(&w).len(), 1);
+    use j4n_core::front::serve::Serve;
+    use j4n_proto::{Down, Up};
+    let (downs, _) = Serve::new(w.front.clone()).up(Up::Watch { bind: "view:habits".into() });
+    let page: Vec<_> = downs.iter().filter_map(|d| if let Down::Rows { rows, .. } = d { Some(rows.clone()) } else { None }).flatten().collect();
+    assert!(page.len() == 1 && page[0].cells[0].text == id && page[0].cells[1].text == "habit-reread", "{page:?}");
+}

@@ -25,6 +25,12 @@ fn work_words(work: Option<&Json>) -> String {
     format!("{} ({shown}{more})", w.counts())
 }
 
+/// An event of a pack's own that the chat says as a card (`chat = "card"`, with its `card` text and its `tree` rows): the pack writes it once, and
+/// no `chat.note` repeats it.
+pub(super) fn is_card(ev: &Ev) -> bool {
+    ev.data.get("chat").and_then(Json::as_str) == Some("card")
+}
+
 fn text(ev: &Ev, key: &str) -> String {
     ev.data.get(key).and_then(Json::as_str).unwrap_or_default().to_string()
 }
@@ -199,6 +205,7 @@ impl Chat {
                 (Role::Notice, Tone::Warn, format!("{a} did not pass its cases for {p} ({why}): it does not answer there until it does"))
             }
             "thread.fresh" => (Role::Notice, Tone::Accent, "fresh: the next line chooses again".to_string()),
+            _ if is_card(ev) => (Role::Notice, Tone::Dim, text(ev, "card")),
             _ => return None,
         };
         Some(line(ev, role, tone, body))

@@ -45,10 +45,18 @@ pub const TOOLS: &str = "You are the operator's envoy, with two tools. `charter`
 /// The same for a doer that runs a program of its own: the kit's bridge is its way to the tools.
 pub const TOOLS_CLI: &str = "You are the operator's envoy, with two tools through `j4n py`: `j4n.call('charter', goal='…', paths=['…'], may=['…'], usd=1.0)` drafts what the operator may sign here (you cannot sign or widen it), and `j4n.call('request', charter='k4', text='…')` sends Main the request once a charter is signed in this chat. Tell the operator what you drafted and what Main answers; never answer an approval.";
 
-/// What the envoys remember in memory: the chats that are envoys (read once from the Log) and what was said once.
+/// The same for a doer that runs a program of its own and has no bridge to the tools here (the kit is off, or there is no python3): it is told it has none.
+pub const TOOLS_NONE: &str = "You are the operator's envoy, but here you have no tool to draft a charter or to send Main a request. Talk the work through with the operator, and tell them that what is to be sent to Main is theirs to type there.";
+
+/// What the envoys remember in memory: the chats that are envoys and the chats' opinions with the ones Main decided on (read once from the Log, then kept
+/// as they are written), and what was said once.
 #[derive(Default)]
 pub(super) struct Envoys {
     chats: Option<BTreeSet<String>>,
+    /// The opinions the Log holds, oldest first: only the front writes them, so the one read at the start and what it wrote since are all of them.
+    pub(super) opinions: Vec<super::links::Given>,
+    /// The ids of the opinions a `crew.decided` has taken.
+    pub(super) taken: BTreeSet<String>,
     said: BTreeSet<String>,
     /// The request each charter has waiting for Main's turn to end: `(chat, text, source)`, one for each charter.
     pub(super) queued: std::collections::BTreeMap<String, (String, String, &'static str)>,
@@ -74,7 +82,17 @@ impl Front {
     pub(super) fn envoy_state(&self) -> std::sync::MutexGuard<'_, Envoys> {
         let mut g = self.0.envoys.lock().unwrap_or_else(|e| e.into_inner());
         if g.chats.is_none() {
-            g.chats = Some(self.0.log.read(0).filter(|e| e.kind == "chat.seated" && e.data.get("seat").and_then(Json::as_str) == Some(crate::crew::ENVOY)).filter_map(|e| e.thread).collect());
+            // one read of the Log for all three: a step of Main that asks again reads none
+            let (mut chats, mut opinions, mut taken) = (BTreeSet::new(), Vec::new(), BTreeSet::new());
+            for e in self.0.log.read(0) {
+                match e.kind.as_str() {
+                    "chat.seated" if e.data.get("seat").and_then(Json::as_str) == Some(crate::crew::ENVOY) => chats.extend(e.thread),
+                    "crew.opinion" => opinions.push(super::links::Given::of(&e)),
+                    "crew.decided" => taken.extend(super::links::ids_taken(&e)),
+                    _ => {}
+                }
+            }
+            (g.chats, g.opinions, g.taken) = (Some(chats), opinions, taken);
         }
         g
     }
@@ -359,8 +377,19 @@ impl Front {
     }
 
     /// The line an envoy's doer is told about its tools, on the first line of its session: a model in its contract, a doer with a program of its own after its goal.
-    pub(super) fn envoy_line(&self, thread: &str, in_session: bool, as_model: bool) -> Option<&'static str> {
-        (!in_session && self.is_envoy(thread) && self.envoys_on()).then_some(if as_model { TOOLS } else { TOOLS_CLI })
+    /// A program reaches the tools only through the bridge the start gave it (the doers the post's tools are offered to); one with none is told so, and so is the
+    /// operator, once in the chat, so that a charter that never comes is not a silence.
+    pub(super) fn envoy_line(&self, thread: &str, doer: &str, in_session: bool, as_model: bool) -> Option<&'static str> {
+        if in_session || !self.is_envoy(thread) || !self.envoys_on() {
+            return None;
+        }
+        if as_model || self.0.cfg().orchestrate.scouts.iter().any(|d| d == doer) {
+            return Some(if as_model { TOOLS } else { TOOLS_CLI });
+        }
+        if self.once(&format!("no-bridge:{thread}")) {
+            self.note(thread, &format!("envoy · {doer} has no way to the envoy's tools here: it can talk the work through, but it cannot draft a charter or send Main a request · a program gets them through the kit (`kit.mode` on, with python3), a model doer through its own tools"), "warn");
+        }
+        Some(TOOLS_NONE)
     }
 
     /// What a chat Main starts for a request carries of it: the envoy it is for (so its questions go there) and what the envoy read from outside.

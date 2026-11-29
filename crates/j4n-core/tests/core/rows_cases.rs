@@ -611,6 +611,39 @@ fn a_card_made_as_rows_hangs_from_its_head_by_depth_so_the_pipes_are_the_screens
     assert!(rows.iter().all(|r| !r.cells[0].text.contains('├') && !r.cells[0].text.contains('╰')), "no pipes in the words");
 }
 
+#[test]
+fn a_pack_event_that_is_a_card_is_said_once_and_an_older_report_said_by_its_own_note_is_not_said_twice() {
+    let tree = json!([[0, "◆ ledger · main"], [1, "± 0 files"], [1, "❯ #1 “go”"], [2, "t1 answered"]]);
+    let report = |chat: Option<&str>| {
+        let mut d = json!({ "rid": "r4", "thread": "main", "from": 0, "to": 4, "prose": "facts", "mark": "◆", "head": "◆ ledger · main", "card": "◆ ledger · main\n├─ ± 0 files", "tree": tree });
+        if let Some(c) = chat {
+            d["chat"] = json!(c);
+        }
+        d
+    };
+    // the shape written now: the report says the card, and no note follows it
+    let mut now = Feed::new();
+    now.say("go");
+    now.ev("ledger.report", None, Actor::Core, report(Some("card")));
+    // the shape a released J4n wrote: the report, and a note of the same card after it
+    let mut old = Feed::new();
+    old.say("go");
+    old.ev("ledger.report", None, Actor::Core, report(None));
+    old.ev("chat.note", None, Actor::Core, json!({ "text": "◆ ledger · main\n├─ ± 0 files", "tone": "plain", "tree": tree }));
+    for (shape, f) in [("now", &now), ("old", &old)] {
+        let rows = f.rows();
+        let heads: Vec<&Row> = rows.iter().filter(|r| r.cells[0].text == "◆ ledger · main").collect();
+        assert_eq!(heads.len(), 1, "{shape}: {rows:?}");
+        let answer = rows.iter().find(|r| r.cells[0].text == "t1 answered").unwrap_or_else(|| panic!("{shape}: {rows:?}"));
+        let line = rows.iter().find(|r| r.cells[0].text == "❯ #1 “go”").unwrap();
+        assert_eq!((heads[0].parent.as_deref(), answer.parent.as_deref()), (Some(rows[0].key.as_str()), Some(line.key.as_str())), "{shape}");
+        // a stream that cannot draw rows (a piped run's stderr) says the card's text once
+        let mut chat = j4n_core::front::chat::Chat::new();
+        let said: Vec<String> = f.all.iter().flat_map(|ev| chat.items(ev)).filter_map(|i| if let j4n_proto::Item::Put { line } = i { Some(line.text) } else { None }).filter(|t| t.starts_with("◆ ledger")).collect();
+        assert_eq!(said, ["◆ ledger · main\n├─ ± 0 files"], "{shape}");
+    }
+}
+
 /// A row that ends in a time carries the event's time (`data.at_ms`, no new type) for the screen to say how long ago it was, and its last cell stays the
 /// time of day for a reader that has no clock.
 #[test]

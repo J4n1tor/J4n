@@ -1,7 +1,7 @@
 //! The shaper, as a doer (`shape`): the rule `shape-draft` starts it for a draft, and it does what the
-//! flow of the spec lists — the state, the shaper model, the checks without a model, the judge of another family, at most two rounds —
-//! and writes `shape.result`. The models are doers it asks (as the bench asks the doer under test), with the persona in the Brief of
-//! the request, so any connector of the dialects `openai` and `anthropic` can be the shaper, and so can a script.
+//! flow of the spec lists — the state, the shaper model, the checks without a model, the judge (of another family where one is at hand), at most two rounds —
+//! and writes `shape.result`. The models are doers it asks (as the bench asks the doer under test), with the persona in the Brief of the
+//! request or in front of it, so claude can be the shaper, as can any connector of the dialects `openai` and `anthropic`, or a script.
 
 use crate::check::{self, Dropped, Facts, Item, Limits};
 use crate::desk::{Desk, Outcome};
@@ -89,10 +89,11 @@ impl Shaper {
         Ok((arm.clone(), model.map(String::from)))
     }
 
-    /// One request to a model, with the persona in its Brief and a time to answer in.
+    /// One request to a model, with the persona in its Brief (in front of the state, for a model that takes none), a time to answer in, and its run stopped however it ends: never resumed, it would sit idle in a doer that keeps children (claude) and push the oldest idle one out.
     fn ask(&self, job: &Job, arm: &Arc<dyn Doer>, model: Option<&str>, persona: &str, prompt: &str) -> Result<Asked, String> {
         let (emit, rx) = Emit::channel();
-        let mut cx = job.cx.nested(prompt, emit);
+        let said = if arm.caps().brief || arm.code() { prompt.to_string() } else { format!("{persona}\n\n{prompt}") };
+        let mut cx = job.cx.nested(&said, emit);
         cx.spec.doer = arm.id().to_string();
         cx.spec.thread = None;
         cx.spec.account = None;
@@ -102,14 +103,12 @@ impl Shaper {
         let mut run = arm.start(cx).map_err(|p| p.msg)?;
         let until = Instant::now() + Duration::from_millis(self.cfg.timeout_ms);
         let (mut streamed, mut usd, mut tokens) = (String::new(), 0.0, 0);
-        loop {
+        let asked = loop {
             if Instant::now() >= until {
-                let _ = run.ctl(RunCtl::Kill);
-                return Err(format!("{} did not answer in {} ms", arm.id(), self.cfg.timeout_ms));
+                break Err(format!("{} did not answer in {} ms", arm.id(), self.cfg.timeout_ms));
             }
             if matches!(job.rx.try_recv(), Ok(RunCtl::Abort | RunCtl::Kill)) {
-                let _ = run.ctl(RunCtl::Kill);
-                return Err("stopped".into());
+                break Err("stopped".into());
             }
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(RunEv::Text(t)) => streamed.push_str(&t),
@@ -118,16 +117,18 @@ impl Shaper {
                     usd += m.usd;
                     tokens += m.tokens_in + m.tokens_out;
                 }
-                Ok(RunEv::End { answer, .. }) => return Ok(Asked { answer: answer.unwrap_or(streamed), usd, tokens }),
-                Ok(RunEv::Error(why)) => return Err(why),
+                Ok(RunEv::End { answer, .. }) => break Ok(Asked { answer: answer.unwrap_or(streamed), usd, tokens }),
+                Ok(RunEv::Error(why)) => break Err(why),
                 // a shaper has no tools; a question it asks is not answered
                 Ok(RunEv::Ask(spec)) => {
                     let _ = run.ctl(RunCtl::Answer { local: spec.local, answer: j4n_core::ask::Answer::No });
                 }
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err("the run went away".into()),
+                Err(RecvTimeoutError::Disconnected) => break Err("the run went away".into()),
             }
-        }
+        };
+        let _ = run.ctl(RunCtl::Kill);
+        asked
     }
 
     fn persona(&self, id: &str) -> String {

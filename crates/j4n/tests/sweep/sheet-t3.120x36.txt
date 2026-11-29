@@ -22,13 +22,13 @@ test
                             │ ⌥←→      sub-tabs  The sub-tab before or after.              │
                             │ ⌥0       numbers   The numbers of the tabs, for a moment.    │
                             │ F1–F9              Tab n, as ⌥n.                             │
-┃ ◆ ledger · main · 1 tasks │                                               any key closes │                    r56
+┃ ◆ ledger · main · 1 tasks │                                               any key closes │                    r53
   ├─ ± 0 files · ❱ 0 ran · $╰──────────────────────────────────────────────────────────────╯
   ├─ ❯ #1 “write notes.txt hello” → t4 ✗ it ended with no answer and no sign of work: nothing was said, run or
   │  changed
   ╰─ ◇ needs you: t4 ✗ it ended with no answer and no sign of work: nothing was said, run or changed
-  ◆ ledger · main · 1 tasks · ✓ 1                                                                               r34   ▸
-  ◆ ledger · main · 1 tasks · ✓ 1                                                                               r26   ▸
+  ◆ ledger · main · 1 tasks · ✓ 1                                                                               r32   ▸
+  ◆ ledger · main · 1 tasks · ✓ 1                                                                               r25   ▸
   ◆ ledger · main · 1 tasks · ✓ 1                                                                               r17   ▸
 
 

@@ -57,6 +57,43 @@ fn the_bad_code_of_each_regex_pattern_is_marked_and_the_good_code_is_not() {
 }
 
 #[test]
+fn an_ok_after_a_map_err_that_keeps_the_error_is_not_marked_and_one_that_drops_it_is() {
+    let r = ready("rs-err-ignored");
+    let marked = |code: &str| scan::regex(std::slice::from_ref(&r), &whole("src/a.rs", code)).len();
+    // the error is first put where it is read, then the result made an Option
+    assert_eq!(marked("    let fallback = parse(&r.fallback).map_err(|e| errors.push(format!(\"fallback: {e}\"))).ok();\n"), 0);
+    assert_eq!(marked("        let from = Coll::parse(from).map_err(|e| note(\"from\", e)).ok();\n"), 0);
+    // the error goes nowhere
+    assert_eq!(marked("    let _ = fs::remove_file(&tmp).ok();\n"), 1);
+    assert_eq!(marked("    lab.done.lock().map(|mut d| d.push(done)).ok();\n"), 1);
+    assert_eq!(marked("    let _ = fs::remove_file(&tmp).map_err(|_| ()).ok();\n"), 1, "a map_err that throws the error away keeps no record of it");
+    assert_eq!(marked("    let _ = fs::remove_file(&tmp).map_err(drop).ok();\n"), 1);
+    // a map_err that only turns the error into another value still drops it at the `.ok()`
+    for code in ["    let _ = fs::remove_file(&tmp).map_err(|e| e.to_string()).ok();\n", "    let _ = run(x).map_err(|e| anyhow!(e)).ok();\n", "    let _ = run(x).map_err(|e| format!(\"run: {e}\")).ok();\n", "    let _ = run(x).map_err(|e| Error::from(e)).ok();\n", "    let _ = run(x).map_err(|err| Wrap(err)).ok();\n"] {
+        assert_eq!(marked(code), 1, "{code}");
+    }
+    // one that hands it to a log or a list keeps it
+    for code in ["    let _ = send(x).map_err(|e| tracing::warn!(\"send: {e}\")).ok();\n", "    let _ = send(x).map_err(|e| eprintln!(\"send: {e}\")).ok();\n", "    let _ = send(x).map_err(|e| self.notes.insert(\"send\", e)).ok();\n"] {
+        assert_eq!(marked(code), 0, "{code}");
+    }
+    assert_eq!(marked("    let a = parse(x).map_err(|e| errors.push(e)).ok();\n    let _ = fs::remove_file(&tmp).ok();\n"), 1, "the line next to one that records it is still marked");
+}
+
+#[test]
+fn a_golden_file_holds_no_todo_to_finish_and_a_test_may_name_a_placeholder_home() {
+    let todo = ready("todo-left");
+    for p in ["tests/golden/page.80x24.txt", "crates/app/tests/golden/card.ansi", "crates/app/tests/sweep/page-t5.80x24.txt", "web/__snapshots__/a.js.snap"] {
+        assert!(!todo.applies(p), "{p} is a recorded screen, not code");
+    }
+    assert!(todo.applies("src/main.rs") && todo.applies("crates/app/tests/cases.rs"), "a TODO in code, a test's too, is still marked");
+    let home = ready("hardcoded-home");
+    for p in ["tests/paths.rs", "crates/app/tests/app/paths_cases.rs", "src/paths_tests.rs", "web/paths.test.ts"] {
+        assert!(!home.applies(p), "{p} is a test, whose home is a placeholder");
+    }
+    assert!(home.applies("src/config.rs") && home.applies("scripts/setup.sh"));
+}
+
+#[test]
 fn a_new_dependency_is_marked_at_its_line_and_a_manifest_with_none_is_not() {
     let r = ready("new-dependency");
     let bad = j4n_qc::cmd::run(&r, &whole("Cargo.toml", &r.p.bad)).unwrap();

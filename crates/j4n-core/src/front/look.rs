@@ -46,7 +46,7 @@ pub struct Orchestrate {
     /// The most tokens a digest of a chat may take, and how many of the newest ones Main's Brief holds.
     pub digest: usize,
     pub digests: usize,
-    /// The doers the tool `chat` is offered to (the start sets them, as the librarian's are).
+    /// The doers the post's tools reach (the tool `chat`, the envoy's and `access`): the start sets them, as the librarian's are. A program is among them only where the kit gives it the bridge.
     pub scouts: Vec<String>,
     /// The questions of the read the quick model may answer (`kind`, `goes_on`, `chat`, `asked`): the ones cleared for it. A question left out is settled by a Decider
     /// or not at all, and the line goes as typed.

@@ -314,3 +314,22 @@ fn the_setup_page_lists_every_pack_that_is_off_and_every_switch_whose_default_is
         assert!(found.iter().any(|f| f == id), "`{id}` is listed as off by default and is not: {found:?}");
     }
 }
+
+#[test]
+fn the_line_of_the_release_canary_says_what_the_sources_that_ship_let_it_do() {
+    let mut canaries = 0;
+    for dir in fs::read_dir(root().join("packs")).unwrap().flatten() {
+        let Ok(files) = fs::read_dir(dir.path().join("sources")) else { continue };
+        for f in files.flatten() {
+            let table: toml::Table = read(&f.path()).parse().unwrap_or_else(|e| panic!("{}: {e}", f.path().display()));
+            canaries += table.get("source").and_then(|s| s.as_array()).into_iter().flatten().filter(|s| s.get("canary").is_some()).count();
+        }
+    }
+    let rows = report(&facts()).rows;
+    let line = rows.iter().find(|r| r.kind == "off" && r.id == "watch.canary").map(|r| r.fix.as_str()).expect("the canary's switch is listed off");
+    if canaries == 0 {
+        assert!(!line.contains("installs") && line.contains("no source"), "no source that ships has a canary row, and the line says it installs and runs: {line}");
+    } else {
+        assert!(line.contains("runs"), "{canaries} sources have a canary row, and the line does not say what it runs: {line}");
+    }
+}

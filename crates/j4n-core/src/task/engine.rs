@@ -380,6 +380,11 @@ impl Tasks {
         self.ask(Msg::Sync)
     }
 
+    /// [`Tasks::sync`] for what the caller's own thread wrote: the loop had each event when its write returned, so only the loop is waited for, with no sync to disk.
+    pub fn answered(&self) -> Result<(), Problem> {
+        self.ask(Msg::Sync)
+    }
+
     /// Carry on after a task that is over: a new task on the same doer, session and thread, with `text` as its words (the
     /// original goal when none). Returns the new task's id.
     pub fn resume(&self, task: &str, text: Option<&str>, by: Actor) -> Result<String, Problem> {
@@ -2111,6 +2116,9 @@ impl Engine {
             Do::Steer(text) => self.ctl(&about()?, Ctl::Steer(text.clone()), by.clone()),
             Do::Notice(text) => {
                 let mut n = New::of("run.notice", by.clone(), json!({ "text": text, "rule": act.rule }));
+                if let Some(k) = &act.key {
+                    n.data["key"] = json!(k);
+                }
                 n.task = act.task.clone();
                 n.thread = act.task.as_deref().and_then(|t| self.book.thread(t)).or_else(|| act.thread.clone());
                 self.append(n);

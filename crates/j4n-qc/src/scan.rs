@@ -29,11 +29,13 @@ impl Mark {
 /// Every match of `r` in `lines`, with the line it starts on.
 fn matches(r: &Ready, lines: &[Line], whole: bool) -> Vec<(String, u32)> {
     let Some(re) = &r.re else { return Vec::new() };
+    let kept = |text: &str| r.unless.as_ref().is_none_or(|u| !u.is_match(text));
     if !whole {
-        return lines.iter().flat_map(|l| re.find_iter(&l.text).map(|m| (m.as_str().to_string(), l.no))).collect();
+        return lines.iter().filter(|l| kept(&l.text)).flat_map(|l| re.find_iter(&l.text).map(|m| (m.as_str().to_string(), l.no))).collect();
     }
     let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
     re.find_iter(&text)
+        .filter(|m| kept(m.as_str()))
         .map(|m| {
             let at = text[..m.start()].matches('\n').count();
             (m.as_str().to_string(), lines.get(at).map_or(0, |l| l.no))

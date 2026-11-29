@@ -27,6 +27,16 @@ fn every_shipped_pack_says_when_to_use_it_in_plain_words() {
 }
 
 #[test]
+fn a_pack_that_j4n_basic_leaves_off_never_says_it_is_always_loaded() {
+    // Main reads `use_when` to choose a pack: a pack that is off and claims to be loaded is suggested as if it were there
+    let off: Vec<&str> = j4n_core::doctor::basic_off().iter().map(|(id, _)| *id).collect();
+    for p in shipped().iter().filter(|p| off.contains(&p.id.as_str())) {
+        let low = p.use_when.to_lowercase();
+        assert!(!low.contains("always loaded") && !low.contains("always on"), "{} is off unless turned on: {}", p.id, p.use_when);
+    }
+}
+
+#[test]
 fn the_catalogue_of_every_shipped_pack_with_every_pack_on_is_under_1500_tokens_and_names_the_features_a_line_may_need() {
     let c = build(&shipped(), &roster(), &["debug-cause".into(), "log-hunt".into(), "narrow-reads".into()], 1500);
     assert!(c.tokens <= 1500, "{} tokens:\n{}", c.tokens, c.text);

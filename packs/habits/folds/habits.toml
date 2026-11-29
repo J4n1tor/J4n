@@ -13,6 +13,15 @@ key = "{data.detail}"
 within = "30m"
 
 [[fold]]
+id = "habit_reread_said"
+doc = "The files a reread row was said of in the last half hour, by the rule's limit key that the row keeps: the count above stays high for the half hour, and a restart forgets what the running rules have said."
+on = "run.notice"
+when = "ev.data.rule == 'habit-reread' and ev.data.key"
+reduce = "count"
+key = "{data.key}"
+within = "30m"
+
+[[fold]]
 id = "habit_changed"
 doc = "How many times a doer changed files in the project, in the last half hour: a reread is waste only when nothing was changed."
 on = "run.changed"
@@ -55,9 +64,9 @@ within = "7d"
 
 [[fold]]
 id = "habit_rows"
-doc = "The rows the detectors said, by the event that set each off (`h<seq>`): what `:habit keep|wrong` checks an id against, and the page Habits."
+doc = "The rows the detectors said, by the event that set each off (`h<seq>`) and the rule, as two rules may answer one event: the page Habits."
 on = "run.notice"
 when = "contains(ev.data.rule, 'habit-')"
 reduce = "last"
 of = "ev"
-key = "{cause}"
+key = "{cause} {data.rule}"

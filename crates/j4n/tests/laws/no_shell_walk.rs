@@ -663,9 +663,9 @@ fn setup_from_an_empty_home_to_a_proven_chat_is_keys_only_and_no_frame_shows_a_s
 #[test]
 fn every_command_of_every_pack_resolves_to_a_row_of_the_palette() {
     let d = Dirs::new("no-shell-walk-palette");
-    // every pack on: the ones that ship off too (bench, qc, shape, terminal, test)
+    // every pack on: the ones that ship off too (bench, qc, shape, terminal, test, ledger)
     let mut harness = String::from("api = 1\n");
-    for id in ["bench", "qc", "shape", "terminal", "test", "crew"] {
+    for id in ["bench", "qc", "shape", "terminal", "test", "crew", "ledger"] {
         harness.push_str(&format!("[[enable]]\nid = \"{id}\"\n"));
     }
     fs::write(d.j4n_home().join("harness.toml"), harness).unwrap();

@@ -15,7 +15,6 @@ use crate::change::Actor;
 use crate::links::Party;
 use crate::report::Opinion;
 use serde_json::{Value as Json, json};
-use std::collections::BTreeSet;
 
 /// One opinion as the Log keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +24,19 @@ pub struct Given {
     pub pick: String,
     pub why: String,
     pub at_ms: u64,
+}
+
+impl Given {
+    /// The opinion a `crew.opinion` event holds.
+    pub(super) fn of(e: &crate::log::Ev) -> Given {
+        let s = |k: &str| e.data.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
+        Given { id: s("id"), chat: s("chat"), pick: s("pick"), why: s("why"), at_ms: e.at_ms }
+    }
+}
+
+/// The ids of the opinions a `crew.decided` event took.
+pub(super) fn ids_taken(e: &crate::log::Ev) -> Vec<String> {
+    e.data.get("opinions").and_then(Json::as_array).into_iter().flatten().filter_map(|o| o.get("id").and_then(Json::as_str).map(String::from)).collect()
 }
 
 impl Front {
@@ -86,16 +98,22 @@ impl Front {
 
     // ---- opinions and what Main decided ----
 
-    /// The opinions the Log holds, oldest first.
-    fn opinions_given(&self) -> Vec<Given> {
-        let s = |e: &crate::log::Ev, k: &str| e.data.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
-        self.0.log.read(0).filter(|e| e.kind == "crew.opinion").map(|e| Given { id: s(&e, "id"), chat: s(&e, "chat"), pick: s(&e, "pick"), why: s(&e, "why"), at_ms: e.at_ms }).collect()
+    /// The opinions no `crew.decided` has taken yet, oldest first: from memory, which read the Log once.
+    fn opinions_open(&self) -> Vec<Given> {
+        let g = self.envoy_state();
+        g.opinions.iter().filter(|o| !g.taken.contains(&o.id)).cloned().collect()
     }
 
-    /// The opinions no `crew.decided` has taken yet.
-    fn opinions_open(&self) -> Vec<Given> {
-        let taken: BTreeSet<String> = self.0.log.read(0).filter(|e| e.kind == "crew.decided").flat_map(|e| e.data.get("opinions").and_then(Json::as_array).cloned().unwrap_or_default()).filter_map(|o| o.get("id").and_then(Json::as_str).map(String::from)).collect();
-        self.opinions_given().into_iter().filter(|o| !taken.contains(&o.id)).collect()
+    /// Write `kind` on `thread` and keep what it says of the opinions in memory, as the read at the start would have.
+    fn opinion_write(&self, thread: &str, kind: &str, data: Json) {
+        // read before the write, so the event is not both read and pushed
+        drop(self.envoy_state());
+        let Ok(e) = self.0.log.append(crate::log::New::of(kind, Actor::Core, data).thread(thread)) else { return };
+        let mut g = self.envoy_state();
+        match kind {
+            "crew.opinion" => g.opinions.push(Given::of(&e)),
+            _ => g.taken.extend(ids_taken(&e)),
+        }
     }
 
     /// A chat's opinion reaches Main when a link carries it from that chat. True: it was written, and Main is woken for it.
@@ -103,8 +121,8 @@ impl Front {
         if !self.links_hold() || self.link_pass(&self.party(chat), &Party::Main, "opinion", chat).is_err() {
             return false;
         }
-        let n = self.opinions_given().len() + 1;
-        self.write(top, "crew.opinion", Actor::Core, json!({ "id": format!("o{n}"), "chat": chat, "pick": op.pick, "why": op.why }));
+        let n = self.envoy_state().opinions.len() + 1;
+        self.opinion_write(top, "crew.opinion", json!({ "id": format!("o{n}"), "chat": chat, "pick": op.pick, "why": op.why }));
         true
     }
 
@@ -133,7 +151,7 @@ impl Front {
         }
         let said = row.answer.as_deref().unwrap_or_default().lines().rev().find_map(|l| l.trim().trim_start_matches(['*', '`', ' ']).to_lowercase().strip_prefix("followed:").map(|w| w.trim().trim_matches(['*', '`', '.', ' ']).to_string()));
         let followed = said.filter(|w| had.iter().any(|o| o.id == *w));
-        self.write(thread, "crew.decided", Actor::Core, json!({ "of": row.id, "opinions": had.iter().map(|o| json!({ "id": o.id, "chat": o.chat, "pick": o.pick })).collect::<Vec<_>>(), "followed": followed }));
+        self.opinion_write(thread, "crew.decided", json!({ "of": row.id, "opinions": had.iter().map(|o| json!({ "id": o.id, "chat": o.chat, "pick": o.pick })).collect::<Vec<_>>(), "followed": followed }));
         let what = followed.as_ref().and_then(|f| had.iter().find(|o| o.id == *f)).map(|o| format!("followed {} ({}: {})", o.id, o.chat, crate::text::line(&o.pick, 80))).unwrap_or_else(|| "followed none of them".to_string());
         self.note(thread, &format!("decided · {} opinion{} · {what}", had.len(), if had.len() == 1 { "" } else { "s" }), "dim");
     }

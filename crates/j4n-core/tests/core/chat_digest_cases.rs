@@ -285,6 +285,32 @@ fn main_s_own_part_of_a_split_is_checked_with_the_chats_parts_when_it_joins_them
 }
 
 #[test]
+fn a_check_the_validator_starts_under_main_s_turn_does_not_count_as_that_turn_being_checked_and_a_flow_s_check_step_does() {
+    // the validator checks a piece's worktree or the folder around a lay-in as a child of Main's newest turn: that turn's own edits are
+    // still the lane check's; only a flow's own check step checks the flow's work
+    use j4n_core::change::Actor;
+    use j4n_core::fold::Fold;
+    use j4n_core::log::Ev;
+    use j4n_core::value::{Key, Value as V};
+    let queued = |seq: u64, spec: Value| Ev { seq, at_ms: seq, kind: "task.queued".into(), task: Some(format!("t{seq}")), thread: Some("main".into()), by: Actor::Core, cause: None, class: Default::default(), data: json!({ "spec": spec }) };
+    let mut book = j4n_core::task::Book::new();
+    for e in [
+        queued(1, json!({ "goal": "Main's turn", "doer": "claude", "thread": "main", "tune": {} })),
+        queued(2, json!({ "goal": "check the change of c1", "doer": "check", "parent": "t1", "thread": "main", "role": "check", "tune": {}, "input": { "item": "c1" } })),
+        queued(3, json!({ "goal": "make it", "doer": "flow:make", "thread": "main", "tune": {} })),
+        queued(4, json!({ "goal": "run the checks", "doer": "check", "parent": "t3", "thread": "main", "tune": {} })),
+        queued(5, json!({ "goal": "do it", "doer": "claude", "parent": "t3", "thread": "main", "tune": {}, "input": { "checked": true } })),
+    ] {
+        book.apply(&e);
+    }
+    let one = |id: &str| book.read(&[Key::Name(id.into()), Key::Name("checked".into())], 0);
+    let all = |id: &str| book.read(&[], 0).at(&[Key::Name(id.into()), Key::Name("checked".into())]);
+    for (id, checked) in [("t1", false), ("t3", true), ("t5", true)] {
+        assert_eq!((one(id), all(id)), (V::Bool(checked), V::Bool(checked)), "{id}");
+    }
+}
+
+#[test]
 fn a_chat_sent_back_and_retried_as_a_piece_is_still_a_chats_part_out_until_it_is_laid_in_and_then_main_joins_it() {
     // a retry is routed again (`via` = `delegate`); the part stays the chat's, so it is out while it runs and joined when it is laid in
     let plan = json!({ "chats": [brief(true)], "main": "I write core.py" }).to_string();

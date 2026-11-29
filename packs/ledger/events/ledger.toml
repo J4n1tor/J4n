@@ -3,8 +3,8 @@ api = 1
 # A report is written by J4n from the events of its window (`from`, `to`], so `:report` makes it again from the Log.
 [[event]]
 id = "ledger.report"
-doc = "What came of a thread since its last report, read from the Log by J4n: the window, the counts, the head row and the card as it was said."
-fields = { rid = { ty = "str", required = true }, thread = { ty = "str", required = true }, from = { ty = "int", required = true }, to = { ty = "int", required = true }, prose = { ty = "enum:off|facts|mixed", required = true }, mark = { ty = "str" }, head = { ty = "str", required = true }, card = { ty = "str", required = true }, tasks = { ty = "int" }, lines = { ty = "int" }, files = { ty = "int" }, usd = { ty = "num" } }
+doc = "What came of a thread since its last report, read from the Log by J4n: the window, the counts, the head row and the card as it was said. With `chat = card` the chat says the card from this event; a report without it was said by a `chat.note` of its own."
+fields = { rid = { ty = "str", required = true }, thread = { ty = "str", required = true }, from = { ty = "int", required = true }, to = { ty = "int", required = true }, prose = { ty = "enum:off|facts|mixed", required = true }, mark = { ty = "str" }, head = { ty = "str", required = true }, card = { ty = "str", required = true }, tasks = { ty = "int" }, lines = { ty = "int" }, files = { ty = "int" }, usd = { ty = "num" }, chat = { ty = "enum:card" } }
 
 [[event]]
 id = "ledger.prose"

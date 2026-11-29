@@ -9,8 +9,8 @@
  │                                                        │
  │ ⏎ jump   esc close                                     │
  ╰────────────────────────────────────────────────────────╯
-  │  ╰─ ❯ #1 “who” → t1 ✓
-  │     ╰─ t1 child 1 turn 1
+  │  no key for own, light · ⏎ opens Agents › Setup
+  ├─ child 1 turn 1
   ╰─ 󰢻  1                                                 ▸
 ╭──────────────────────────────────────────────────────────╮
 │                                 󰙁 test · pinned (--doer) │

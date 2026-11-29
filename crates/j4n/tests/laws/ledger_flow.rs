@@ -53,6 +53,13 @@ fn notes(w: &World) -> Vec<String> {
     events(w, "chat.note").iter().map(|n| n["text"].as_str().unwrap_or_default().to_string()).collect()
 }
 
+/// What the chat of `main` says, as a stream that cannot draw rows says it (a piped run's stderr): each line's text.
+fn said(w: &World) -> Vec<String> {
+    w.front.log().sync();
+    let mut chat = j4n_core::front::chat::Chat::new();
+    w.front.log().read(0).filter(|e| e.thread.as_deref() == Some("main")).flat_map(|e| chat.items(&e)).filter_map(|i| if let j4n_proto::Item::Put { line } = i { Some(line.text) } else { None }).collect()
+}
+
 fn until(w: &World, what: &str, mut ready: impl FnMut() -> bool) {
     let end = Instant::now() + crate::support::PATIENCE;
     while !ready() {
@@ -134,8 +141,9 @@ fn the_ledger_of_three_lines_and_two_tasks_is_facts_from_events_and_a_receipt_fo
     assert_eq!(tree[0][0], 0, "the head is depth 0");
     assert!(tree.iter().any(|t| t[0] == 2 && t[1].as_str().unwrap().starts_with(&first)), "the answer is a row under its line: {tree:?}");
     assert!(tree.iter().all(|t| !t[1].as_str().unwrap().contains(['├', '╰'])), "{tree:?}");
-    // the card is what the chat said, once; a second boundary says nothing
-    assert_eq!(notes(&w).iter().filter(|n| **n == card).count(), 1, "{}", dump(&w));
+    // the card is what the chat said, once, from the report itself: no note repeats it; a second boundary says nothing
+    assert_eq!(said(&w).iter().filter(|n| **n == card).count(), 1, "{}", dump(&w));
+    assert!(!notes(&w).contains(&card), "{}", dump(&w));
     w.front.plan_step("main");
     assert_eq!(events(&w, "ledger.report").len(), 1, "nothing ended since: no second report\n{}", dump(&w));
     // `:report` rebuilds it from the Log; `all` says the answer whole
@@ -264,6 +272,29 @@ fn a_doers_answer_is_quoted_to_the_model_and_is_no_fact_a_claim_can_rest_on() {
 }
 
 #[test]
+fn a_flow_that_answers_what_its_step_answered_says_it_once_on_the_card() {
+    // the operator's line starts a flow; its one code step answers, and the flow answers what the step said
+    let turn = |flow_doer: &str, flow_answer: &str| {
+        let events = vec![
+            ev(1, "chat.say", None, Actor::Operator, json!({ "text": "add the work account" })),
+            ev(2, "task.queued", Some("t1"), Actor::Operator, json!({ "spec": { "doer": flow_doer, "goal": "add the work account", "thread": "main" } })),
+            ev(3, "task.queued", Some("t2"), Actor::Core, json!({ "spec": { "doer": "account", "goal": "add", "thread": "main", "parent": "t1" } })),
+            ev(4, "task.settled", Some("t2"), Actor::Core, json!({ "ok": true, "answer": "Signed in as person@example.org." })),
+            ev(5, "task.settled", Some("t1"), Actor::Core, json!({ "ok": true, "answer": flow_answer })),
+        ];
+        j4n_ledger::build::Report::of("main", events.into_iter()).render(j4n_ledger::build::Prose::Facts, false)
+    };
+    let card = turn("flow:account", "Signed in as person@example.org.");
+    assert!(card.contains("t2  Signed in as person@example.org.") && !card.contains("same as") && !card.contains("t1  "), "{card}");
+    assert_eq!(card.matches("Signed in as").count(), 1, "{card}");
+    // a task of no flow that says what its child said is a repeat the card shows
+    assert!(turn("pi", "Signed in as person@example.org.").contains("= t2 same as t1"), "{}", turn("pi", "Signed in as person@example.org."));
+    // a flow that answers something else keeps its own row beside the step's
+    let card = turn("flow:account", "Signed in; the window is ready.");
+    assert!(card.contains("t1  Signed in; the window is ready.") && card.contains("t2  Signed in as person@example.org.") && !card.contains("same as"), "{card}");
+}
+
+#[test]
 fn the_claim_check_reads_paths_shas_numbers_and_test_names_against_the_facts() {
     let facts = "± 2 files: src/a.rs docs/B.md · ❱ 3 ran · `cargo test parser_cases` → 0 · ● commit 0123abc · $0.0420 · #1 t1";
     let cases: [(&str, &[&str]); 9] = [
@@ -331,4 +362,41 @@ fn two_answers_to_one_line_are_both_on_the_card_and_a_restart_rebuilds_the_same_
     let out = j4n(&d, &["report", "main"], None, &[]);
     assert_eq!(out.rc, 0, "{}", out.err);
     assert!(out.out.contains(&card) && !out.err.contains(&card), "{}\n{}", out.out, out.err);
+}
+
+#[test]
+fn a_report_in_the_shape_a_released_j4n_wrote_loads_and_each_card_is_said_once() {
+    let d = Dirs::new("ledger-older-shape");
+    let w = rig(&d, &[("ledger.mode", "\"on\"")], "");
+    let task = start(&w, "say Alpha is done.");
+    boundary(&w, &task);
+    // the same report as a released J4n wrote it: no `chat`, and a note of the card after it
+    let mut older = events(&w, "ledger.report")[0].clone();
+    let card = older["card"].as_str().unwrap().to_string();
+    older.as_object_mut().unwrap().remove("chat");
+    older["rid"] = json!("r-older");
+    w.front.log().append(New::of("ledger.report", Actor::Core, older.clone()).thread("main")).unwrap();
+    w.front.log().append(New::of("chat.note", Actor::Core, json!({ "text": card, "tone": "plain", "tree": older["tree"] })).thread("main")).unwrap();
+    w.close();
+    drop(w);
+    let w = open(&d);
+    assert!(w.notices.is_empty(), "{:?}", w.notices);
+    assert_eq!(said(&w).iter().filter(|n| **n == card).count(), 2, "the report of now and the older one, each once\n{}", dump(&w));
+    w.front.say("main", ":report");
+    assert_eq!(notes(&w).last(), Some(&card), "the older report is read back from its window\n{}", dump(&w));
+    w.close();
+}
+
+#[test]
+fn a_piped_run_in_mixed_says_on_stdout_only_the_line_and_its_answer_whether_the_paragraph_is_kept_or_dropped() {
+    for (tag, paragraph, note) in [("ledger-piped-kept", "The thread answered the line.", "~ The thread answered the line."), ("ledger-piped-dropped", "It fixed src/main.rs.", "~ the paragraph was dropped (it names src/main.rs")] {
+        let (d, w, gateway) = mixed(tag, paragraph);
+        w.close();
+        drop(w);
+        let o = j4n(&d, &["--doer", "test", "--approval", "full"], Some("say Done.\n"), &[]);
+        assert_eq!(o.rc, 0, "{tag}: {}{}", o.out, o.err);
+        assert_eq!(o.out, "▌you: say Done.\nDone.\n", "{tag}: {}", o.err);
+        assert!(o.err.contains("◆ ledger") && o.err.contains(note), "{tag}: {}", o.err);
+        assert_eq!(gateway.seen().len(), 1, "{tag}");
+    }
 }

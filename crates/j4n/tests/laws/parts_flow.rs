@@ -58,8 +58,7 @@ fn rig(tag: &str, settings: &[(&str, &str)], roadmap: &str, brief: bool) -> (Dir
         fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
         fs::write(d.j4n_home().join("connectors/test.toml"), "api = 1\n[[connector]]\nid = \"test\"\nis = \"agent\"\ndialect = \"test\"\nroles = [\"scripted\"]\nbrief = true\n").unwrap();
     }
-    // the ledger is not what these tests count
-    let mut rows = String::from("api = 1\n[[setting]]\nid = \"ledger.mode\"\nvalue = \"off\"\n");
+    let mut rows = String::from("api = 1\n");
     for (id, value) in settings {
         rows.push_str(&format!("[[setting]]\nid = \"{id}\"\nvalue = {value}\n"));
     }
@@ -414,6 +413,19 @@ fn the_reader_takes_the_gated_table_else_the_steps_else_the_first_table() {
     // a `|` inside backticks is the cell's
     assert_eq!(ids("| P | Content | Gate |\n|---|---|---|\n| p | x | `a | b` |\n"), ["p=x|a | b|a | b"]);
     assert!(doc::read("just words\n").is_empty());
+}
+
+#[test]
+fn a_plan_table_whose_first_column_is_the_step_takes_its_words_from_another_and_a_backticked_word_in_prose_is_no_gate() {
+    let ids = |t: &str| doc::read(t).iter().map(|p| format!("{}={}|{}", p.id, p.words, p.cmd.join(" "))).collect::<Vec<_>>();
+    // the Step column holds the ids, as in a plan: the words are the What column's
+    let t = "| Step | What | Gate |\n|---|---|---|\n| **W1** | **A live run**: three lines through the screen | a written run with its Log ids |\n| **W2** | the word `orchestrate` | S-W1: the turn path of a `one` line is the same |\n| W3 | the check | `cargo test -p app` |\n";
+    assert_eq!(ids(t), ["w1=A live run: three lines through the screen|", "w2=the word orchestrate|", "w3=the check|cargo test -p app"]);
+    // a table whose only words column is the first keeps its words there, not in the gate beside it
+    assert_eq!(ids("| Task | Gate |\n|---|---|\n| write a.txt | `test -f a.txt` |\n"), ["write-a-txt=write a.txt|test -f a.txt"]);
+    // a step's `Gate:` line that names its command after words is prose too; one that starts with it is a command
+    let s = "### W1 one\nDo it.\nGate: the `one` line passes\n\n### W2 two\nGate: `test -f b` · S2\n";
+    assert_eq!(ids(s), ["w1=W1 one\nDo it.|", "w2=W2 two|test -f b"]);
 }
 
 #[test]

@@ -62,7 +62,7 @@ pub struct NeedRow {
     pub doer: String,
     #[serde(default)]
     pub point: String,
-    /// The settings the row speaks for besides `doers` and `models`: every setting that names a model, a doer or a Decider is in one row.
+    /// The settings the row speaks for besides `doers` and `models`: every setting that names a model, a doer or a Decider is in one row. A key or a sign-in is not needed while those of them that name a doer name another.
     #[serde(default)]
     pub covers: Vec<String>,
     /// Never asks: the row says what the feature does with the setting empty.
@@ -186,6 +186,11 @@ pub fn unmet(tables: &Tables, value: &dyn Fn(&str) -> String, ready: &dyn Fn() -
             None => now == row.when,
         };
         if !on || row.optional || waived.split_whitespace().any(|w| w == row.id) {
+            continue;
+        }
+        // a key or a sign-in is of the doer the settings it covers name (`claude:haiku`): when those that name one all name another, it is not needed
+        let named: Vec<String> = row.covers.iter().filter_map(|c| value(c).split_once(':').map(|(d, _)| d.to_string())).collect();
+        if matches!(row.kind.as_str(), "key" | "login") && !named.is_empty() && !named.iter().any(|d| *d == row.doer || *d == row.connector) {
             continue;
         }
         if row.kind != "setting" {

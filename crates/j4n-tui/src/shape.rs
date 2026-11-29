@@ -178,8 +178,8 @@ impl App {
 
     /// The keys of the card while it has them (`⌃o`): move, keep or drop a row, pick an option, leave.
     pub(crate) fn shape_key(&mut self, k: KeyEvent) -> Option<Vec<Up>> {
-        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('o') {
-            self.composer.focus = self.composer.on && self.card() == Card::Ready && !self.composer.focus;
+        if self.composer.on && k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('o') {
+            self.composer.focus = self.card() == Card::Ready && !self.composer.focus;
             return Some(Vec::new());
         }
         if !self.composer.focus {

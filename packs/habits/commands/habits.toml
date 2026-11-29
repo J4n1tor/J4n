@@ -2,7 +2,7 @@ api = 1
 
 [[command]]
 id = "habit"
-doc = "How the habit detectors have done: `:habit list` says each rule's labels and precision; `:habit keep h4521` says a row was right, `:habit wrong h4521` that it was not."
+doc = "How the habit detectors have done: `:habit list` says each rule's labels and precision; `:habit keep h4521` says a row was right, `:habit wrong h4521` that it was not (`:habit keep h4521 late-compact` when two rules answered that event)."
 words = [":habit"]
 flow = "habit"
 args = ["what to do"]

@@ -38,6 +38,8 @@ pub struct Finder {
     /// For each fingerprint: its count, the count last written, and when that was.
     tally: Mutex<BTreeMap<String, (u64, u64, u64)>>,
     swept: Mutex<u64>,
+    /// What the running finder reads the Log through: held here, so that what came in since its last look is read when it is let go.
+    subs: Mutex<Vec<Sub>>,
 }
 
 impl Finder {
@@ -51,6 +53,7 @@ impl Finder {
             started_ms: log.clock().now_ms(),
             tally: Mutex::default(),
             swept: Mutex::new(0),
+            subs: Mutex::default(),
         }
     }
 
@@ -122,6 +125,25 @@ impl Finder {
         }
     }
 
+    /// Read what came in since the last look.
+    fn drain(&self) {
+        let subs = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        for s in subs.iter() {
+            while let Some(ev) = s.try_recv() {
+                self.see(&ev);
+            }
+        }
+    }
+
+    /// The last look, at the end of a run: what the Log holds that was not read yet is found, and every count is written. It is
+    /// the last: what comes after it is the doers being shut down, whose stops are the quit and not J4n failing, and is not read.
+    pub fn finish(&self) {
+        self.log.sync();
+        self.drain();
+        self.subs.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.flush(true);
+    }
+
     fn see(&self, ev: &Ev) {
         if self.on() && let Some(f) = judge(ev) {
             self.record(&f, None);
@@ -168,15 +190,11 @@ impl Finder {
     /// Read the log for findings on a thread of its own, and look at the fixes now and then, for as long as the finder is held.
     pub fn start(this: &Arc<Finder>) {
         let me = Arc::downgrade(this);
-        let subs: Vec<Sub> = ["run.error", "task.stopped", "run.unread"].iter().map(|k| this.log.subscribe(k, 256)).collect();
+        *this.subs.lock().unwrap_or_else(|e| e.into_inner()) = ["run.error", "task.stopped", "run.unread"].iter().map(|k| this.log.subscribe(k, 256)).collect();
         std::thread::spawn(move || {
             loop {
                 let Some(f) = me.upgrade() else { return };
-                for s in &subs {
-                    while let Some(ev) = s.try_recv() {
-                        f.see(&ev);
-                    }
-                }
+                f.drain();
                 let (now, last) = (f.now(), *f.swept.lock().unwrap_or_else(|e| e.into_inner()));
                 if f.on() && (last == 0 || now.saturating_sub(last) >= SWEEP_MS) {
                     f.sweep();
@@ -207,6 +225,6 @@ impl Contribute for Finder {
 
 impl Drop for Finder {
     fn drop(&mut self) {
-        self.flush(true);
+        self.finish();
     }
 }

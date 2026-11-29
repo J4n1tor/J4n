@@ -94,8 +94,9 @@ a socket.
 4. **Gate.** Every effect the doer asks for (a write, a shell line, a network call) is checked once (§6). An `ask` verdict
    makes the task wait on an approval.
 5. **Settle.** When the doer ends, the task settles. Rules react to `task.settled`; the base pack's `lane-check` starts
-   the project's check (`packs/base/rules/check.toml`) when files changed and `check.after` is on. The command is the
-   first row of `packs/base/checks/detect.toml` whose files exist in the project.
+   the project's check (`packs/base/rules/check.toml`) when files changed and `check.after` is on; a flow that has a
+   check step of its own is checked there instead. The command is the first row of `packs/base/checks/detect.toml`
+   whose files exist in the project.
 6. **Fold.** Views, cost and the screen are folds over the events the task wrote.
 
 ## 6. Asks, approvals and grants

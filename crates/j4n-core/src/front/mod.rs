@@ -1172,7 +1172,7 @@ impl Front {
                 let before = spec.input.get("context").and_then(Json::as_str).map(|c| format!("{c} ")).unwrap_or_default();
                 spec.input["context"] = json!(format!("{before}{line}"));
             }
-            if let Some(line) = self.envoy_line(thread, in_session, false) {
+            if let Some(line) = self.envoy_line(thread, &spec.doer, in_session, false) {
                 let before = spec.input.get("context").and_then(Json::as_str).map(|c| format!("{c} ")).unwrap_or_default();
                 spec.input["context"] = json!(format!("{before}{line}"));
             }
@@ -1202,7 +1202,7 @@ impl Front {
         if let Some(line) = self.scout_line(thread, spec, in_session, caps.brief) {
             contract = format!("{contract} {line}");
         }
-        if let Some(line) = self.envoy_line(thread, in_session, caps.brief) {
+        if let Some(line) = self.envoy_line(thread, &spec.doer, in_session, caps.brief) {
             contract = format!("{contract} {line}");
         }
         if let Some(line) = self.tell_line(thread, spec, in_session, caps.brief) {

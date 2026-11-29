@@ -17,6 +17,8 @@ good = '''fn parse(s: &str) -> Config { Config::from_str(s) }'''
 id = "todo-left"
 title = "a TODO or FIXME added"
 lang = ["*"]
+# a recorded screen or output holds the words it was recorded with
+not = ["**/golden/**", "**/goldens/**", "**/__snapshots__/**", "*.snap", "**/tests/**/*.txt"]
 kind = "regex"
 match = '\b(TODO|FIXME|XXX|HACK)\b'
 severity = "low"
@@ -176,6 +178,9 @@ lang = ["*.rs"]
 not = ["tests/**", "**/*_tests.rs"]
 kind = "regex"
 match = 'Err\(_\)\s*=>\s*(\{\s*\}|\(\))|^\s*let _ = [^;]+\?\s*;|\.ok\(\);\s*$'
+# a map_err whose closure hands the error to a list, a map, a channel or a log has kept it, so the `.ok()` after it drops nothing;
+# one that only turns it into another value (`e.to_string()`, `anyhow!(e)`) still drops it
+unless = 'map_err\(\|[a-z]\w*\|\s*\{?\s*[\w.:]*\b(push|push_str|insert|send|extend|note|record|report|log|trace|debug|info|warn|error|eprintln|println)!?\s*\('
 severity = "high"
 steer = "The error at {file}:{line} is dropped. Return it or handle it the way the file does."
 bad = '''let _ = fs::remove_file(&tmp).ok();'''
@@ -208,7 +213,8 @@ good = '''wait_until(server.ready, timeout=5)'''
 id = "hardcoded-home"
 title = "a path into one user's home"
 lang = ["*"]
-not = ["*.md", "docs/**"]
+# a test names a home as a placeholder
+not = ["*.md", "docs/**", "**/tests/**", "**/*_tests.rs", "**/*.test.*", "**/*.spec.*"]
 kind = "regex"
 match = '/home/[a-z_][a-z0-9_-]*/|/Users/[A-Za-z0-9_-]+/|C:\\Users\\'
 severity = "mid"

@@ -305,6 +305,10 @@ fn plan_next(front: &j4n_core::front::Front, thread: &str) -> Option<String> {
     for _ in 0..16 {
         let head = front.log().head();
         front.plan_step(thread);
+        // what the step wrote (a report) may start a task by a rule: the loop has answered it before the book is read
+        if front.log().head() != head {
+            let _ = front.tasks().answered();
+        }
         if let Some(r) = front.tasks().book().open().into_iter().next() {
             return Some(r.id);
         }
@@ -344,8 +348,9 @@ pub fn carried_on(rows: Vec<Row>, id: &str) -> Option<String> {
 
 /// Print how a task ended; 0 when it finished as asked.
 fn finish(row: &Row, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    // a planning turn answers with the plan, which is for J4n: what the run prints is the work the plan's items did
-    if let Some(a) = row.answer.as_ref().filter(|_| row.spec.role.as_deref() != Some("plan")) {
+    // a planning turn answers with the plan, which is for J4n: what the run prints is the work the plan's items did. A task of no thread (what a rule
+    // started beside the line, such as a report's paragraph) is waited for, but its answer is no line's
+    if let Some(a) = row.answer.as_ref().filter(|_| row.spec.role.as_deref() != Some("plan") && row.spec.thread.is_some()) {
         let _ = writeln!(out, "{}", a.trim_end());
     }
     match &row.state {

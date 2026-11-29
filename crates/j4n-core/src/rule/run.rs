@@ -46,6 +46,8 @@ pub struct Act {
     /// The thread of the event: where what the rule starts or says belongs when it has no task of its own.
     pub thread: Option<String>,
     pub what: Do,
+    /// What the `key` of the rule's `limit` came to: a notice keeps it, so a fold can tell what was already said after a restart.
+    pub key: Option<String>,
 }
 
 /// The timer of a wait whose task waits for an answer: none runs.
@@ -213,7 +215,7 @@ fn clean(text: &str, max: usize) -> String {
 
 impl Rules {
     fn act(&self, rule: &Rule, ev: &Ev, depth: u8, what: Do) -> Act {
-        Act { rule: rule.id.clone(), cause: ev.seq, depth, task: ev.task.clone(), thread: ev.thread.clone(), what }
+        Act { rule: rule.id.clone(), cause: ev.seq, depth, task: ev.task.clone(), thread: ev.thread.clone(), what, key: None }
     }
 
     /// The actions the rules ask for in answer to `ev`.
@@ -259,7 +261,11 @@ impl Rules {
 
     fn fire(&self, st: &mut State, i: usize, ev: &Ev, env: &dyn Env, now: u64, depth: u8) -> Option<Act> {
         let rule = self.list.get(i)?;
-        let key = (i, key_of(rule.limit.as_ref().map_or(Per::Task, |l| l.per), ev));
+        let mut key = (i, key_of(rule.limit.as_ref().map_or(Per::Task, |l| l.per), ev));
+        let counted = rule.limit.as_ref().and_then(|l| l.key.as_ref()).map(|k| clean(&k.render(env), NOTE_CHARS));
+        if let Some(k) = &counted {
+            key.1 = format!("{}\u{1f}{k}", key.1);
+        }
         if rule.cooldown_ms.is_some_and(|cd| st.last.get(&key).is_some_and(|last| now < last.saturating_add(cd))) {
             return None;
         }
@@ -294,7 +300,7 @@ impl Rules {
         st.fired.entry(key.clone()).or_default().push_back(now);
         st.last.insert(key, now);
         st.rate.push_back(now);
-        Some(self.act(rule, ev, depth, what))
+        Some(Act { key: counted, ..self.act(rule, ev, depth, what) })
     }
 
     /// What the rule does, its words filled in.

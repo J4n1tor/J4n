@@ -19,7 +19,7 @@ max = 50
 
 [[setting]]
 id = "habits.cold_tokens"
-doc = "cache-cold: a request that wrote at least this many tokens to the cache and read none of it."
+doc = "cache-cold: a request that wrote at least this many tokens to the cache and read none of it (a doer that says the cache of each request: the own agent, not Claude Code)."
 ty = "int"
 default = 2000
 min = 100

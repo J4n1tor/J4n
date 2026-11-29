@@ -270,6 +270,21 @@ fn only_a_failed_test_run_comes_back_to_the_main_lane() {
 }
 
 #[test]
+fn with_the_pack_off_a_line_reads_no_task_row_for_chores() {
+    // the pack off: no chore rows, the switch as it ships; a chore row in the book is not looked at (no `report.made`, nothing waits)
+    let f = fx(vec![lane("claude", &["main", "main again", "and again"])], |c| c.doer = Some("claude".into()));
+    assert!(f.front.cfg().offload.chores.is_empty());
+    bound(&f);
+    let mut spec = f.tasks()[0].spec.clone();
+    (spec.role, spec.parent) = (Some("chore".into()), None);
+    let chore = f.rig.tasks.spawn(spec, Actor::Core).unwrap();
+    f.rig.finished(&chore);
+    let Said::Started { task } = f.say("find where the Gate is") else { panic!("{}", f.rig.dump()) };
+    f.rig.finished(&task);
+    assert!(f.rig.of_kind("report.made").is_empty() && f.lanes.waiting("main").is_empty(), "{}", f.rig.dump());
+}
+
+#[test]
 fn the_day_s_cap_keeps_a_chore_with_the_main_lane_and_says_so() {
     let own = Scripted::with_caps("own", Caps { live: true, resume: true, brief: true, ..Caps::default() }, vec![vec![Beat::Session("o".into()), Beat::Spend(0.09), say(&report("found")), end(&report("found"))]]);
     let f = fx(vec![lane("claude", &["main", "main two"]), own], |c| {

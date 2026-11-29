@@ -43,16 +43,16 @@ live = false
 
 [[setting]]
 id = "shape.model"
-doc = "The shaper: a doer, a colon and the model it is asked for (`light:anthropic/claude-haiku-5.5`, `light` is the small model of the pack jev, on your OpenRouter key). With no such doer, shape says `not run` and why, and lines go as typed."
+doc = "The shaper: a doer, a colon and the model it is asked for (`claude:haiku`, haiku on your Claude subscription; `light:anthropic/claude-haiku-5.5` is the small model of the pack jev, on your OpenRouter key). With no such doer, shape says `not run` and why, and lines go as typed."
 ty = "str"
-default = "light:anthropic/claude-haiku-5.5"
+default = "claude:haiku"
 live = false
 
 [[setting]]
 id = "shape.judge"
-doc = "The judge, of another family than the shaper, in the same form; `off` for none."
+doc = "The judge, in the same form; `off` for none. A model of another family than the shaper's judges best (`light:deepseek/deepseek-v4.1-flash` on your OpenRouter key); with Claude alone it is haiku again, in a request of its own."
 ty = "str"
-default = "light:deepseek/deepseek-v4.1-flash"
+default = "claude:haiku"
 live = false
 
 [[setting]]
@@ -73,7 +73,7 @@ live = false
 
 [[setting]]
 id = "shape.timeout"
-doc = "How long the shaper and the judge are each given to answer."
+doc = "How long the shaper and the judge are each given to answer. On claude each ask starts a child of its own, which takes seconds before haiku answers."
 ty = "dur"
-default = "3s"
+default = "30s"
 live = false

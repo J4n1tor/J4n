@@ -66,11 +66,16 @@ pub struct World {
     /// What loading found that the operator should read: a file that is wrong, a log that was repaired.
     pub notices: Vec<String>,
     _timers: Arc<Timers>,
+    /// What finds what is wrong with J4n, when the pack is on: it has its last look when the world closes, before the doers are shut down.
+    finder: Option<Arc<j4n_contribute::Finder>>,
 }
 
 impl World {
     /// Let go of what outlives the process if it is not told: the children, and the end of the Log.
     pub fn close(&self) {
+        if let Some(f) = &self.finder {
+            f.finish();
+        }
         self.doers.iter().for_each(|d| d.shutdown());
         self.front.log().sync();
     }
@@ -656,11 +661,12 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let _ = watch_to.set(watch.clone());
     front.upstream = Some(watch);
     // what finds what is wrong with J4n and keeps it here, when the pack is on
-    if harness.info.iter().any(|i| i.id == "contribute" && i.on) {
+    let finder = harness.info.iter().any(|i| i.id == "contribute" && i.on).then(|| {
         let finder = Arc::new(j4n_contribute::Finder::new(&log, &folds, &live, &tables, &proposals));
         j4n_contribute::Finder::start(&finder);
-        front.contribute = Some(finder);
-    }
+        front.contribute = Some(finder.clone());
+        finder
+    });
     // the lines typed while a task works, when the pack is on (its switch, the setting `inbox`, is off until it is turned on)
     if harness.info.iter().any(|i| i.id == "inbox" && i.on) {
         front.inbox = Some(Arc::new(j4n_inbox::Desk::new(&log, &folds, &settings, &tables)));
@@ -719,7 +725,10 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     if interactive {
         j4n_core::front::fonts::warm(); // what the marks' `auto` comes to is looked for while the rest starts
     }
-    let mut front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_librarian(&shelf).with_post(&mailbox).with_live(live, live_plans, reload);
+    // each builder makes the core anew, so what holds the front weakly (the shelf, the mailbox, the hooks below) is given it after all of them
+    let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_live(live, live_plans, reload);
+    let front = if let Some((desk, _, _)) = shape { front.with_desk(desk) } else { front };
+    let front = front.with_librarian(&shelf).with_post(&mailbox);
     // the rule that answers for a signed charter asks this program for the Gate, the clock, the tree of a task and what a tree has spent
     if let Some(hooks) = front.charter_hooks() {
         charters.attach(hooks);
@@ -728,12 +737,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     if let Some(gate) = front.who().gate() {
         gate.hold_by(front.envoy_hold_hook());
     }
-    if let Some((desk, _, _)) = shape {
-        front = front.with_desk(desk);
-    }
     bench.set_brief(front.brief_hook());
     front.follow_edits();
-    Ok(World { front, doers: everyone, notices, _timers: timers })
+    Ok(World { front, doers: everyone, notices, _timers: timers, finder })
 }
 
 /// The tools that reach out, and the memory among them: `memory` is the model's `recall`, anything else is the outside's.

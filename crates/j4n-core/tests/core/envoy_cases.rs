@@ -60,6 +60,39 @@ fn an_envoy_opens_only_where_the_crew_and_the_word_and_a_screen_allow_and_the_re
 }
 
 #[test]
+fn an_envoy_on_a_program_with_no_bridge_to_its_tools_says_so_in_its_chat_and_one_with_the_bridge_is_told_its_tools() {
+    use j4n_core::front::envoy::{TOOLS_CLI, TOOLS_NONE};
+    for bridged in [false, true] {
+        let alpha = Scripted::new("alpha", vec![vec![Beat::Session("e".into()), end("envoy")], vec![Beat::Session("e".into()), end("envoy")]]);
+        let f = fx(vec![alpha], |c| {
+            settings(c);
+            if bridged {
+                c.orchestrate.scouts = vec!["alpha".into()];
+            }
+        });
+        let Said::Enter(chat) = f.front.envoy_said("main") else { panic!("{}", f.rig.dump()) };
+        let mut told = Vec::new();
+        for line in ["tidy the docs", "and the readme"] {
+            let task = match f.front.say(&chat, line) {
+                Said::Started { task } => task,
+                other => panic!("{other:?}\n{}", f.rig.dump()),
+            };
+            f.rig.finished(&task);
+            told.push(f.tasks().into_iter().find(|t| t.id == task).and_then(|t| t.spec.input.get("context").and_then(|c| c.as_str()).map(String::from)).unwrap_or_default());
+        }
+        let warned: Vec<String> = f.notes().into_iter().filter(|n| n.contains("has no way to the envoy's tools")).collect();
+        if bridged {
+            assert!(told[0].contains(TOOLS_CLI) && warned.is_empty(), "{told:?} {warned:?}");
+        } else {
+            assert!(told[0].contains(TOOLS_NONE) && !told[0].contains("j4n py"), "the doer is not sent to a bridge it does not have: {told:?}");
+            assert_eq!(warned.len(), 1, "the operator is told once, in the envoy's chat: {:?}", f.notes());
+            assert!(warned[0].starts_with("envoy · alpha has no way") && warned[0].contains("`kit.mode` on"), "{warned:?}");
+        }
+        assert!(!told[1].contains("envoy"), "the line is on the first turn of the session only: {told:?}");
+    }
+}
+
+#[test]
 fn a_question_of_the_work_is_shown_in_the_envoy_chat_and_nowhere_else_and_main_says_where_it_waits() {
     let (f, chat, task) = asking();
     assert_eq!(f.front.envoy_of_task(&task).as_deref(), Some(chat.as_str()));

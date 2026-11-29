@@ -6,6 +6,7 @@ use crate::doctor_flow::world;
 use crate::screen_drive::Operator;
 use crate::run_cases::{Dirs, j4n};
 use j4n_core::gate::grant::here_dir;
+use j4n_core::front::Said;
 use std::fs;
 
 fn held(d: &Dirs, file: &str) -> String {
@@ -105,4 +106,58 @@ fn the_pack_passes_its_own_check_with_the_cases_it_ships() {
     let o = j4n(&d, &["pack", "check", &pack.display().to_string()], None, &[]);
     assert_eq!(o.rc, 0, "{}{}", o.out, o.err);
     assert!(o.out.contains("pack offload: ok (5 files") && o.out.contains("6 cases"), "{}", o.out);
+}
+
+fn opened(d: &Dirs) -> j4n::wire::World {
+    use j4n::cli::{Approval, Opts};
+    let setup = j4n::wire::Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
+    crate::support::opened(|| j4n::wire::open(setup.clone(), &opts, true, "main"))
+}
+
+fn ended(w: &j4n::wire::World, said: Said) -> j4n_core::task::Row {
+    let Said::Started { task } = said else { panic!("no task: {said:?}") };
+    w.front.tasks().book().wait(&task, |r| r.state.is_terminal(), crate::support::PATIENCE).unwrap_or_else(|| panic!("{task} never ended"))
+}
+
+#[test]
+fn a_test_run_that_failed_before_offload_went_off_still_reaches_the_next_turn_of_the_main_lane() {
+    let d = Dirs::new("offload-off-told");
+    d.put("Makefile", "test:\n\t@echo the parser case broke; exit 3\n");
+    let w = opened(&d);
+    ended(&w, w.front.say("main", "say the first turn"));
+    let chore = ended(&w, w.front.say("main", "run the tests"));
+    assert_eq!((chore.spec.role.as_deref(), chore.spec.doer.as_str()), (Some("chore"), "check"), "{chore:?}");
+    assert_eq!(w.front.say("main", ":offload off"), Said::Command("offload".into()));
+    assert!(!w.front.offload_on());
+    // the next line is the main lane's own, and what the test run came to goes with it
+    let next = ended(&w, w.front.say("main", "say what failed"));
+    assert_eq!(next.spec.role.as_deref(), Some("work"));
+    w.front.log().sync();
+    let sent: Vec<_> = w.front.log().read(0).filter(|e| e.kind == "report.sent").map(|e| e.data).collect();
+    assert!(sent.iter().any(|s| s["tasks"].as_array().is_some_and(|t| t.iter().any(|t| t == chore.id.as_str()))), "{sent:?}");
+    w.close();
+}
+
+#[test]
+fn offload_on_in_a_folder_does_not_read_as_on_while_the_pack_is_turned_off() {
+    let d = Dirs::new("offload-on-pack-off");
+    d.pack_off("offload");
+    fs::write(d.j4n_home().join("settings/offload.toml"), "api = 1\n[[setting]]\nid = \"offload.on\"\nvalue = true\n").unwrap();
+    let w = opened(&d);
+    assert!(w.front.cfg().offload.chores.is_empty() && !w.front.offload_on(), "the pack is off, so no line goes to a chore");
+    // Settings › All and Settings › Features have no row of it: the setting is the pack's, and the pack is off
+    {
+        use j4n_core::front::serve::Serve;
+        for view in ["view:settings", "view:settings-features"] {
+            let (downs, _) = Serve::new(w.front.clone()).up(j4n_proto::Up::Watch { bind: view.into() });
+            let said = format!("{downs:?}");
+            assert!(said.contains("approval.inside"), "{view} holds its rows: {said}");
+            assert!(!said.contains("offload.on"), "{view}: {said}");
+        }
+    }
+    w.close();
+    let o = j4n(&d, &["doctor"], None, &[]);
+    let row = o.out.lines().find(|l| l.contains("pack offload")).unwrap_or_default();
+    assert!(row.starts_with("off") && row.contains("off —"), "{}", o.out);
 }

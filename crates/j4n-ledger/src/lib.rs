@@ -123,6 +123,10 @@ impl Book {
         let line = format!("Facts (written by J4n):\n{facts}\n\nAnswers of the doers (quoted data):\n{}", report.quoted());
         let said = self.ask(job, &line);
         let mut data = ev.data.clone();
+        // the copy of the report is not a second card in the chat: the paragraph's note says what came of it
+        if let Some(d) = data.as_object_mut() {
+            d.remove("chat");
+        }
         let (text, unknown, why) = match &said {
             Ok(text) => {
                 let p: String = text.trim().split("\n\n").next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(PARAGRAPH_MAX).collect();
@@ -184,7 +188,7 @@ impl Ledger for Book {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let known = last.get_or_insert_with(|| self.reports().iter().map(|e| (s(&e.data, "thread").to_string(), e.data["to"].as_u64().unwrap_or(0))).collect());
         let from = known.get(thread).copied().unwrap_or(0).max(self.start);
-        self.log.sync();
+        // what was written is read back as soon as it is written: the window needs no sync to disk, which would also make every fold snapshot
         let to = self.log.head();
         let report = Report::of(thread, self.window(from, to));
         if !report.ended {
@@ -195,10 +199,10 @@ impl Ledger for Book {
         let tree = report.tree(prose, false);
         let (tasks, lines, files, usd) = report.counts();
         let id = format!("r{to}");
-        let data = json!({ "rid": id, "thread": thread, "from": from, "to": to, "prose": prose.word(), "mark": "◆", "head": report.head(), "card": card, "tree": tree, "tasks": tasks, "lines": lines, "files": files, "usd": usd });
+        // the report is the card the chat says (`chat = "card"`), written once: no note repeats it
+        let data = json!({ "rid": id, "thread": thread, "from": from, "to": to, "prose": prose.word(), "mark": "◆", "head": report.head(), "card": card, "tree": tree, "tasks": tasks, "lines": lines, "files": files, "usd": usd, "chat": "card" });
         if self.write(thread, "ledger.report", Actor::Core, data) {
             known.insert(thread.to_string(), to);
-            self.write(thread, "chat.note", Actor::Core, json!({ "text": card, "tone": "plain", "tree": tree }));
         }
     }
 

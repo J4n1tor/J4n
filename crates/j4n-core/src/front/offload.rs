@@ -81,6 +81,10 @@ impl Front {
     /// lane's (the rows say why when it stays for a reason, such as the day's cap). A thread that has had no turn has no turn to be under, and
     /// a line typed while a task works steers it: neither is a chore.
     pub(super) fn chore_take(&self, thread: &str, text: &str) -> Option<Said> {
+        // with the pack off there is no chore to take or to tell, so a line does no work here; with `:offload off` the chores that ran are still told
+        if self.0.cfg().offload.chores.is_empty() {
+            return None;
+        }
         self.chore_collect(thread);
         if !self.offload_on() {
             return None;

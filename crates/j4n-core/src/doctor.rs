@@ -284,7 +284,7 @@ const OFF: [(&str, &str, &str); 28] = [
     ("kit.judge", "sends text to Jev; per project, yours to allow", "Settings › All › kit.judge"),
     ("route.hosts", "the host pick waits for more measured runs", "Settings › All › route.hosts"),
     ("watch.upstream", "asks the internet, quietly and on a timer, whether the tools J4n uses have a new release; off until you want it", "Settings › All › watch.upstream"),
-    ("watch.canary", "installs and runs a new release once; yours to allow", "Settings › All › watch.canary"),
+    ("watch.canary", "would run a new release once where its source has a `canary` row, and no source J4n ships has one", "Settings › All › watch.canary"),
     ("web.local", "a fetch may not reach your machine or network", "Settings › All › web.local"),
     ("brief.recall", "off until a measured run shows fewer turns and no drop in pass", "Settings › All › brief.recall"),
     ("brief.plain_answer", "off until an A/B run shows no drop in pass", "Settings › All › brief.plain_answer"),

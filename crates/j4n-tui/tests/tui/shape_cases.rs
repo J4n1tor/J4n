@@ -169,6 +169,24 @@ fn control_o_gives_the_card_the_keys_to_move_keep_and_pick() {
 }
 
 #[test]
+fn with_the_switch_off_control_o_is_not_the_cards_and_a_card_that_had_the_keys_gives_them_back_to_the_line() {
+    let mut app = app();
+    on(&mut app);
+    type_in(&mut app, "fix the parser thing");
+    card(&mut app, vec![head("fix the parser thing", "ready"), row("file:1", &["file", "a.rs", "exist"], Tone::Good)]);
+    app.key(ctrl('o'));
+    assert!(app.composer.focus, "the card has the keys");
+    // the switch goes off while the card has them: the next letters are the line's again
+    app.down(Down::Value { bind: "shape:on".into(), value: Json::Bool(false), rev: 2 });
+    type_in(&mut app, "!");
+    assert_eq!(app.line.buf, "fix the parser thing!", "the letter went to the line, not to a card that is off");
+    assert!(!app.composer.focus);
+    app.key(ctrl('o'));
+    assert!(!app.composer.focus, "⌃o gives no card the keys while the switch is off");
+    assert_eq!(enter(&mut app), [say("fix the parser thing!", &[])], "and Enter sends the line as typed");
+}
+
+#[test]
 fn a_card_for_another_text_is_not_shown_and_a_pass_is_a_mark_at_the_edge() {
     let mut app = app();
     on(&mut app);

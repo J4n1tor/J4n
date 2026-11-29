@@ -333,6 +333,7 @@ impl App {
             Down::Value { bind, value, .. } => {
                 if bind == SHAPE_ON {
                     self.composer.on = value.as_bool().unwrap_or(false);
+                    self.composer.focus &= self.composer.on;
                 }
                 if bind == j4n_proto::LOOK_FILE {
                     (self.events, self.redraw) = (crate::display::event::Look::of(&value), true);

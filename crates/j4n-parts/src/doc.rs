@@ -44,12 +44,11 @@ fn id_of(cell: &str) -> String {
     id.trim_end_matches('-').to_string()
 }
 
-/// The first backticked span of `cell`, as words.
+/// The backticked span `cell` starts with, as words; none when words come first, as a backticked word in prose is no command.
 fn command(cell: &str) -> Vec<String> {
-    let mut it = cell.split('`');
-    it.next();
-    match (it.next(), it.next()) {
-        (Some(span), Some(_)) => span.split_whitespace().map(String::from).collect(),
+    let mut it = cell.trim_start_matches(['*', ' ']).split('`');
+    match (it.next(), it.next(), it.next()) {
+        (Some(""), Some(span), Some(_)) => span.split_whitespace().map(String::from).collect(),
         _ => Vec::new(),
     }
 }
@@ -105,7 +104,8 @@ fn tables(text: &str) -> Vec<(Vec<String>, Vec<Vec<String>>)> {
 
 fn from_table(head: &[String], rows: &[Vec<String>]) -> Vec<Part> {
     let gate = head.iter().position(|h| h.split_whitespace().any(|w| w == "gate"));
-    let words = WORDS.iter().find_map(|w| head.iter().position(|h| h == w)).unwrap_or(1.min(head.len().saturating_sub(1)));
+    // the first column is the id, so a plan whose first column is called Step takes its words from another, when one is named so
+    let words = WORDS.iter().find_map(|w| head.iter().skip(1).position(|h| h == w).map(|i| i + 1)).or_else(|| WORDS.iter().find_map(|w| head.iter().position(|h| h == w))).unwrap_or(1.min(head.len().saturating_sub(1)));
     let cell = |r: &Vec<String>, i: usize| r.get(i).cloned().unwrap_or_default();
     rows.iter()
         .map(|r| {

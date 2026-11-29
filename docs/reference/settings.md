@@ -284,7 +284,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 |---|---|---|---|---|---|---|---|
 | `habits.big_chars` | int | `16000` | 1000–32000 | yes |  |  | big-output: a shell output at least this many characters long (about four to a token). |
 | `habits.chore` | int | `3` | 2–50 | yes |  |  | manual-chore: the same short line typed this many times in seven days. |
-| `habits.cold_tokens` | int | `2000` | 100–1000000 | yes |  |  | cache-cold: a request that wrote at least this many tokens to the cache and read none of it. |
+| `habits.cold_tokens` | int | `2000` | 100–1000000 | yes |  |  | cache-cold: a request that wrote at least this many tokens to the cache and read none of it (a doer that says the cache of each request: the own agent, not Claude Code). |
 | `habits.mode` | str | `show` | show, off | yes |  |  | Whether J4n says it when it sees a habit that wastes: `show` (the default) adds one dim row for each (never a steer, never a task); `off` says nothing new, as before. |
 | `habits.rebuild_usd` | num | `0.05` | 0.0–100.0 | yes |  |  | cache-cold: the request must have cost at least this much (its whole cost: the Log has no price per token). |
 | `habits.reread` | int | `3` | 2–50 | yes |  |  | reread: the same read this many times in half an hour, with nothing changed in the project. |
@@ -402,17 +402,19 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 | Setting | Type | Default | Words | Live | Shown | Follows | What it does |
 |---|---|---|---|---|---|---|---|
 | `shape.format` | str | `auto` | list, plain, sections, xml, auto | no |  |  | How the kept rows are written for the doer: `list`, `plain`, `sections`, `xml`, or `auto` (the format a `shape_format` row names for the doer, else `list`). |
-| `shape.judge` | str | `light:deepseek/deepseek-v4.1-flash` |  | no |  |  | The judge, of another family than the shaper, in the same form; `off` for none. |
+| `shape.judge` | str | `claude:haiku` |  | no |  |  | The judge, in the same form; `off` for none. |
 | `shape.max_notes_tokens` | int | `120` | 40–400 | no |  |  | The most the notes may come to, measured as characters divided by four. |
-| `shape.model` | str | `light:anthropic/claude-haiku-5.5` |  | no |  |  | The shaper: a doer, a colon and the model it is asked for (`light:anthropic/claude-haiku-5.5`, `light` is the small model of the pack jev, on your OpenRouter key). |
+| `shape.model` | str | `claude:haiku` |  | no |  |  | The shaper: a doer, a colon and the model it is asked for (`claude:haiku`, haiku on your Claude subscription; `light:anthropic/claude-haiku-5.5` is the small model of the pack jev, on your OpenRouter key). |
 | `shape.on` | bool | `false` |  | yes |  |  | Shape each line before it goes to the agent. |
 | `shape.skip` | str | (empty) |  | no |  |  | Lines that are never shaped, whole and apart from case, separated by commas (a short reply such as `continue` is never shaped anyway). |
 | `shape.style` | str | `notes` | notes, rewrite | no |  |  | `notes` adds sourced notes under the line; `rewrite` also offers a clean version of it (the typed line always goes with it). |
-| `shape.timeout` | dur | `3s` |  | no |  |  | How long the shaper and the judge are each given to answer. |
+| `shape.timeout` | dur | `30s` |  | no |  |  | How long the shaper and the judge are each given to answer. |
 | `shape.tone` | str | `keep` | keep, plain, brief, detailed | no |  |  | For `rewrite`: `keep` fixes typos and grammar only, `plain`, `brief` or `detailed` also reword. |
 | `shape.words` | str | (empty) |  | no |  |  | Your own instruction to the shaper, for example `always name the test command`. |
 
-- **`shape.model`**: The shaper: a doer, a colon and the model it is asked for (`light:anthropic/claude-haiku-5.5`, `light` is the small model of the pack jev, on your OpenRouter key). With no such doer, shape says `not run` and why, and lines go as typed.
+- **`shape.judge`**: The judge, in the same form; `off` for none. A model of another family than the shaper's judges best (`light:deepseek/deepseek-v4.1-flash` on your OpenRouter key); with Claude alone it is haiku again, in a request of its own.
+- **`shape.model`**: The shaper: a doer, a colon and the model it is asked for (`claude:haiku`, haiku on your Claude subscription; `light:anthropic/claude-haiku-5.5` is the small model of the pack jev, on your OpenRouter key). With no such doer, shape says `not run` and why, and lines go as typed.
+- **`shape.timeout`**: How long the shaper and the judge are each given to answer. On claude each ask starts a child of its own, which takes seconds before haiku answers.
 
 ## skills
 

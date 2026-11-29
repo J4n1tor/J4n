@@ -279,8 +279,8 @@ fn the_chat_is_read_back_from_the_log_when_j4n_is_started_again_and_the_session_
         op.until("the approval", |s| s.contains("allow Bash") && asked(s));
         op.press(vec![alt('y')]);
         op.until("the answer", |s| s.contains("Built."));
-        // the ledger is on: the card of the settled thread is part of the chat, and comes after the answer
-        op.until("the report card", |s| s.contains("◆ ledger"));
+        // the thread has settled before the chat is read: nothing comes after it
+        wait_idle(&world);
         op.until("the keys back in the bottom row", |s| s.lines().next_back().is_some_and(|l| l.contains("⌥1–9 tabs")));
         chat_of(&op.last)
     };

@@ -298,7 +298,7 @@ fn text(data: &Json, key: &str) -> Option<String> {
     data.get(key).and_then(Json::as_str).map(str::to_string)
 }
 
-fn row_value(r: &Row, children: &[String]) -> Value {
+fn row_value(r: &Row, children: &[String], checked: bool) -> Value {
     let t = |s: &str| Value::text(s);
     let mut m = BTreeMap::from([
         ("id".to_string(), t(&r.id)),
@@ -321,6 +321,8 @@ fn row_value(r: &Row, children: &[String]) -> Value {
         ("origin".to_string(), t(&r.origin)),
         ("kept".to_string(), Value::Bool(r.kept.is_some())),
         ("applied".to_string(), Value::Bool(r.applied.is_some())),
+        // its work is checked by a task of its own: a step of a flow that has a check step, or a flow whose check step ran
+        ("checked".to_string(), Value::Bool(checked || r.spec.input.get("checked").and_then(Json::as_bool) == Some(true))),
     ]);
     let mut put = |k: &str, v: Option<Value>| {
         if let Some(v) = v {
@@ -567,17 +569,18 @@ impl Fold for Book {
         let kids = |id: &str| -> Vec<String> {
             inner.rows.values().filter(|r| r.spec.parent.as_deref() == Some(id)).map(|r| r.id.clone()).collect()
         };
+        let checks = |p: &Row| p.spec.doer.starts_with("flow:") && inner.rows.values().any(|r| r.spec.parent.as_deref() == Some(p.id.as_str()) && r.spec.doer == "check");
         if let Some(Key::Name(id)) = path.first() {
             return match id_number(id).and_then(|n| inner.rows.get(&n)) {
                 // the children are found by a look at every task: only when they are asked for
                 Some(r) => {
-                    let wants = path.get(1).is_none_or(|k| matches!(k, Key::Name(n) if n == "children"));
-                    row_value(r, &if wants { kids(&r.id) } else { Vec::new() }).at(&path[1..])
+                    let wants = |field: &str| path.get(1).is_none_or(|k| matches!(k, Key::Name(n) if n == field));
+                    row_value(r, &if wants("children") { kids(&r.id) } else { Vec::new() }, wants("checked") && checks(r)).at(&path[1..])
                 }
                 None => Value::Missing,
             };
         }
-        let all = inner.rows.values().map(|r| (r.id.clone(), row_value(r, &kids(&r.id)))).collect();
+        let all = inner.rows.values().map(|r| (r.id.clone(), row_value(r, &kids(&r.id), checks(r)))).collect();
         Value::Map(all).at(path)
     }
 

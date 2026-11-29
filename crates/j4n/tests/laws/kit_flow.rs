@@ -433,3 +433,63 @@ fn a_cell_of_the_own_agent_reaches_the_tools_it_is_offered_through_j4n_call_and_
     );
     w.close();
 }
+
+/// A world of the own agent with the librarian on (and the kit too, for a doer's cells), so its offer holds the tool `context`.
+fn open_librarian(d: &Dirs, gateway: &Mock, kit: bool) -> World {
+    fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
+    fs::write(d.j4n_home().join("settings/librarian.toml"), "api = 1\n[[setting]]\nid = \"librarian.on\"\nvalue = true\n").unwrap();
+    open(d, gateway, if kit { "on" } else { "" }, Mode::Write)
+}
+
+#[test]
+fn a_context_call_of_a_model_reaches_the_librarian_of_the_wired_front() {
+    let d = Dirs::new("kit-context");
+    let gateway = Mock::start(|_, n| if n == 0 { calls(&[("c1", "context", json!({ "want": "list", "why": "what is held" }))]) } else { answer("done") });
+    let w = open_librarian(&d, &gateway, false);
+    let row = line(&w, "look at the notes");
+    assert!(matches!(row.state, State::Done { ok: true }), "{:?}\n{}", row.state, dump(&w));
+    let seen = gateway.seen();
+    assert!(tools_of(&seen[0]).contains(&"context".to_string()), "{:?}", tools_of(&seen[0]));
+    let r = results(&seen[1]);
+    assert!(!r[0].contains("the front is gone"), "the librarian answers for the front the wiring made: {r:?}");
+    assert!(r[0].contains("context") || r[0].contains("nothing more is held"), "the menu: {r:?}");
+    w.close();
+}
+
+#[test]
+fn a_cell_of_the_own_agent_reaches_the_librarian_through_j4n_call() {
+    if !python_here() {
+        return;
+    }
+    let d = Dirs::new("kit-context-cell");
+    let cell = "import j4n\ntry:\n    print('said', j4n.call('context', want='list', why='what is held'))\nexcept j4n.HostError as e:\n    print('failed', e)";
+    let gateway = Mock::start(move |_, n| if n == 0 { calls(&[("c1", "py", json!({ "code": cell }))]) } else { answer("done") });
+    let w = open_librarian(&d, &gateway, true);
+    let row = line(&w, "look at the notes");
+    assert!(matches!(row.state, State::Done { ok: true }), "{:?}\n{}", row.state, dump(&w));
+    let r = results(&gateway.seen()[1]);
+    assert!(!r[0].contains("the front is gone") && !r[0].contains("failed"), "the bridge reaches the librarian: {r:?}");
+    assert!(r[0].contains("said"), "{r:?}");
+    w.close();
+}
+
+#[test]
+fn a_tell_call_of_a_model_reaches_the_post_of_the_wired_front() {
+    let d = Dirs::new("kit-tell");
+    let gateway = Mock::start(|_, n| if n == 0 { calls(&[("c1", "tell", json!({ "chat": "c9", "text": "the notes moved" }))]) } else { answer("done") });
+    let key = d.dir.join("key");
+    crate::support::key_file(&key, "sk-test-own-0001\n");
+    fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
+    fs::write(d.j4n_home().join("connectors/mine.toml"), format!("api = 1\n[[connector]]\nid = \"own\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\"]\n", gateway.url(), key.display())).unwrap();
+    fs::write(d.j4n_home().join("settings/chats.toml"), "api = 1\n[[setting]]\nid = \"chats.on\"\nvalue = true\n").unwrap();
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let opts = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
+    // a screen uses the chats, so the post is wired
+    let w = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
+    line(&w, "tell the other chat");
+    let seen = gateway.seen();
+    assert!(tools_of(&seen[0]).contains(&"tell".to_string()), "{:?}", tools_of(&seen[0]));
+    let r = results(&seen[1]);
+    assert!(!r[0].contains("the front is gone"), "the post answers for the front the wiring made: {r:?}");
+    w.close();
+}

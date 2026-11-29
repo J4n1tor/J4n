@@ -908,7 +908,7 @@ impl Rows {
     /// words on the turn that the operator reads; what the core only reports (a binding, a notice, a stop) is a mark the screen folds.
     fn noted(&mut self, ev: &Ev) {
         let Some(line) = settled_line(ev) else { return };
-        if ev.kind == "chat.note" && let Some(tree) = ev.data.get("tree").and_then(Json::as_array).filter(|t| !t.is_empty()) {
+        if (ev.kind == "chat.note" || super::chat::is_card(ev)) && let Some(tree) = ev.data.get("tree").and_then(Json::as_array).filter(|t| !t.is_empty()) {
             return self.card(ev, tree, line.tone);
         }
         let (icon, tone) = match (ev.kind.as_str(), line.role) {

@@ -1,7 +1,7 @@
 //! Prompt shaping (pack `shape`): while the operator types, a shaper model reads the draft and the thread
-//! and adds short notes, each pointing at a turn, a file or a check that J4n can look at without a model. A judge of another family
-//! reads them; the operator keeps the rows they want with a key, and the line goes to the doer exactly as typed with those rows in
-//! the Brief. Off by default (`:shape on`).
+//! and adds short notes, each pointing at a turn, a file or a check that J4n can look at without a model. A judge (of another
+//! family where one is at hand) reads them; the operator keeps the rows they want with a key, and the line goes to the doer
+//! exactly as typed with those rows in the Brief. Off by default (`:shape on`).
 //!
 //! - [`check`]: what holds of the shaper's answer, and why the rest was dropped.
 //! - [`state`]: what the shaper is shown, made from the Log and the folder.
@@ -80,7 +80,7 @@ pub fn load(tables: &Tables, settings: &Settings, root: &Path, log: &Log) -> (Ar
         format: word("shape.format", "auto"),
         words: word("shape.words", ""),
         max_tokens: settings.num("shape.max_notes_tokens", 120.0) as usize,
-        timeout_ms: settings.dur_ms("shape.timeout", 3_000),
+        timeout_ms: settings.dur_ms("shape.timeout", 30_000),
         checks,
         personas,
     };

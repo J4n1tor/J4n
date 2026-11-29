@@ -51,8 +51,9 @@ pub const SENTENCE: usize = 400;
 pub const NO_CHECK: &str = "a reflex needs a condition (`when` in a rule, `check` in `:reflex add`), in the rule language, such as `ctx.grew >= 0.01`: a judge asked at every turn costs more than it saves";
 
 /// Fields of events whose words come from a doer or a model, or from someone who typed them into a tool.
-const TAINTED: [&str; 17] = [
+const TAINTED: [&str; 18] = [
     "text", "answer", "report", "reason", "cmd", "out", "detail", "name", "message", "why", "question", "paths", "note", "summary", "body", "output", "error",
+    "key",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -92,6 +93,8 @@ pub struct LimitRow {
     pub per: Per,
     pub max: u32,
     pub within: Option<String>,
+    /// A template over the event: each value it renders to (a file, a line) is counted on its own, inside the task, thread or all.
+    pub key: Option<String>,
 }
 
 /// For `label`: what is written. The words are templates over the event, read like `text`.
@@ -216,6 +219,7 @@ pub(crate) struct Limit {
     pub per: Per,
     pub max: u32,
     pub within_ms: Option<u64>,
+    pub key: Option<Fmt>,
 }
 
 /// A rule as it runs: every expression and template read and checked.
@@ -421,7 +425,12 @@ impl RuleRow {
         });
         let after_ms = dur(&self.after, "after", &mut errs);
         let cooldown_ms = dur(&self.cooldown, "cooldown", &mut errs);
-        let limit = self.limit.as_ref().map(|l| Limit { per: l.per, max: l.max, within_ms: dur(&l.within, "limit.within", &mut errs) });
+        let limit = self.limit.as_ref().map(|l| {
+            // a key is only counted, never said: what a doer wrote may be in it bare
+            let key = l.key.as_deref().and_then(|k| Fmt::parse(k).map_err(|e| errs.push(format!("`limit.key`: {e}"))).ok());
+            errs.extend(key.iter().flat_map(|f| f.check(Some(&ROOTS))).map(|m| format!("`limit.key`: {m}")));
+            Limit { per: l.per, max: l.max, within_ms: dur(&l.within, "limit.within", &mut errs), key }
+        });
         if self.then != Then::Ask {
             let reads = when.iter().flat_map(Expr::unquoted_reads).chain(text.iter().flat_map(Fmt::unquoted_reads));
             if reads.into_iter().any(|p| p.first().is_some_and(|r| r == "ctx")) {
@@ -531,7 +540,7 @@ impl IncidentRow {
             return Err(errs);
         }
         let alert = Alert { incident: self.id.clone(), like: self.like.trim().into(), class: self.class.clone(), done: self.done.clone().unwrap_or_else(|| "flagged".into()), source: self.source.clone() };
-        let limit = Some(Limit { per: Per::Task, max: ALERT_MAX, within_ms: Some(ALERT_WITHIN_MS) });
+        let limit = Some(Limit { per: Per::Task, max: ALERT_MAX, within_ms: Some(ALERT_WITHIN_MS), key: None });
         Ok(Rule { id: format!("incident:{}", self.id), then: Then::Notice, on: self.on.clone(), when, text, limit, alert: Some(alert), ..Rule::default() })
     }
 }

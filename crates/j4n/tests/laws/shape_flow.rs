@@ -538,9 +538,59 @@ fn a_question_is_kept_only_once_an_option_is_picked_and_dropped_notes_are_not_se
     r.w.close();
 }
 
-/// A project and a gateway, the pack `shape` on (and the pack `jev`, which declares the doer `light`, when `jev`), and **no** row of `shape.model` or `shape.judge`: the
-/// defaults are what runs. The home's own row for `light` points it at the gateway, as the key of the operator would.
-fn defaults_rig(tag: &str, jev: bool) -> Rig {
+/// A `claude` that answers by the persona its line holds (the shaper's after `@DELAY@` seconds, the judge's, else `ok`), and writes each
+/// start and each line it is sent into `log`, outside the project. Each child has a session of its own, and one started with `--resume`
+/// has the session it resumes.
+const CLAUDE: &str = r##"#!/bin/sh
+case "$1" in
+  --version) echo "2.1.323 (Claude Code)"; exit 0;;
+  auth) echo '{"loggedIn":@AUTH@,"email":"a@example.com","subscriptionType":"max","authMethod":"claude.ai"}'; exit 0;;
+esac
+echo "start $*" >> '@LOG@'
+SID=00000000-0000-4000-8000-$(printf '%012d' $$)
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--resume" ] && SID="$a"
+  prev="$a"
+done
+reply() {
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]},"session_id":"%s"}\n' "$1" "$SID"
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","session_id":"%s","total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":1}}\n' "$1" "$SID"
+}
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '@LOG@'
+  case "$line" in
+    *'"type":"user"'*)
+      echo '{"type":"system","subtype":"init","cwd":"/work","session_id":"'$SID'","model":"claude-haiku-5-5","permissionMode":"default","tools":[]}'
+      case "$line" in
+        *"You read a line that someone is typing for a coding agent"*) sleep @DELAY@; reply '{\"verdict\":\"pass\"}';;
+        *"You read notes that were added to a line"*) reply '{\"items\":[],\"changes_ask\":false}';;
+        *) reply "ok";;
+      esac;;
+  esac
+done
+"##;
+
+/// How the `claude` above behaves, and who does the work.
+struct Fake {
+    /// The doer the thread is pinned to: `gpt` on the gateway, or `claude`.
+    doer: &'static str,
+    signed_in: bool,
+    /// Seconds the shaper's answer takes.
+    delay: u32,
+}
+
+const FAKE: Fake = Fake { doer: "gpt", signed_in: true, delay: 0 };
+
+/// A project, a gateway with the work doer `gpt` on it, the pack `shape` on (and the pack `jev`, which declares the doer `light`, when
+/// `jev`), the `claude` above, and the operator's `rows` and nothing else: with none, the defaults are what runs, the time to answer
+/// too. When `jev`, the home's own row for `light` points it at the gateway, as the key of the operator would.
+fn claude_rig(tag: &str, rows: &[(&str, &str)], jev: bool) -> (Rig, std::path::PathBuf) {
+    claude_rig_with(tag, rows, jev, FAKE)
+}
+
+fn claude_rig_with(tag: &str, rows: &[(&str, &str)], jev: bool, fake: Fake) -> (Rig, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
     let d = Dirs::new(tag);
     if !jev {
         d.pack_off("jev");
@@ -569,25 +619,101 @@ fn defaults_rig(tag: &str, jev: bool) -> Rig {
     let light = if jev { format!("[[connector]]\nid = \"light\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\", \"anthropic/claude-haiku-5.5\", \"deepseek/deepseek-v4.1-flash\"]\n", gateway.url(), key.display()) } else { String::new() };
     fs::write(d.j4n_home().join("connectors/mine.toml"), format!("api = 1\n{light}[[connector]]\nid = \"gpt\"\nis = \"model\"\ndialect = \"openai\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\"]\n", gateway.url(), key.display())).unwrap();
     fs::write(d.j4n_home().join("harness.toml"), format!("api = 1\n[[enable]]\nid = \"shape\"\n{}", if jev { "[[enable]]\nid = \"jev\"\n" } else { "" })).unwrap();
-    let w = open_with(&d, "gpt", false, Approval::Deny);
-    Rig { d, w, gateway, says }
+    let here = here_dir(&d.j4n_home(), &d.project());
+    fs::create_dir_all(&here).unwrap();
+    let text = rows.iter().fold("api = 1\n".to_string(), |t, (id, v)| t + &format!("[[setting]]\nid = \"{id}\"\nvalue = {v}\n"));
+    fs::write(here.join("settings.toml"), text).unwrap();
+    let log = d.dir.join("claude.log");
+    let program = d.dir.join("bin/claude");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, CLAUDE.replace("@LOG@", &log.display().to_string()).replace("@AUTH@", &fake.signed_in.to_string()).replace("@DELAY@", &fake.delay.to_string())).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: program.display().to_string() };
+    let opts = Opts { doer: Some(fake.doer.into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
+    let w = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
+    (Rig { d, w, gateway, says }, log)
+}
+
+/// What the `claude` above was started with and sent.
+fn claude_said(log: &std::path::Path) -> String {
+    fs::read_to_string(log).unwrap_or_default()
 }
 
 #[test]
-fn the_defaults_of_shape_name_a_doer_that_exists_so_the_shaper_runs_with_no_row_of_the_operators() {
-    let r = defaults_rig("shape-defaults-name-doer", true);
+fn the_defaults_of_shape_are_claudes_haiku_so_the_shaper_runs_on_the_subscription_with_no_row_of_the_operators() {
+    // a cold claude child takes seconds to answer the shaper (the fastest measured, 4 s): the time the defaults give is longer
+    let (r, log) = claude_rig_with("shape-defaults-claude", &[], false, Fake { delay: 4, ..FAKE });
+    on(&r.w);
+    let rows = drafted(&r.w, "add a --verbose flag to the cli");
+    let said = claude_said(&log);
+    assert_eq!(state_of(&rows), "pass", "{:?}\n{said}\n{}", texts(&rows), dump(&r.w));
+    assert!(said.lines().any(|l| l.starts_with("start ") && l.contains("--model haiku")), "the shaper was asked through claude, for haiku: {said}");
+    assert!(shaper_calls(&r.gateway).is_empty(), "no request went to a gateway key");
+    r.w.close();
+}
+
+#[test]
+fn a_doer_that_takes_no_brief_gets_the_persona_in_front_of_the_state_so_claude_can_be_the_shaper() {
+    let (r, log) = claude_rig("shape-claude-persona", &[("shape.model", "\"claude:haiku\""), ("shape.judge", "\"off\"")], false);
+    on(&r.w);
+    let rows = drafted(&r.w, "add a --verbose flag to the cli");
+    let said = claude_said(&log);
+    assert_eq!(state_of(&rows), "pass", "{:?}\n{said}\n{}", texts(&rows), dump(&r.w));
+    let line = said.lines().find(|l| l.contains("\"type\":\"user\"")).unwrap_or_else(|| panic!("claude was sent no line: {said}"));
+    let (persona, state) = (line.find(SHAPER).expect("the persona is in the line"), line.find("add a --verbose flag").expect("the state is in the line"));
+    assert!(persona < state, "the persona comes first, then the state: {line}");
+    r.w.close();
+}
+
+#[test]
+fn a_row_that_names_light_as_the_released_default_did_still_runs_through_light_when_jev_is_on() {
+    let (r, log) = claude_rig("shape-light-row", &[("shape.model", "\"light:anthropic/claude-haiku-5.5\""), ("shape.judge", "\"light:deepseek/deepseek-v4.1-flash\"")], true);
     on(&r.w);
     let rows = drafted(&r.w, "add a --verbose flag to the cli");
     assert_eq!(state_of(&rows), "pass", "{:?}\n{}", texts(&rows), dump(&r.w));
     let asked = shaper_calls(&r.gateway);
     assert_eq!(asked.len(), 1, "the shaper was asked once, through `light`");
-    assert_eq!(asked[0].json()["model"], "anthropic/claude-haiku-5.5", "the default model of `shape.model` went to the doer");
+    assert_eq!(asked[0].json()["model"], "anthropic/claude-haiku-5.5", "the model of the row went to the doer");
+    assert!(!claude_said(&log).contains(SHAPER), "and claude was not asked");
     r.w.close();
 }
 
 #[test]
-fn with_the_pack_that_declares_the_default_doer_off_the_line_says_which_pack_and_where_to_turn_it_on() {
-    let r = defaults_rig("shape-off", false);
+fn the_shapers_claude_children_go_when_they_have_answered_so_the_chat_on_claude_keeps_its_own() {
+    let (r, log) = claude_rig_with("shape-claude-pool", &[("shape.model", "\"claude:haiku\""), ("shape.judge", "\"off\"")], false, Fake { doer: "claude", ..FAKE });
+    started(&r.w, "fix the parser thing");
+    on(&r.w);
+    // more lines are shaped than the claude doer keeps children at once
+    for line in ["add a --verbose flag to the cli", "add a --quiet flag to the cli", "add a --color flag to the cli", "add a --json flag to the cli"] {
+        assert_eq!(state_of(&drafted(&r.w, line)), "pass", "{}", dump(&r.w));
+    }
+    r.w.front.say("main", ":shape off");
+    started(&r.w, "now the lexer");
+    let said = claude_said(&log);
+    let starts: Vec<&str> = said.lines().filter(|l| l.starts_with("start ")).collect();
+    assert!(!starts.iter().any(|l| l.contains("--resume")), "the chat's child was kept, so its next turn started nothing: {starts:#?}");
+    assert_eq!(starts.len(), 5, "one child for the chat and one for each line shaped: {starts:#?}");
+    r.w.close();
+}
+
+#[test]
+fn a_row_that_runs_the_shaper_through_light_needs_no_claude_sign_in_and_the_defaults_do() {
+    let off = Fake { signed_in: false, ..FAKE };
+    let light = [("shape.on", "true"), ("shape.model", "\"light:anthropic/claude-haiku-5.5\""), ("shape.judge", "\"light:deepseek/deepseek-v4.1-flash\"")];
+    let (r, _) = claude_rig_with("shape-need-light", &light, true, off);
+    let needs: Vec<String> = r.w.front.needs_unmet("main").into_iter().map(|u| u.need.id).collect();
+    assert!(!needs.contains(&"shape".to_string()), "the shaper and the judge run through light: {needs:?}");
+    r.w.close();
+    let (r, _) = claude_rig_with("shape-need-default", &[("shape.on", "true")], true, Fake { signed_in: false, ..FAKE });
+    let unmet = r.w.front.needs_unmet("main");
+    let shape = unmet.iter().find(|u| u.need.id == "shape").unwrap_or_else(|| panic!("the defaults run through claude: {unmet:?}"));
+    assert!(shape.why.contains("claude is not signed in"), "{}", shape.why);
+    r.w.close();
+}
+
+#[test]
+fn with_the_pack_that_declares_the_doer_of_a_row_off_the_line_says_which_pack_and_where_to_turn_it_on() {
+    let (r, _) = claude_rig("shape-off", &[("shape.model", "\"light:anthropic/claude-haiku-5.5\"")], false);
     on(&r.w);
     let rows = drafted(&r.w, "add a --verbose flag to the cli");
     let said = texts(&rows).join("\n");
@@ -595,4 +721,14 @@ fn with_the_pack_that_declares_the_default_doer_off_the_line_says_which_pack_and
     assert!(said.contains("`light`") && said.contains("pack jev") && said.contains("Settings › Packs › jev"), "the reason names the doer, its pack and the way to turn it on: {said}\n{}", dump(&r.w));
     assert!(shaper_calls(&r.gateway).is_empty() && doer_calls(&r.gateway).is_empty(), "nothing was sent");
     r.w.close();
+}
+
+#[test]
+fn with_the_pack_on_the_rule_of_the_charters_still_reads_the_front_it_was_given() {
+    let r = rig("shape-charter-hooks", &[], "gpt", false);
+    assert!(r.w.front.desk().is_some(), "the pack shape is on");
+    // nothing has run, so a tree has spent nothing; a hook that lost its front would say everything (the infinite spend)
+    assert_eq!(r.w.front.cfg().charters.spent("main"), 0.0, "{}", dump(&r.w));
+    started(&r.w, "fix the parser thing");
+    assert!(r.w.front.cfg().charters.spent("main").is_finite(), "{}", dump(&r.w));
 }

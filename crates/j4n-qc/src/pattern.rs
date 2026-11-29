@@ -65,6 +65,8 @@ pub struct Pattern {
     #[serde(default, rename = "match")]
     pub pattern: Option<String>,
     #[serde(default)]
+    pub unless: Option<String>,
+    #[serde(default)]
     pub argv: Vec<String>,
     #[serde(default)]
     pub instructions: Option<String>,
@@ -118,6 +120,7 @@ pub struct Ready {
     lang: Vec<Regex>,
     not: Vec<Regex>,
     pub re: Option<Regex>,
+    pub(crate) unless: Option<Regex>,
 }
 
 impl Ready {
@@ -135,7 +138,8 @@ impl Ready {
             (Way::Jev, _) if p.instructions.as_deref().is_none_or(|i| i.trim().is_empty()) => return Err("a jev pattern needs `instructions`".into()),
             _ => None,
         };
-        Ok(Ready { p, lang, not, re })
+        let unless = p.unless.as_deref().map(Regex::new).transpose().map_err(|e| format!("`unless` is not a regular expression: {e}"))?;
+        Ok(Ready { p, lang, not, re, unless })
     }
 
     /// Whether the pattern looks at this file.

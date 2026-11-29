@@ -186,6 +186,8 @@ struct Shared {
     clock: Arc<dyn Clock>,
     max_line: usize,
     declared: RwLock<HashMap<String, Declared>>,
+    /// How many readers were opened from the first seq: each is a read of the whole Log, which grows with it.
+    reads: AtomicU64,
     join: Mutex<Option<JoinHandle<()>>>,
     _lock: File,
 }
@@ -462,6 +464,7 @@ impl Log {
             clock: opts.clock,
             max_line: opts.max_line,
             declared: RwLock::default(),
+            reads: AtomicU64::new(0),
             join: Mutex::new(Some(join)),
             _lock: lock,
         }));
@@ -637,7 +640,15 @@ impl Log {
 
     /// The events from `from` on, as the files hold them now.
     pub fn read(&self, from: u64) -> Reader {
+        if from == 0 {
+            self.0.reads.fetch_add(1, Ordering::Relaxed);
+        }
         Reader::open(&self.0.dir, from)
+    }
+
+    /// How many times the whole Log was read (a reader from the first seq): what a path that should not grow with the Log is held to.
+    pub fn reads(&self) -> u64 {
+        self.0.reads.load(Ordering::Relaxed)
     }
 
     /// Sync the log to disk and let the sinks snapshot.

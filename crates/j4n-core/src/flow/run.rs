@@ -65,6 +65,11 @@ pub trait Host: Send + Sync {
     fn ctl(&self, task: &str, ctl: Ctl);
     /// Bring the work a task kept in a place of its own to the project's folder: the words that say what was done.
     fn take(&self, task: &str) -> Result<String, String>;
+    /// The work the place of `task` holds now, as it would be brought over: for a task that mended another's work in its
+    /// place, the whole of it, kept under the first. `None` when no place of its own holds any.
+    fn look(&self, _task: &str) -> Option<crate::place::Kept> {
+        None
+    }
     /// Who does `role`, for `text`, excluding these doers.
     fn elect(&self, role: &str, text: &str, thread: Option<&str>, exclude: &[String], mode: Mode) -> Result<Elected, String>;
     fn event(&self, task: &str, doer: &str, kind: &str, data: Json);
@@ -134,19 +139,26 @@ impl Host for TaskHost {
     fn take(&self, task: &str) -> Result<String, String> {
         use crate::place::{Take, Taken};
         let tasks = self.tasks()?;
-        // a task that mended the work of another worked in its place: the work is kept under the first
-        let mut task = task.to_string();
-        for _ in 0..8 {
-            match tasks.book().get(&task).and_then(|r| r.spec.place.strip_prefix('@').map(String::from)) {
-                Some(origin) => task = origin,
-                None => break,
-            }
-        }
+        let task = origin(&tasks, task);
         match tasks.take(&task, Take::Apply).map_err(|p| p.msg)? {
             Taken::Nothing => Ok("there was nothing to bring over".into()),
             Taken::Clean(work, notes) => Ok(format!("brought over {}{}", work.counts(), if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) })),
             Taken::Blocked { why, .. } => Err(format!("it does not apply: {why}")),
         }
+    }
+
+    fn look(&self, task: &str) -> Option<crate::place::Kept> {
+        use crate::place::{Take, Taken, Work};
+        let tasks = self.tasks().ok()?;
+        let task = origin(&tasks, task);
+        let kept = tasks.book().get(&task)?.kept?;
+        // what it holds now, not what it held when the first pass ended: a later pass changed it in the same place
+        let work = match tasks.take(&task, Take::Look) {
+            Ok(Taken::Clean(work, _) | Taken::Blocked { work, .. }) => work,
+            Ok(Taken::Nothing) => Work::default(),
+            Err(_) => return Some(kept),
+        };
+        Some(crate::place::Kept { work, ..kept })
     }
 
     fn elect(&self, role: &str, text: &str, thread: Option<&str>, exclude: &[String], mode: Mode) -> Result<Elected, String> {
@@ -163,6 +175,17 @@ impl Host for TaskHost {
             None => Report::plain(answer, "the task is gone"),
         }
     }
+}
+
+/// The task whose place holds the work of `task`: a task that mended the work of another worked in its place (`@t4`), and the
+/// work is kept under the first.
+fn origin(tasks: &Tasks, task: &str) -> String {
+    let mut task = task.to_string();
+    for _ in 0..8 {
+        let Some(next) = tasks.book().get(&task).and_then(|r| r.spec.place.strip_prefix('@').map(String::from)) else { break };
+        task = next;
+    }
+    task
 }
 
 /// Where a flow doer finds its host: set once the loop is up, because the loop is made of the doers.
@@ -538,6 +561,10 @@ impl Go {
         if s.hold {
             input.insert("hold".into(), json!(true));
         }
+        // a flow with a check step of its own checks its work there: the lane check after a task (a rule) leaves its steps alone
+        if !doer.starts_with("flow:") && doer != "check" && self.flow.checks() {
+            input.insert("checked".into(), json!(true));
+        }
         if !doer.starts_with("flow:") && !self.host.code(&doer) {
             // a doer that takes a Brief is told what kind of line this is, and that a step that only reads may not change anything
             let contract = brief::contract(goal, false, spec.tune.mode == Mode::Read);
@@ -575,7 +602,9 @@ impl Go {
             return Err(Stop::Failed(format!("flow step `{}` ({doer}, {id}) did not finish: {}", s.id, stopped_words(&row))));
         }
         let answer = if finished { row.answer.clone().unwrap_or_default() } else { stopped_words(&row) };
-        let place = match &row.kept {
+        // a pass that mended the work in a place it borrowed keeps nothing of its own: the place's whole work is what it holds now
+        let kept = row.kept.clone().or_else(|| if row.spec.place.starts_with('@') { self.host.look(&id) } else { None });
+        let place = match &kept {
             Some(k) => json!({ "dir": k.dir, "diff": k.work.counts(), "files": k.work.files, "ignored": k.work.ignored }),
             None => json!({ "dir": "", "diff": format!("{} created, {} modified, {} deleted", row.changed.created.len(), row.changed.modified.len(), row.changed.deleted.len()), "files": row.changed.created.iter().chain(&row.changed.modified).collect::<Vec<_>>() }),
         };

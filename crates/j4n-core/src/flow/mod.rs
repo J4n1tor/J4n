@@ -161,6 +161,11 @@ impl Flow {
         &self.row.id
     }
 
+    /// Whether a step of the flow runs the project's checks (`do = "checks"`, or the doer `check` by name).
+    pub fn checks(&self) -> bool {
+        self.row.steps.iter().any(|s| matches!(s.doer.as_deref(), Some("checks" | "check")))
+    }
+
     pub fn step(&self, id: &str) -> Option<usize> {
         self.row.steps.iter().position(|s| s.id == id)
     }

@@ -1,9 +1,10 @@
 api = 1
 
-# Each rule is a detector: it says one dim row and nothing else (never a steer, never a task), and
-# only while `habits.mode` is not `off`. The row ends with `h<seq>`, the id of the event that set it off: `:habit keep h<seq>` and `:habit wrong
-# h<seq>` are the operator's word on it, from which a rule's precision is counted. What a doer or the operator wrote reaches the words only through
-# `quote(…)`. A number is compared with `==` where a count grows by one, so a habit is said when it is reached and not again at every repeat. (A text hole may count what a doer or the operator wrote with `len`, `count` or a fold read, the rows that said the setting's number because they could not are the same numbers, since `==` says a count when it is reached.)
+# Each rule is a detector: it says one dim row (never a steer, never a task), and only while `habits.mode` is not `off`. The row ends
+# with `h<seq>`, the id of the event that set it off: `:habit keep h<seq>` and `:habit wrong h<seq>` are the operator's word on it, from which
+# a rule's precision is counted (when two rules answer one event, the rule's name follows the id). What a doer or the operator wrote reaches the
+# words only through `quote(…)`. A fold is read as it is when the rule runs, and a doer may write a burst of events before the first is
+# answered: a count is compared with `>=`, and a `limit` with a `key` says it once for each thing counted (a file, a line), not at every repeat.
 
 [[rule]]
 id = "habit-tiny-steps"
@@ -16,7 +17,7 @@ limit = { per = "thread", max = 1, within = "1h" }
 
 [[rule]]
 id = "habit-cache-switch"
-doc = "A request after a model switch wrote its prompt to the cache again and read none of it, and cost enough to matter."
+doc = "A request after a model switch wrote its prompt to the cache again and read none of it, and cost enough to matter. It needs a doer that says the cache of each request (`run.served`), as the own agent does: Claude Code says it only as the sum of a turn, where a later call reads what the first wrote, so for it this says nothing."
 on = "run.served"
 when = "set.habits.mode != 'off' and ev.data.cached == 0 and ev.data.wrote >= set.habits.cold_tokens and fold.habit_served[task] >= 2 and len(fold.habit_models[task]) >= 2 and fold.habit_cost[task] >= set.habits.rebuild_usd"
 then = "notice"
@@ -25,7 +26,7 @@ limit = { per = "task", max = 2 }
 
 [[rule]]
 id = "habit-cache-cold"
-doc = "A request wrote its prompt to the cache again and read none of it with the same model as before (the cache expired or was dropped), and cost enough to matter."
+doc = "A request wrote its prompt to the cache again and read none of it with the same model as before (the cache expired or was dropped), and cost enough to matter. It needs a doer that says the cache of each request (`run.served`), as the own agent does: Claude Code says it only as the sum of a turn, where a later call reads what the first wrote, so for it this says nothing."
 on = "run.served"
 when = "set.habits.mode != 'off' and ev.data.cached == 0 and ev.data.wrote >= set.habits.cold_tokens and fold.habit_served[task] >= 2 and len(fold.habit_models[task]) < 2 and fold.habit_cost[task] >= set.habits.rebuild_usd"
 then = "notice"
@@ -34,12 +35,12 @@ limit = { per = "task", max = 2 }
 
 [[rule]]
 id = "habit-reread"
-doc = "The same file read again and again with nothing changed in the project."
+doc = "The same file read again and again with nothing changed in the project. The count is of every task in the half hour, so the row is said once in half an hour for each file, whichever task reads it, and a restart does not say it again (`habit_reread_said`)."
 on = "run.tool_call"
-when = "set.habits.mode != 'off' and contains(lower(ev.data.name), 'read') and ev.data.detail and fold.habit_reads[ev.data.detail] == set.habits.reread and not fold.habit_changed"
+when = "set.habits.mode != 'off' and contains(lower(ev.data.name), 'read') and ev.data.detail and fold.habit_reads[ev.data.detail] >= set.habits.reread and not fold.habit_changed and not fold.habit_reread_said[ev.data.detail]"
 then = "notice"
 text = "◇ reread · {quote(ev.data.detail)} {set.habits.reread} times, nothing changed · `already read` could go in the next Brief · h{seq}"
-limit = { per = "task", max = 3 }
+limit = { per = "all", key = "{ev.data.detail}", max = 1, within = "30m" }
 
 [[rule]]
 id = "habit-big-output"

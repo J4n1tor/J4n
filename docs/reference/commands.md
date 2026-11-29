@@ -102,7 +102,7 @@ What a line can start with, per pack. A command of a pack that is off leads to t
 
 | Words | What it does |
 |---|---|
-| `:habit` | How the habit detectors have done: `:habit list` says each rule's labels and precision; `:habit keep h4521` says a row was right, `:habit wrong h4521` that it was not. |
+| `:habit` | How the habit detectors have done: `:habit list` says each rule's labels and precision; `:habit keep h4521` says a row was right, `:habit wrong h4521` that it was not (`:habit keep h4521 late-compact` when two rules answered that event). |
 
 ## inbox
 

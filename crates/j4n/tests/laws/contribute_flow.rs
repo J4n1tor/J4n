@@ -157,3 +157,41 @@ fn a_retired_fix_is_said_once_in_a_line_by_the_rule_of_the_pack() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with("your fix ") && said[0].contains("hot tier is 31") && said[0].ends_with("it is retired") && said[0].lines().count() == 1, "{}", said[0]);
 }
+
+#[test]
+fn a_finding_made_in_the_last_moment_before_j4n_closes_is_kept() {
+    let d = Dirs::new("contribute-close");
+    let world = open(&d);
+    put(&world, "run.unread", Actor::Doer("claude".into()), json!({ "dialect": "claude-stream", "kind": "first_frame" }));
+    assert_eq!(waited(&world, "contribute.found", 1, 10).len(), 1, "the finder is reading");
+    // written, then closed at once: the finder has not had its next look
+    put(&world, "run.unread", Actor::Doer("claude".into()), json!({ "dialect": "claude-stream", "kind": "last_frame" }));
+    world.close();
+    drop(world);
+    let world = open(&d);
+    let found = rows(&world, "contribute-found");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().any(|r| r[1].contains("last_frame")), "{found:?}");
+}
+
+#[test]
+fn closing_with_a_task_still_running_is_no_finding() {
+    let d = Dirs::new("contribute-close-running");
+    let world = open(&d);
+    let j4n_core::front::Said::Started { task } = world.front.say("main", "hang") else { panic!("hang did not start") };
+    let end = Instant::now() + Duration::from_secs(10);
+    while !world.front.tasks().book().get(&task).is_some_and(|r| matches!(r.state, j4n_core::task::State::Running)) {
+        assert!(Instant::now() < end, "it never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    world.close();
+    // what a doer that is shut down may leave behind is the quit, not J4n failing: the last look was before it
+    let mut gone = New::of("task.stopped", Actor::Core, json!({ "why": { "kind": "failed", "message": "the doer stopped without a report" } }));
+    gone.class = Some(j4n_core::schema::DataClass::Private);
+    world.front.log().append(gone).expect("written");
+    drop(world);
+    let world = open(&d);
+    world.front.log().sync();
+    let found: Vec<Value> = world.front.log().read(0).filter(|e| e.kind == "contribute.found").map(|e| e.data).collect();
+    assert!(found.is_empty(), "{found:?}");
+}

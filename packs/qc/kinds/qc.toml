@@ -21,6 +21,7 @@ type = { ty = "enum:choice", doc = "For `jev`: the question picks one of the hel
 scope = { ty = "enum:added|removed", default = "added", doc = "For `regex`: matches the change adds, or matches it removes and does not add back." }
 multiline = { ty = "bool", default = false, doc = "For `regex`: match over the text of a hunk, not line by line." }
 match = { ty = "str", doc = "For `regex`: the expression." }
+unless = { ty = "str", doc = "For `regex`: a match whose line also matches this expression is no mark (with `multiline`, whose own text does)." }
 argv = { ty = "list<str>", default = [], doc = "For `cmd`: the command, with `{files}` where the changed files go." }
 instructions = { ty = "text", doc = "For `jev`: the question." }
 severity = { ty = "enum:low|mid|high", required = true, doc = "Only `high` may steer, and only with numbers." }

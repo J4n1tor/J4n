@@ -28,5 +28,5 @@ Everything J4n does beyond its core is a pack: TOML rows for settings, rules, ga
 | `reflexes` |  | experimental | base | commands, needs, pages, reflexes, settings, views | reflexes: a command that runs by itself when a sentence of yours holds, judged by one decision model; off behind the setting reflexes.on, and both shipped reflexes are off |
 | `shape` |  | experimental | base | events, folds, kinds, needs, phrases, rules, settings, templates, texts | prompt shaping: while you type, notes with sources are added under the line; you keep the rows you want, and the line goes as typed (off by default) |
 | `skills` |  | experimental | base | commands, pages, settings, skills, views | the skill library: J4n's own skills, a page to search, read and switch them, and the few that fit a task go into that doer's brief; the pick has one switch, `skills.pick` |
-| `terminal` |  | experimental | base | connectors | tmux panes as tools of a model: list, read, type into, press a key in (each command asked about, as any command is) |
+| `terminal` |  | experimental | base | connectors | tmux panes as tools of a model: list, read, type into, press a key in (the Gate decides each command, as for `run`) |
 | `test` |  | experimental | base |  | a scripted echo connector for offline tests |

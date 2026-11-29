@@ -657,11 +657,12 @@ fn the_operators_own_add_is_the_approval_and_goes_on_to_the_sign_in_with_no_rest
     assert_eq!(events(&world, "account.signin").len(), 1);
     // a flow with one code step is one row, which names no model; the code step is given no Brief (the contract of a line said to a model)
     assert!(!s.contains("model not known yet") && !s.contains("A flow:account") && !s.contains("B account"), "{s}");
-    // the ledger of the turn says the answer once: the flow's is what its step said, and is not `= t2 same as t1`
-    let s = op.until("the ledger of the turn", |s| s.contains("◆ ledger · main") && s.contains("started by J4n") && s.contains("t2"));
-    assert!(!s.contains("same as t1"), "{s}");
+    // the flow's answer is what its step said
+    crate::screen_drive::wait_idle(&world);
     let rows = world.front.tasks().book().rows();
     let child = rows.iter().find(|r| r.spec.doer == "account").expect("the code step");
+    let flow = rows.iter().find(|r| child.spec.parent.as_deref() == Some(r.id.as_str())).unwrap_or_else(|| panic!("the flow: {rows:?}"));
+    assert!(child.answer.is_some() && flow.answer == child.answer, "{:?} / {:?}", flow.answer, child.answer);
     assert!(child.spec.input.get("brief").is_none(), "{:?}", child.spec.input);
     // the account is known to the running J4n: a second sign-in needs no restart either
     let s = sign_in_until(&mut op, &world, "work", "account work is signed in as person@example.org");

@@ -274,6 +274,64 @@ fn under_the_star_a_split_runs_as_it_did_and_the_log_holds_no_link_event() {
     assert!(r.f.tasks().iter().all(|t| !t.spec.goal.starts_with("J4n:")), "Main was not woken");
 }
 
+/// Main's split ran to its end under the star with no opinion given, on a Log padded to a long project's size: how many times ten steps of
+/// Main and ten of its Briefs (which hold the section of its chats) read the whole Log after that, and the CPU they took.
+fn steps_of_main_read(tune: fn(&mut Cfg)) -> (u64, std::time::Duration) {
+    let (r, _) = flow(&[&report(None)], &[], tune);
+    r.f.front.say("main", LINE);
+    until(&r, "the scout ended", |r| r.item("c1").done());
+    r.step();
+    assert!(r.f.tasks().iter().any(|t| t.spec.thread.as_deref() == Some("main") && t.state == State::Done { ok: true }), "a turn of Main ended well: {}", r.f.rig.dump());
+    for i in 0..6000 {
+        r.f.rig.log.append(New::of("chat.note", Actor::Core, json!({ "text": format!("a line of an older talk {i}"), "tone": "dim" })).thread("c9")).unwrap();
+    }
+    r.f.rig.log.sync();
+    r.f.front.plan_step("main");
+    let before = r.f.rig.log.reads();
+    let hook = r.f.front.brief_hook();
+    let mut spec = TaskSpec::new("what next", "claude");
+    spec.thread = Some("main".into());
+    let ((), cpu) = crate::cpu::of(|| {
+        for _ in 0..10 {
+            r.f.front.plan_step("main");
+            hook(Some("main"), &mut spec.clone(), "what next", false);
+        }
+    });
+    (r.f.rig.log.reads() - before, cpu)
+}
+
+#[test]
+fn with_no_opinion_and_no_envoy_the_crew_adds_no_read_of_the_whole_log_to_a_step_or_a_brief_of_main() {
+    let (on, on_cpu) = steps_of_main_read(|_| {});
+    let (off, off_cpu) = steps_of_main_read(|c| c.crew.on = false);
+    eprintln!("ten steps and ten Briefs of Main on a Log of 6000 more events: crew on {on} reads, {on_cpu:?} CPU; crew off {off} reads, {off_cpu:?} CPU");
+    assert_eq!(on, off, "the crew's opinions are read from the Log once, not at every step or Brief of Main");
+}
+
+#[test]
+fn opinions_an_older_log_holds_are_read_once_and_only_the_open_one_reaches_main_with_the_count_going_on() {
+    // a Log as the released crew wrote it: two opinions, the first decided, before this front first looks
+    let (r, claude) = flow(&[&report(Some(("drop the cache", "it is stale")))], &["I take it.\nfollowed: o3"], |_| {});
+    for (id, pick) in [("o1", "keep the retry loop"), ("o2", "split the docs")] {
+        r.f.rig.log.append(New::of("crew.opinion", Actor::Core, json!({ "id": id, "chat": "c7", "pick": pick, "why": "an older talk" })).thread("main")).unwrap();
+    }
+    r.f.rig.log.append(New::of("crew.decided", Actor::Core, json!({ "of": "t0", "opinions": [{ "id": "o1", "chat": "c7", "pick": "keep the retry loop" }], "followed": "o1" })).thread("main")).unwrap();
+    r.f.rig.log.sync();
+    r.f.front.say("main", LINE);
+    until(&r, "the scout ended", |r| r.item("c1").done());
+    let op = events(&r, "crew.opinion");
+    assert!(op.len() == 3 && op[2]["id"] == "o3" && op[2]["chat"] == "c1", "the count goes on from the older ones: {op:?}");
+    r.until("Main was woken", |r| r.f.tasks().iter().any(|t| t.spec.goal.starts_with("J4n: 1 of your chats need a decision")));
+    for t in r.f.tasks() {
+        r.f.rig.finished(&t.id);
+    }
+    r.f.front.plan_step("main");
+    let shown = claude.starts().into_iter().filter_map(|s| s.text).chain(r.f.tasks().into_iter().map(|t| format!("{} {}", t.spec.goal, t.spec.input))).collect::<Vec<_>>().join("\n");
+    assert!(shown.contains("o2 c7: split the docs") && shown.contains("o3 c1: drop the cache") && !shown.contains("o1 c7"), "only the open ones: {shown}");
+    let decided = events(&r, "crew.decided");
+    assert!(decided.len() == 2 && decided[1]["followed"] == "o3" && decided[1]["opinions"].as_array().unwrap().len() == 2, "{decided:?}");
+}
+
 #[test]
 fn a_brief_no_link_carries_is_not_started_and_the_reason_is_in_the_log_and_in_main() {
     let (r, _) = flow(&[&report(None)], &[], |c| c.crew.links = rows(&[("back", "chat", "main", &["report"], 3)]));

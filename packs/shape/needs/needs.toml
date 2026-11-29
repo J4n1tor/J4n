@@ -2,9 +2,9 @@ api = 1
 
 [[need]]
 id = "shape"
-doc = "The shaper and the judge of the notes under your line are small chat models (`shape.model`, `shape.judge`) on the key of `light`."
-kind = "key"
-connector = "light"
+doc = "The shaper and the judge of the notes under your line are a small model (`shape.model`, `shape.judge`), haiku on claude by default, so claude must be signed in while one of them names claude."
+kind = "login"
+doer = "claude"
 feature = "shape.on"
 covers = ["shape.model", "shape.judge"]
 without = "no note is made under your line"

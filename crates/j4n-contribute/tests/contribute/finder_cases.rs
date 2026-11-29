@@ -396,3 +396,20 @@ fn a_fix_of_two_fields_retires_only_when_the_pack_has_both() {
 
 #[allow(dead_code)]
 fn held(_: Arc<Finder>) {}
+
+#[test]
+fn a_finding_the_running_finder_had_not_read_yet_is_written_when_it_is_let_go() {
+    let b = bed("last-tick");
+    let f = b.finder("", None);
+    Finder::start(&f);
+    let unread = |kind: &str| {
+        b.log.append(New::of("run.unread", Actor::Doer("claude".into()), json!({ "dialect": "claude-stream", "kind": kind }))).unwrap();
+    };
+    unread("first_frame");
+    assert_eq!(waited(&b, "contribute.found", 1).len(), 1, "the finder is reading");
+    unread("last_frame");
+    drop(f);
+    let got = waited(&b, "contribute.found", 2);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got[1]["title"].as_str().is_some_and(|t| t.contains("last_frame")), "{got:?}");
+}
