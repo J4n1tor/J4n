@@ -69,7 +69,12 @@ impl Dirs {
 
     /// One of the packs `new` turned on is turned off instead: the pack out of the harness (a pack of J4n basic's four is turned off by a row of its own).
     pub fn pack_off(&self, id: &str) {
-        let rows = LEGACY_PACKS.iter().fold("api = 1\n".to_string(), |t, p| t + &format!("[[enable]]\nid = \"{p}\"\n{}", if *p == id { "on = false\n" } else { "" }));
+        self.packs_off(&[id]);
+    }
+
+    /// Some of the packs `new` turned on are turned off instead, as [`Dirs::pack_off`] does for one.
+    pub fn packs_off(&self, ids: &[&str]) {
+        let rows = LEGACY_PACKS.iter().fold("api = 1\n".to_string(), |t, p| t + &format!("[[enable]]\nid = \"{p}\"\n{}", if ids.contains(p) { "on = false\n" } else { "" }));
         fs::write(self.dir.join("home/.j4n/legacy-packs.toml"), rows).unwrap();
     }
 

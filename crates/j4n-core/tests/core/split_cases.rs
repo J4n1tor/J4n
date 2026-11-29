@@ -309,9 +309,9 @@ fn a_line_typed_in_a_chat_is_never_split_and_under_the_other_words_nothing_of_th
 #[test]
 fn a_feature_the_brief_names_that_the_catalogue_does_not_list_is_left_out() {
     let mut b = brief("logs", false, &A, &[]);
-    b["features"] = json!(["kit", "nothing-of-the-kind"]);
-    let (briefs, main) = j4n_core::front::split::take(&answer(vec![b]), &j4n_core::front::split::Env { doers: &["pi".to_string()], packs: &["kit".to_string()], checks: &[], seats: None }).unwrap();
-    assert_eq!((briefs[0].features.clone(), main.as_str()), (vec!["kit".to_string()], "the small parts"));
+    b["features"] = json!(["skills", "nothing-of-the-kind"]);
+    let (briefs, main) = j4n_core::front::split::take(&answer(vec![b]), &j4n_core::front::split::Env { doers: &["pi".to_string()], packs: &["skills".to_string()], checks: &[], seats: None }).unwrap();
+    assert_eq!((briefs[0].features.clone(), main.as_str()), (vec!["skills".to_string()], "the small parts"));
 }
 
 #[test]

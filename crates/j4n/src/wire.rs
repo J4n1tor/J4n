@@ -132,6 +132,11 @@ pub(crate) fn secret(red: &Redactor, name: &str, reference: &str) -> Result<Stri
 /// `thread` is the one thread of this process: the screen's is `main` and goes on where the last run left it; a run, or a
 /// stream of lines, has one of its own.
 pub fn open(setup: Setup, opts: &Opts, interactive: bool, thread: &str) -> Result<World, String> {
+    open_with(setup, opts, interactive, thread, &j4n_core::retired::RETIRED)
+}
+
+/// [`open`] with `retired` as what this version removed, for the packs and for every load of the tables.
+pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, retired: &'static [j4n_core::retired::Row]) -> Result<World, String> {
     let started = Instant::now();
     let Setup { root, home, claude: program } = setup;
     let red = Redactor::new();
@@ -174,19 +179,20 @@ pub fn open(setup: Setup, opts: &Opts, interactive: bool, thread: &str) -> Resul
     notices.extend(found.iter().map(ToString::to_string));
     let (rows, found) = enables(vec![user.clone(), here.clone()]);
     notices.extend(found.iter().map(ToString::to_string));
-    let (harness, kept) = pack::harness(&catalog, &[user.clone(), here.clone()], &rows);
+    let (harness, kept) = pack::harness_with(&catalog, &[user.clone(), here.clone()], &rows, retired);
     let (packs_on_rows, full_packs) = (rows.clone(), j4n_core::pack::says_full(&[user.clone(), here.clone()]));
     // the pack `guard` is the redactor's switch: the Log's clone of `red` is the same one
     let guard = harness.info.iter().any(|i| i.id == "guard" && i.on);
     red.set_guard(guard);
     notices.extend(harness.info.iter().filter(|i| !i.on && !i.note.is_empty()).map(|i| format!("pack {} is left out: {}", i.id, i.note)));
+    notices.extend(harness.gone.iter().map(j4n_core::retired::Said::line));
     // what the look's pass made goes over the packs and under the operator's folder, whose entries win
     let (mut layers, made) = (harness.layers.clone(), home.join("cache/look.generated.toml"));
     let made_path = made.clone();
     // under `packs.full` the pack's own switches of the packs that are on are on, below the operator's rows
     layers.extend(Some(full_packs).filter(|f| *f).and_then(|_| j4n_core::pack::full_layer(&harness.layers)));
     layers.extend([j4n_core::front::lookfile::layer(&made), user, here]);
-    let (tables, refused) = Tables::load(layers);
+    let (tables, refused) = Tables::load_with(layers, retired, &j4n_core::retired::RENAMED);
     notices.extend(refused.iter().map(ToString::to_string));
     // what the `host` rows say is taken out of every child's environment, from here on
     j4n_connect::proc::install_scrub(j4n_core::host::Scrub::from_tables(&tables));
@@ -455,7 +461,7 @@ pub fn open(setup: Setup, opts: &Opts, interactive: bool, thread: &str) -> Resul
             let mut all = layers.clone();
             all.push(Layer::from_dir(LayerKind::User, "home", &home).0);
             all.push(here_layer(&home, &root).0);
-            Tables::load(all).0
+            Tables::load_with(all, retired, &j4n_core::retired::RENAMED).0
         })
     };
     let accounts = accounts.with_reload(fresh.clone(), vec![home.join("account"), here_dir(&home, &root).join("account")]);
@@ -540,11 +546,11 @@ pub fn open(setup: Setup, opts: &Opts, interactive: bool, thread: &str) -> Resul
     // the pre-flight: `view:setup` and the notice of a new folder ask the doers' own probes, apart from the screen's work, each landing as it answers
     front.setup = Some({
         let (rows, doers, plans, red) = (Arc::new(connectors.all().to_vec()), doers.clone(), plans.clone(), red.clone());
-        let (full, on) = (full_packs, pack::why_on(&harness, &kept, &packs_on_rows, full_packs));
+        let (full, on, gone) = (full_packs, pack::why_on(&harness, &kept, &packs_on_rows, full_packs), pack::gone(&harness, &tables));
         let (accounts, live) = (harness.info.iter().any(|i| i.id == "accounts" && i.on), live.clone());
         let (probe_rows, probe_doers) = (rows.clone(), doers.clone());
         j4n_core::doctor::Check::new(
-            move || j4n_core::doctor::Facts { kept: on.clone(), full, orchestrating: live.word("lanes", "single") == "orchestrate", ..crate::doctor::frame(&rows, &doers, &plans, &|name, reference| secret(&red, name, reference), accounts) },
+            move || j4n_core::doctor::Facts { kept: on.clone(), gone: gone.clone(), full, orchestrating: live.word("lanes", "single") == "orchestrate", ..crate::doctor::frame(&rows, &doers, &plans, &|name, reference| secret(&red, name, reference), accounts) },
             move |id| crate::doctor::probe(&probe_rows, &probe_doers, accounts, id),
         )
     });
@@ -707,7 +713,7 @@ pub fn open(setup: Setup, opts: &Opts, interactive: bool, thread: &str) -> Resul
         Arc::new(move || {
             let mut all = layers.clone();
             all.extend([j4n_core::front::lookfile::layer(&made), Layer::from_dir(LayerKind::User, "home", &home).0, here_layer(&home, &root).0]);
-            Tables::load(all).0
+            Tables::load_with(all, retired, &j4n_core::retired::RENAMED).0
         })
     };
     if interactive {

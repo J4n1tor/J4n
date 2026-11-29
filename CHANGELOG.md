@@ -10,6 +10,8 @@ change anything, including the pack format (`api = 1`) and the commands.
 - License: MIT OR Apache-2.0 (was MIT).
 - README and docs rewritten as technical reference. `docs/ABOUT.md` and `docs/FEATURES.md` are gone; their content is in
   the README and in `docs/reference/`, which is generated from the pack rows.
+- The price words the tiers pick by are the setting `tiers.prices` (was `offload.prices`). A row of the old name is read
+  as `tiers.prices` and the start says so; where one folder holds both, the `tiers.prices` row is read.
 
 ### Added
 

@@ -154,7 +154,7 @@ left, and a tree that is past its cap starts nothing new (the flow ends with `th
 Its stream does say the tokens of each call as it goes, so the loop prices
 them at what the last priced turn of the same doer on the same model cost per token and stops the task when that estimate and the reported spend pass
 the hard stop (`task.cap_estimated`, then `hardcap`). A model with no priced turn in the Log yet (the first chat on opus) is priced from the newest
-priced turn of another model of the same doer, by the ratio of their price words in `offload.prices` (`haiku=1 sonnet=3 opus=5`). **A doer with no
+priced turn of another model of the same doer, by the ratio of their price words in `tiers.prices` (`haiku=1 sonnet=3 opus=5`). **A doer with no
 priced turn at all, or a model with no price word, has no price, and nothing is estimated** (no invented number): its first turn lands at the turn's
 end, as a doer that says nothing mid-turn does (a program that prints one result).
 

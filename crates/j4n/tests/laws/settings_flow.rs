@@ -189,26 +189,26 @@ fn packs_full_turns_the_feature_switches_on_and_says_so_in_features_and_the_oper
     for id in ["contribute.mode", "inbox.mode", "kit.judge", "qc.jev", "reflexes.judge", "librarian.on", "weigh.on"] {
         assert!(!features.iter().any(|r| r.key == id && r.cells.get(2).is_some_and(|c| c.text == "full")), "{id} is the operator's");
     }
-    assert_eq!(world.front.screen().set.pointer("/kit/judge"), j4n_core::value::Value::text("off"));
+    assert_eq!(world.front.screen().set.pointer("/reflexes/judge"), j4n_core::value::Value::Bool(false));
     world.close();
     // the operator's own row for it wins, and the row says nothing of full
     let d = Dirs::new("settings-mine");
     std::fs::write(d.j4n_home().join("settings/full.toml"), "api = 1\n[[setting]]\nid = \"packs.full\"\nvalue = true\n").unwrap();
-    std::fs::write(d.j4n_home().join("settings/mine.toml"), "api = 1\n[[setting]]\nid = \"kit.mode\"\nvalue = \"off\"\n").unwrap();
+    std::fs::write(d.j4n_home().join("settings/mine.toml"), "api = 1\n[[setting]]\nid = \"reflexes.on\"\nvalue = false\n").unwrap();
     let world = open(&d);
     let mut serve = Serve::new(world.front.clone());
     serve.up(Up::Hello { api: j4n_proto::API });
-    assert_eq!(world.front.screen().set.pointer("/kit/mode"), j4n_core::value::Value::text("off"));
+    assert_eq!(world.front.screen().set.pointer("/reflexes/on"), j4n_core::value::Value::Bool(false));
     let features = rows(&mut serve, "settings-features");
-    assert!(!features.iter().any(|r| r.key == "kit.mode" && r.cells.get(2).is_some_and(|c| c.text == "full")), "kit.mode is the operator's now");
-    assert!(features.iter().any(|r| r.key == "qc.on" && r.cells.get(2).is_some_and(|c| c.text == "full")), "the others are still full's");
+    assert!(!features.iter().any(|r| r.key == "reflexes.on" && r.cells.get(2).is_some_and(|c| c.text == "full")), "reflexes.on is the operator's now");
+    assert!(features.iter().any(|r| r.key == "lanes" && r.cells.get(2).is_some_and(|c| c.text == "full")), "the others are still full's");
     world.close();
     // a basic home: none of them is on, and Features has no row `by` full
     let b = Dirs::new("settings-basic");
     let world = open(&b);
     let mut serve = Serve::new(world.front.clone());
     serve.up(Up::Hello { api: j4n_proto::API });
-    assert_eq!(world.front.screen().set.pointer("/kit/mode"), j4n_core::value::Value::text("off"));
+    assert_eq!(world.front.screen().set.pointer("/reflexes/on"), j4n_core::value::Value::Bool(false));
     assert!(!rows(&mut serve, "settings-features").iter().any(|r| r.cells.get(2).is_some_and(|c| c.text == "full")));
     world.close();
 }

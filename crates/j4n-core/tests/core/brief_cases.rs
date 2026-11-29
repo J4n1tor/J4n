@@ -104,18 +104,18 @@ fn four_words_are_no_longer_small_talk_and_a_brief_that_just_fits_is_not_cut() {
 }
 
 #[test]
-fn the_operators_lines_in_the_section_inbox_are_never_cut_whatever_the_window() {
-    let lines = (1..=40).map(|n| format!("{n}. a line the operator typed, word for word")).collect::<Vec<_>>().join("\n");
+fn the_lines_a_new_session_carries_are_never_cut_whatever_the_window() {
+    let lines = (1..=40).map(|n| format!("{n}. a line of the session before, word for word")).collect::<Vec<_>>().join("\n");
     let brief = Brief::new()
         .with("contract", DataClass::Public, WORK)
         .with("project", DataClass::Project, &"p ".repeat(600))
-        .with("inbox", DataClass::Project, &lines)
+        .with("carry", DataClass::Project, &lines)
         .with("notes", DataClass::Project, &"n ".repeat(600));
     let r = brief.render(500);
     // the others go, last first; the lines stay, in full, after the contract
     assert_eq!(r.cut, ["notes", "project"]);
-    assert_eq!(r.sections, ["contract", "inbox"]);
-    assert!(r.text.contains(&format!("## inbox\n{lines}")), "{}", r.text);
+    assert_eq!(r.sections, ["contract", "carry"]);
+    assert!(r.text.contains(&format!("## carry\n{lines}")), "{}", r.text);
     // a window too small for even that cuts nothing more
-    assert_eq!(brief.render(10).sections, ["contract", "inbox"]);
+    assert_eq!(brief.render(10).sections, ["contract", "carry"]);
 }

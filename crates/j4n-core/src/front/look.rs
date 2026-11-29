@@ -53,7 +53,7 @@ pub struct Orchestrate {
     pub read_model: Vec<String>,
     /// A lane Main worked itself is reviewed on another doer, and concerns go back to Main (`orchestrate.review`, on).
     pub review: bool,
-    /// The dearest model a chat is briefed on, as a model word priced by `offload.prices` (`orchestrate.chat_top`; empty: no ceiling).
+    /// The dearest model a chat is briefed on, as a model word priced by `tiers.prices` (`orchestrate.chat_top`; empty: no ceiling).
     pub chat_top: String,
     /// Main's word acts on a chat's stopped part under `--approval full` (`orchestrate.held` `main`); `operator`: it is always the operator's.
     pub held_main: bool,
@@ -368,7 +368,7 @@ impl Front {
         self.need_check(thread);
         let pin = if set.doer.is_none() && set.model.is_none() && !waived { self.tier_pin(super::tiers::Tier::Cheap, thread) } else { set };
         if pin.doer.is_none() && pin.model.is_none() {
-            return Err(if waived { "no cheap tier is named, and you went on without one (`orchestrate.look_doer`, `plan.cheap_doer`)" } else { "no cheap tier is named (`orchestrate.look_doer`, `plan.cheap_doer`), and no ready doer has a model with a price (`offload.prices`)" }.into());
+            return Err(if waived { "no cheap tier is named, and you went on without one (`orchestrate.look_doer`, `plan.cheap_doer`)" } else { "no cheap tier is named (`orchestrate.look_doer`, `plan.cheap_doer`), and no ready doer has a model with a price (`tiers.prices`)" }.into());
         }
         // a model named and no doer, on a line that binds nothing yet: the doer is the one that has the cheap tier
         let pin = if pin.doer.is_none() && self.binding(thread).is_none() { super::Pin { doer: self.tier_pin(super::tiers::Tier::Cheap, thread).doer, ..pin } } else { pin };

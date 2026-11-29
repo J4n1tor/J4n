@@ -117,7 +117,7 @@ pub fn run(setup: &Setup) -> i32 {
     let (doers, _) = connectors.doers_with(&read, &models);
     let (plans, _) = Plans::load(&tables);
     let mut found = facts(connectors.all(), &doers, &plans, &read, harness.info.iter().any(|i| i.id == "accounts" && i.on));
-    found.kept = crate::pack::why_on(&harness, &kept, &rows, full);
+    (found.kept, found.gone) = (crate::pack::why_on(&harness, &kept, &rows, full), crate::pack::gone(&harness, &tables));
     (found.full, found.orchestrating) = (full, j4n_core::setting::Settings::load(&tables).0.word("lanes", "single") == "orchestrate");
     // what `packs.full` turned on, that the operator's own rows did not take back
     let won = |id: &str| tables.raw("setting", id).and_then(|m| m.from.get("value")).is_some_and(|l| l == j4n_core::pack::FULL_LAYER);
@@ -164,7 +164,7 @@ fn needs(tables: &Tables, settings: &j4n_core::setting::Settings, found: &Facts,
             _ => (!found.key && !settings.word("pick.hand", "").split_whitespace().any(|w| w == row.point)).then(|| format!("no Decider is set up to answer `{}`: it needs the OpenRouter key", row.point)),
         }
     };
-    let (list, _) = unmet(tables, &value, &|| ready.clone(), &tiers::parse(settings.word("offload.prices", tiers::PRICES)), &|_| Default::default(), &have);
+    let (list, _) = unmet(tables, &value, &|| ready.clone(), &tiers::parse(settings.word("tiers.prices", tiers::PRICES)), &|_| Default::default(), &have);
     list.into_iter()
         .map(|u| {
             let labels: Vec<&str> = u.parts.iter().map(|p| p.label.as_str()).collect();

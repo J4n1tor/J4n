@@ -59,7 +59,7 @@ pub struct Offload {
     pub max_words: usize,
     /// `offload.worth`: how many times dearer per token the main model must be than the chore model before a chore on claude is sent away; 0: always.
     pub worth: f64,
-    /// `offload.prices`: what each model word costs per token, relative to the others (`haiku=1 sonnet=3`); a model with no word here has no price.
+    /// `tiers.prices`: what each model word costs per token, relative to the others (`haiku=1 sonnet=3`); a model with no word here has no price.
     pub prices: Vec<(String, f64)>,
     pub chores: Arc<Vec<Chore>>,
 }
@@ -86,7 +86,7 @@ fn words(line: &str) -> Vec<String> {
 }
 
 impl Offload {
-    /// What a model costs per token, relative to the others: the first word of `offload.prices` that its name holds as a whole word (`claude-sonnet-5-5` holds `sonnet`).
+    /// What a model costs per token, relative to the others: the first word of `tiers.prices` that its name holds as a whole word (`claude-sonnet-5-5` holds `sonnet`).
     fn price(&self, model: &str) -> Option<f64> {
         crate::front::tiers::price_of(&self.prices, model)
     }
@@ -124,7 +124,7 @@ impl Offload {
             writes: list(word("offload.writes", "")),
             max_words: num("offload.max_words", 30.0) as usize,
             worth: num("offload.worth", 3.0).max(0.0),
-            prices: crate::front::tiers::parse(&word("offload.prices", crate::front::tiers::PRICES)),
+            prices: crate::front::tiers::parse(&word("tiers.prices", crate::front::tiers::PRICES)),
             chores: Arc::new(rows),
         };
         (me, problems)

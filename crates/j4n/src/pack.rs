@@ -343,8 +343,13 @@ pub const ON: [&str; 6] = ["base", "guard", "grow", "connect", "lanes", "crew"];
 /// The harness of a start: `ON`, or every pack but `test` with `packs.full`, and the packs the operator's folders already use; the `enable` rows over
 /// them; and why each pack that is on and not basic is on.
 pub fn harness(catalog: &Catalog, folders: &[Layer], rows: &[j4n_core::pack::EnableRow]) -> (Harness, std::collections::BTreeMap<String, String>) {
+    harness_with(catalog, folders, rows, &j4n_core::retired::RETIRED)
+}
+
+/// [`harness`] with `retired` as what this version removed.
+pub fn harness_with(catalog: &Catalog, folders: &[Layer], rows: &[j4n_core::pack::EnableRow], retired: &[j4n_core::retired::Row]) -> (Harness, std::collections::BTreeMap<String, String>) {
     let (on, kept) = catalog.defaults(&ON, &["test"], folders);
-    (catalog.harness(&on.iter().map(String::as_str).collect::<Vec<_>>(), rows), kept)
+    (catalog.harness_with(&on.iter().map(String::as_str).collect::<Vec<_>>(), rows, retired), kept)
 }
 
 /// Why each pack that is on and is not J4n basic is on: `(id, the reason)`. A pack the folder already uses says what it has (`kept`), else an
@@ -365,6 +370,11 @@ pub fn why_on(harness: &Harness, kept: &std::collections::BTreeMap<String, Strin
             (i.id.clone(), why)
         })
         .collect()
+}
+
+/// The rows of the operator's folders that name what this version removed: the packs of the `enable` rows, then the settings, kinds and entries.
+pub fn gone(harness: &Harness, tables: &j4n_core::table::Tables) -> Vec<j4n_core::retired::Said> {
+    harness.gone.iter().chain(tables.gone()).cloned().collect()
 }
 
 macro_rules! manifest {

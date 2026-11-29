@@ -166,8 +166,9 @@ fn set(d: &Dirs, file: &str, id: &str, value: &str) {
 fn a_key_need_with_no_key_shows_its_card_before_the_feature_acts_and_never_a_key() {
     let d = Dirs::new("need-key");
     claude(&d);
-    // the kit's judge is on and sends text to Jev, whose small model `light` has no key here
-    set(&d, "kit.toml", "kit.judge", "\"on\"");
+    // a row of the operator's own: the reflexes, when on, ask the small model `light`, which has no key here; and they are on
+    fs::write(d.j4n_home().join("settings/mine-need.toml"), "api = 1\n[[need]]\nid = \"mine\"\ndoc = \"The reflexes ask light.\"\nkind = \"key\"\nconnector = \"light\"\nfeature = \"reflexes.on\"\nwithout = \"no reflex is checked\"\n").unwrap();
+    set(&d, "reflexes.toml", "reflexes.on", "true");
     let world = open(&d);
     let mut serve = Serve::new(world.front.clone());
     serve.up(Up::Hello { api: j4n_proto::API });

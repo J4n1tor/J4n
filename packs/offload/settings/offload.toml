@@ -61,7 +61,7 @@ max = 200
 
 [[setting]]
 id = "offload.worth"
-doc = "How many times dearer per token the main model must be than the chore model (`offload.model`) before a chore goes to a second claude session. A chore costs a session of its own, so with a main model that is not much dearer it only adds cost. Under it the chore stays with the main lane and the row says why; the gateway key (`own`) is not held to it. 0: always send. A main model with no price in `offload.prices` is sent as before."
+doc = "How many times dearer per token the main model must be than the chore model (`offload.model`) before a chore goes to a second claude session. A chore costs a session of its own, so with a main model that is not much dearer it only adds cost. Under it the chore stays with the main lane and the row says why; the gateway key (`own`) is not held to it. 0: always send. A main model with no price in `tiers.prices` is sent as before."
 ty = "num"
 default = 3
 min = 0

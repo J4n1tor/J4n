@@ -299,12 +299,12 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.see("the price on its row", |s| s.contains("$24"));
     w.no_card("a plan's price");
 
-    // Settings › Packs, `space` on qc: it acts from the next start, so the card asks, and its ⏎ restarts J4n
+    // Settings › Packs, `space` on agent: it acts from the next start, so the card asks, and its ⏎ restarts J4n
     w.tab("Settings");
     w.sub("Packs");
     w.see("the packs", |s| s.contains("a pack acts from the next start"));
     // the pack accounts (Agents › Add account and what follows): it adds connectors, so its card names what it widens, `y`; the restart card is put off with esc,
-    // and the restart comes with qc below
+    // and the restart comes with agent below
     w.find("accounts");
     w.keys(b" ");
     w.see("the card that names what accounts widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes · n no"));
@@ -313,17 +313,23 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.keys(ESC);
     // a second esc clears the find that is still on the list
     w.keys(ESC);
-    w.find("qc");
+    w.find("agent");
     w.keys(b" ");
-    // qc widens what J4n may do: the card names it, and `y` is the whole of it, with no Grow row
-    w.see("the card that names what qc widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes · n no"));
+    // agent (the own agent: connectors on a gateway key) widens what J4n may do: the card names it, and `y` is the whole of it, with no Grow row
+    w.see("the card that names what agent widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes · n no"));
     w.keys(b"y");
-    let s = w.see("the row says ⟳ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("qc") && l.contains("on ⟳")));
-    assert!(s.contains("qc · ⟳ next start"), "the card names the row that waits: {s}");
+    let s = w.see("the row says ⟳ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("agent") && l.contains("on ⟳")));
+    assert!(s.contains("agent · ⟳ next start"), "the card names the row that waits: {s}");
     w.cards += 1;
     w.keys(ENTER);
-    // the second J4n: the chats are on (the list is pinned) and the pack qc is its tab, Quality
-    w.see("J4n started again, with the chats and qc", |s| s.contains("Quality") && (s.contains("no chats yet") || s.contains("chats")));
+    // the second J4n: the chats are on (the list is pinned, which only a start does), and on Settings › Packs the pack agent is on and
+    // waits for no start
+    w.see("J4n started again, with the chats", |s| s.contains("no chats yet"));
+    w.tab("Settings");
+    w.sub("Packs");
+    w.find("agent");
+    w.see("the pack agent on", |s| s.lines().any(|l| l.contains("agent") && l.contains(" on ") && !l.contains("⟳")));
+    w.keys(ESC);
 
     // the pack accounts is on: Agents › Add account and what follows
     w.tab("Agents");
@@ -432,11 +438,11 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     assert_ne!(made[0]["by"], "operator", "{}", made[0]);
     let edits = kind(&evs, "edit.applied");
     let what: Vec<&str> = edits.iter().filter(|e| e["by"] == "operator").flat_map(|e| e["data"]["what"].as_array().into_iter().flatten().filter_map(Json::as_str)).collect();
-    for want in ["setting chats.on", "setting look.keys_row", "setting tabs.all", "setting lanes", "setting theme.palette", "plan claude", "account claude-1", "account claude-2", "enable accounts", "enable qc"] {
+    for want in ["setting chats.on", "setting look.keys_row", "setting tabs.all", "setting lanes", "setting theme.palette", "plan claude", "account claude-1", "account claude-2", "enable accounts", "enable agent"] {
         assert!(what.contains(&want), "{want} is an operator edit, a Change with an undo: {what:?}");
     }
     // the pack that widens was said yes to on the card, and the edit keeps what it widened
-    assert!(edits.iter().any(|e| e["data"]["what"][0] == "enable qc" && e["data"]["widens"].is_array()), "{edits:?}");
+    assert!(edits.iter().any(|e| e["data"]["what"][0] == "enable agent" && e["data"]["widens"].is_array()), "{edits:?}");
     assert_eq!(kind(&evs, "proposal.accepted").len(), 1, "the proposal J4n drafted was accepted");
     // (3) the one restart came from the card's key, after a row said ⟳; the second J4n started
     assert_eq!(w.cards, 1);

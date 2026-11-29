@@ -332,7 +332,7 @@ fn a_model_no_turn_has_priced_is_estimated_from_another_model_of_the_doer_by_the
     assert_eq!(row.state, State::Stopped { why: Why::HardCap }, "{}", f.rig.dump());
     let said = f.rig.of_kind("task.cap_estimated");
     assert_eq!(said.len(), 1, "{}", f.rig.dump());
-    // a haiku token is $0.1 / 23,725 and opus is five times it by `offload.prices`: 10,000 units are about $0.21
+    // a haiku token is $0.1 / 23,725 and opus is five times it by `tiers.prices`: 10,000 units are about $0.21
     let estimated = said[0].data["estimated"].as_f64().unwrap();
     assert!((estimated - 0.2107).abs() < 0.002, "{said:?}");
     assert!(claude.ctls().contains(&RunCtl::Kill) && row.spent == 0, "stopped before the turn ended");

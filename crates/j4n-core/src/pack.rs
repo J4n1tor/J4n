@@ -329,6 +329,8 @@ pub struct Catalog {
 pub struct Harness {
     pub layers: Vec<Layer>,
     pub info: Vec<Info>,
+    /// The `enable` rows that name a pack this version removed: none is loaded, and each is said with its note.
+    pub gone: Vec<crate::retired::Said>,
 }
 
 impl Catalog {
@@ -400,9 +402,21 @@ impl Catalog {
     /// Which packs are on and in what order: the defaults, then the operator's rows. A pack is left out, and `note`d, when it is
     /// installed and its files are not the ones pinned, when something it `needs` is not on, or when it is part of a loop.
     pub fn harness(&self, defaults: &[&str], rows: &[EnableRow]) -> Harness {
+        self.harness_with(defaults, rows, &crate::retired::RETIRED)
+    }
+
+    /// [`Catalog::harness`] with `retired` as what this version removed: an `enable` row of one of its packs is ignored and said.
+    pub fn harness_with(&self, defaults: &[&str], rows: &[EnableRow], retired: &[crate::retired::Row]) -> Harness {
         let mut want: BTreeSet<String> = defaults.iter().map(|s| (*s).to_string()).collect();
         let mut notes: BTreeMap<String, String> = BTreeMap::new();
+        let mut gone = Vec::new();
         for r in rows {
+            // a pack this version removed, which no installed copy stands in for: on or off, its row is ignored and said
+            if let Some(note) = crate::retired::find(retired, "pack", &r.id).filter(|_| !self.packs.contains_key(&r.id)) {
+                gone.push(crate::retired::Said { what: format!("pack {}", r.id), at: format!("[[enable]] {}", r.id), note: note.into() });
+                want.remove(&r.id);
+                continue;
+            }
             if !r.on {
                 want.remove(&r.id);
                 continue;
@@ -493,7 +507,7 @@ impl Catalog {
             })
             .collect();
         info.sort_by(|a, b| (!a.on, &a.id).cmp(&(!b.on, &b.id)));
-        Harness { layers: order.iter().map(|id| self.packs[id].layer.clone()).collect(), info }
+        Harness { layers: order.iter().map(|id| self.packs[id].layer.clone()).collect(), info, gone }
     }
 
     /// Copy the pack in `from` into `into/<id>/`, which must not be there: installing is a copy, and turning it on is a separate act.

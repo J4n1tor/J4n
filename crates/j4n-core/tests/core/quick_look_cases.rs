@@ -204,8 +204,8 @@ fn a_look_that_cannot_be_made_or_read_leaves_the_line_to_main_as_typed_and_says_
 
 #[test]
 fn the_answer_is_read_from_the_first_json_object_and_what_is_badly_formed_is_left_out() {
-    let l = parse("```json\n{\"decision\":\"split\",\"chats\":[{\"goal\":\"a\",\"writes\":false,\"doer\":\"claude\",\"model\":\"haiku\"},\"x\",{\"goal\":\"b\"}],\"features\":[\"kit\",3],\"why\":\"two parts\"}\n```").unwrap();
-    assert_eq!((l.decision, l.chats.len(), l.features.clone()), (Decision::Split, 2, vec!["kit".to_string()]));
+    let l = parse("```json\n{\"decision\":\"split\",\"chats\":[{\"goal\":\"a\",\"writes\":false,\"doer\":\"claude\",\"model\":\"haiku\"},\"x\",{\"goal\":\"b\"}],\"features\":[\"skills\",3],\"why\":\"two parts\"}\n```").unwrap();
+    assert_eq!((l.decision, l.chats.len(), l.features.clone()), (Decision::Split, 2, vec!["skills".to_string()]));
     assert!(!l.chats[0].writes && l.chats[1].writes, "a chat that does not say it reads is taken as writing");
     let five = format!("{{\"decision\":\"split\",\"chats\":[{}]}}", [r#"{"goal":"g"}"#; 6].join(","));
     assert_eq!(parse(&five).unwrap().chats.len(), 4, "at most four");
@@ -245,7 +245,7 @@ fn the_catalogue_leads_with_when_to_use_a_pack_marks_the_off_ones_and_is_shorten
 
 #[test]
 fn the_look_alone_answers_as_json_with_what_code_takes_it_as_and_sends_nothing_to_a_chat() {
-    let f = fx(vec![chatty("claude", &["a"]), chatty("haiku-doer", &[r#"{"decision":"split","chats":[{"goal":"read the reports","writes":false,"doer":"claude","model":"haiku"}],"features":["kit","nothing"],"why":"reads"}"#])], |c| {
+    let f = fx(vec![chatty("claude", &["a"]), chatty("haiku-doer", &[r#"{"decision":"split","chats":[{"goal":"read the reports","writes":false,"doer":"claude","model":"haiku"}],"features":["no-such-pack","nothing"],"why":"reads"}"#])], |c| {
         c.doer = Some("claude".into());
     });
     let said = f.front.look_once("look-1", "read docs/a.md and summarise it", Some("haiku-doer"), None, &Default::default()).unwrap();

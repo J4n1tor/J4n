@@ -94,20 +94,21 @@ fn chats_while_off_lead_to_the_features_switch_and_enter_turns_them_on() {
 #[test]
 fn a_command_of_a_pack_that_is_off_leads_to_turning_it_on() {
     let d = Dirs::new("refusal-pack");
-    d.pack_off("inbox");
+    // skills, which widens nothing, for the refusal; agent, which adds connectors, for the row that asks
+    d.packs_off(&["skills", "agent"]);
     let world = open(&d);
     let mut op = Operator::sit(&world);
-    op.type_line(":inbox");
-    op.until("the refusal", |s| flat(s).contains("the pack inbox is not on") && flat(s).contains("⏎ turns it on"));
+    op.type_line(":skills");
+    op.until("the refusal", |s| flat(s).contains("the pack skills is not on") && flat(s).contains("⏎ turns it on"));
     op.press(vec![press(KeyCode::Enter)]);
-    op.until("the pack on from the next start", |s| flat(s).contains("inbox is on from the next start") && flat(s).contains("⏎ restarts now"));
+    op.until("the pack on from the next start", |s| flat(s).contains("skills is on from the next start") && flat(s).contains("⏎ restarts now"));
     assert!(world.front.proposer().unwrap().proposals().rows().is_empty(), "the operator's edit, no Grow row");
     // Settings › Packs has the same key on the row
     let packs = world.front.screen().pack_rows();
-    let qc = packs.iter().find(|r| r.key == "qc").expect("the pack qc");
-    let keys: Vec<(&str, &Intent, u8)> = qc.actions.iter().map(|a| (a.key.as_str(), &a.intent, a.risk)).collect();
-    // qc widens what J4n may do: the key asks on the card first, and the card's yes is the whole of it
-    let on = Intent::Run { command: "pack".into(), args: vec!["on".into(), "qc".into(), "yes".into()] };
+    let agent = packs.iter().find(|r| r.key == "agent").expect("the pack agent");
+    let keys: Vec<(&str, &Intent, u8)> = agent.actions.iter().map(|a| (a.key.as_str(), &a.intent, a.risk)).collect();
+    // agent widens what J4n may do: the key asks on the card first, and the card's yes is the whole of it
+    let on = Intent::Run { command: "pack".into(), args: vec!["on".into(), "agent".into(), "yes".into()] };
     assert_eq!(keys, [("enter", &on, 60), (" ", &on, 60)]);
     assert!(packs.iter().find(|r| r.key == "base").unwrap().actions.is_empty(), "base is never off");
     world.close();

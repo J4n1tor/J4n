@@ -1,0 +1,46 @@
+api = 1
+
+# Two flows and the words that start them, for the laws of the flow engine. A test writes this file into the J4n home of its
+# own world (or loads it as a layer), so the engine is proved on flows no pack ships: a step that only reads, and the whole of
+# plan, work in a worktree, check, validate by another doer and apply on a yes.
+#   - `outline`: one step that only reads; the Gate refuses a write whatever the doer thinks it was asked.
+#   - `outline-work-validate`: `go` asks before anything is built; `work` writes in a worktree it holds; `check` runs the project's
+#     checks where the work was done (`@work`), soft; `validate` is optional and is never the worker; `again` sends the work back
+#     at most 3 times; `apply` brings the worktree's work to the folder on a yes.
+
+[[flow]]
+id = "outline"
+doc = "An outline of a task, and nothing else: the doer reads what it needs and changes nothing."
+in = { goal = "text" }
+steps = [
+  { id = "plan", do = "who:plan", mode = "read", goal = "Plan this task; do not do it. Read what you need in the project and change nothing. Give the steps, the files each one touches, and how to tell that it worked.\n\nTask: {in.goal}", out = { plan = "text" } },
+  { id = "done", kind = "end", answer = "{steps.plan.out.plan}" },
+]
+
+[[flow]]
+id = "outline-work-validate"
+doc = "Outline, build in a worktree, check, validate by another doer, and apply on a yes."
+in = { goal = "text" }
+steps = [
+  { id = "plan", do = "who:plan", mode = "read", goal = "Plan this task; do not do it. Read what you need in the project and change nothing. Give the steps, the files each one touches, and how to tell that it worked.\n\nTask: {in.goal}", out = { plan = "text" } },
+  { id = "go", kind = "ask", shape = "yesno", question = "Build this plan?", show = "{steps.plan.out.plan}", no = "stopped" },
+  { id = "work", do = "who:work", mode = "write", place = "worktree", hold = true, after = ["go"], goal = "Do this task in this folder.\n\nTask: {in.goal}\n\nThe plan:\n{steps.plan.out.plan}", redo = "Your work was not right yet. Fix what is wrong; do not start over.\n\nTask: {in.goal}\n\nThe checks said: {steps.check.answer}\n\nThe reviewer said: {steps.validate.out.verdict.concerns}", out = { diff = "diff" } },
+  { id = "check", do = "checks", place = "@work", soft = true, after = ["work"], goal = "Run the project's checks where the work was done.", out = { verdict = "verdict" } },
+  { id = "validate", do = "who:validate", mode = "read", place = "@work", optional = true, after = ["check"], exclude = ["{steps.work.doer}"], goal = "Check the work against the task. Read what was changed and run what you need; change nothing. Answer with one JSON object: {{\"pass\": true or false, \"concerns\": [\"what is wrong, one line each\"]}}.\n\nTask: {in.goal}\n\nThe checks said: {steps.check.answer}", out = { verdict = "verdict" } },
+  { id = "again", kind = "branch", on = "steps.check.out.verdict.pass and (steps.validate.skipped or steps.validate.out.verdict.pass)", yes = "apply", no = "work", max_visits = 3 },
+  { id = "apply", kind = "ask", shape = "approval", question = "Bring this work into your folder?", change = "{steps.work.place.diff}", apply = "work", no = "stopped" },
+  { id = "done", kind = "end", answer = "{steps.work.answer}" },
+  { id = "stopped", kind = "end", answer = "Stopped: the work was not brought into your folder." },
+]
+
+[[phrase]]
+id = "outline"
+doc = "An outline for what follows, and nothing is written: `/outline add a --verbose flag`."
+words = ["/outline"]
+flow = "outline"
+
+[[phrase]]
+id = "make"
+doc = "Outline, build in a worktree, check, have another doer look, and bring it over on your yes: `/make add a --verbose flag`."
+words = ["/make", ":make"]
+flow = "outline-work-validate"

@@ -1511,14 +1511,14 @@ impl Engine {
 
     /// A turn that is not over says what it has used so far: priced at what an earlier turn of the doer on this model cost, it is held against the
     /// hard cap of the task and of every capped task above it, so a long turn is not let run to its end past the cap. A model no turn has priced yet (the
-    /// first chat on opus) is priced from another model of the doer by their price words (`offload.prices`); with no priced turn of the doer, nothing is
+    /// first chat on opus) is priced from another model of the doer by their price words (`tiers.prices`); with no priced turn of the doer, nothing is
     /// estimated (no invented number), and the cap lands when the turn's cost is reported.
     fn running(&mut self, id: &str, units: f64) {
         let Some(live) = self.live.get(id) else { return };
         let Some(model) = Some(live.model.clone()).filter(|m| !m.is_empty()).or_else(|| self.book.get(id).map(|r| r.model).filter(|m| !m.is_empty())) else { return };
         let (plans, settings) = (self.plans.now(), self.settings.now());
         let price = context::Price::of(&self.book, &live.doer_id, &model, &plans, &settings.settings).map(|p| p.unit).or_else(|| {
-            let words = crate::front::tiers::parse(settings.settings.word("offload.prices", crate::front::tiers::PRICES));
+            let words = crate::front::tiers::parse(settings.settings.word("tiers.prices", crate::front::tiers::PRICES));
             self.book.unit_scaled(&live.doer_id, &model, &plans.ratios(&live.doer_id)?, &words)
         });
         let Some(unit) = price.filter(|u| u.is_finite() && *u > 0.0) else { return };

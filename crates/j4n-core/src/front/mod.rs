@@ -180,7 +180,7 @@ pub struct Cfg {
     pub reviewer: Pin,
     /// The same for the cheap branches, scout and piece (`plan.cheap_doer`, `plan.cheap_model`).
     pub cheap: Pin,
-    /// `offload.prices`: the price words the tiers are found by; `need.waived`: the needs the operator went on without.
+    /// `tiers.prices`: the price words the tiers are found by; `need.waived`: the needs the operator went on without.
     pub prices: Vec<(String, f64)>,
     pub waived: Vec<String>,
     /// `pick.hand`: the ask points the operator picks at by hand.

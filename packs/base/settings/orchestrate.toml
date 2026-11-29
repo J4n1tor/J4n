@@ -68,7 +68,7 @@ words = ["main", "operator"]
 
 [[setting]]
 id = "orchestrate.chat_top"
-doc = "The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `offload.prices` runs on this word instead, and the chat says so. Empty (the default): Main's brief names the model, as it planned."
+doc = "The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `tiers.prices` runs on this word instead, and the chat says so. Empty (the default): Main's brief names the model, as it planned."
 ty = "str"
 default = ""
 

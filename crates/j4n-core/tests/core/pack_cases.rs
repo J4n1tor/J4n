@@ -89,6 +89,28 @@ fn the_operator_turns_a_default_off_and_another_on_and_a_row_for_a_pack_nobody_h
     assert_eq!(h.info.iter().map(|i| (i.id.as_str(), i.on)).collect::<Vec<_>>(), [("base", true), ("two", true), ("one", false)], "those that are on come first");
 }
 
+/// What a version removed, as the harness is given it: one pack.
+const GONE: [j4n_core::retired::Row; 1] = [("pack", "old", "the pack old was removed in this version")];
+
+#[test]
+fn a_row_for_a_pack_this_version_removed_is_ignored_on_or_off_and_said_with_its_note() {
+    let c = Catalog::new(vec![pack("base", "", &[]), pack("two", "", &[])]);
+    let h = c.harness_with(&["base"], &[row("old", true, None), row("two", true, None), row("ghost", true, None)], &GONE);
+    assert_eq!(ids(&h), ["base", "two"], "the rest loads");
+    let gone: Vec<(&str, &str)> = h.gone.iter().map(|g| (g.what.as_str(), g.at.as_str())).collect();
+    assert_eq!(gone, [("pack old", "[[enable]] old")], "an id no version had is not said removed");
+    assert!(h.gone[0].note.contains("removed in this version"), "{:?}", h.gone);
+    assert!(h.gone[0].line().starts_with("[[enable]] old: ignored: "), "{}", h.gone[0].line());
+    assert_eq!(c.harness_with(&["base"], &[row("old", false, None)], &GONE).gone.len(), 1, "a row that turns it off names it too");
+    // an installed copy of the id stands in for it, and nothing is said
+    let mine = Catalog::new(vec![pack("base", "", &[]), pack("old", "", &[])]);
+    let h = mine.harness_with(&["base", "old"], &[row("old", true, None)], &GONE);
+    assert!(h.gone.is_empty() && ids(&h).contains(&"old".to_string()), "{:?}", h.gone);
+    // the shipped table: the same row is an id no version had, left out unsaid
+    let h = c.harness(&["base"], &[row("old", true, None)]);
+    assert!(h.gone.is_empty() && ids(&h) == ["base"], "{:?}", h.gone);
+}
+
 #[test]
 fn stable_is_only_through_the_operators_list_and_a_pack_that_claims_it_is_shown_beta() {
     assert_eq!(pack::effective("anything", Stability::Stable), Stability::Beta);

@@ -63,11 +63,11 @@ fn packs_full_loads_every_pack_built_in_and_an_enable_row_still_wins() {
     w.close();
     drop(w);
     // an `enable` row of the operator's is read after the default, both ways
-    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"qc\"\non = false\n[[enable]]\nid = \"test\"\n");
+    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"bench\"\non = false\n[[enable]]\nid = \"test\"\n");
     let w = open(&d);
     let (on, _) = packs(&w);
     let mut want = every.clone();
-    want.remove("qc");
+    want.remove("bench");
     want.insert("test".into());
     assert_eq!(on, want, "off turns one of J4n full off, on turns the left-out one on");
     w.close();
@@ -112,7 +112,7 @@ fn a_home_that_already_uses_a_pack_keeps_it_and_the_doctor_says_why() {
     let line = |id: &str| said.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no row {id}"));
     assert!(line("pack accounts").kind == "kept" && line("pack accounts").fix.contains("claude-2") && line("pack accounts").fix.contains("Settings › Packs"), "{:?}", line("pack accounts"));
     assert!(!said.iter().any(|r| r.kind == "off" && matches!(r.id.as_str(), "pack accounts" | "pack reflexes")), "a pack that is on is not listed off");
-    assert!(said.iter().any(|r| r.kind == "off" && r.id == "pack kit"), "the others are");
+    assert!(said.iter().any(|r| r.kind == "off" && r.id == "pack bench"), "the others are");
     // the operator's own row still turns a kept pack off
     home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"accounts\"\non = false\n");
     let (user, _) = Layer::from_dir(LayerKind::User, "home", &d.j4n_home());
@@ -123,15 +123,22 @@ fn a_home_that_already_uses_a_pack_keeps_it_and_the_doctor_says_why() {
 
 #[test]
 fn a_pack_a_kept_pack_needs_comes_with_it_and_a_home_that_says_nothing_of_a_pack_keeps_none() {
+    use j4n_core::pack::{Catalog, Pack};
     let d = Dirs::bare("basic-needs");
-    // a setting of the pack `code`, which needs `agent`: both stay, the second for the first
-    home(&d, "settings/loop.toml", "api = 1\n[[phrase]]\nid = \"build\"\nwords = [\"/ship\"]\nflow = \"plan-work-validate\"\n");
-    let catalog = j4n::pack::catalog();
+    // a catalog of the real packs and one more that needs `agent`: a setting of it in the home keeps both, the second for the first
+    let real = j4n::pack::catalog();
+    let mut all: Vec<Pack> = real.ids().into_iter().map(|id| real.get(id).unwrap().clone()).collect();
+    let manifest = "api = 1\nid = \"needy\"\nversion = \"0.0.0\"\nsummary = \"a pack of the test's own that needs another\"\nuse_when = \"never\"\nneeds = [\"base\", \"agent\"]\nstability = \"experimental\"\n";
+    let phrase = "api = 1\n[[phrase]]\nid = \"ship\"\ndoc = \"x\"\nwords = [\"/ship\"]\nflow = \"work\"\n";
+    all.push(Pack::builtin(manifest, &[("phrases/ship.toml", phrase)]).unwrap());
+    let catalog = Catalog::new(all);
+    home(&d, "settings/loop.toml", "api = 1\n[[phrase]]\nid = \"ship\"\nwords = [\"/go-ship\"]\nflow = \"work\"\n");
     let (user, _) = Layer::from_dir(LayerKind::User, "home", &d.j4n_home());
     let (_, kept) = j4n::pack::harness(&catalog, &[user], &[]);
-    assert_eq!(kept.get("code").map(String::as_str), Some("your folder has phrase build"));
-    assert_eq!(kept.get("agent").map(String::as_str), Some("code needs it"));
+    assert_eq!(kept.get("needy").map(String::as_str), Some("your folder has phrase ship"));
+    assert_eq!(kept.get("agent").map(String::as_str), Some("needy needs it"));
     // the settings and rows of base, of the guard and of the other packs' kinds that the home does not use keep nothing
+    let catalog = j4n::pack::catalog();
     let d = Dirs::bare("basic-none");
     home(&d, "settings/a.toml", "api = 1\n[[setting]]\nid = \"check.after\"\nvalue = false\n[[setting]]\nid = \"theme.palette\"\nvalue = \"light\"\n");
     let (user, _) = Layer::from_dir(LayerKind::User, "home", &d.j4n_home());
@@ -204,14 +211,14 @@ fn doctor_rows(d: &Dirs) -> Vec<j4n_core::doctor::Row> {
 #[test]
 fn a_pack_an_enable_row_turns_on_is_on_in_the_doctor_with_the_reason_and_not_off() {
     let d = Dirs::bare("j4n-basic-enable");
-    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"habits\"\n");
+    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"bench\"\n");
     let said = doctor_rows(&d);
     let line = |id: &str| said.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no row {id}"));
-    let habits = line("pack habits");
-    assert!(habits.kind == "kept" && habits.what == "on" && habits.fix.contains("enable row"), "{habits:?}");
-    assert!(!said.iter().any(|r| r.kind == "off" && r.id == "pack habits"), "an enabled pack is not listed off");
+    let bench = line("pack bench");
+    assert!(bench.kind == "kept" && bench.what == "on" && bench.fix.contains("enable row"), "{bench:?}");
+    assert!(!said.iter().any(|r| r.kind == "off" && r.id == "pack bench"), "an enabled pack is not listed off");
     // the others are as they were, and the switch of J4n full is off
-    assert!(said.iter().any(|r| r.kind == "off" && r.id == "pack kit") && said.iter().any(|r| r.kind == "off" && r.id == "packs.full"));
+    assert!(said.iter().any(|r| r.kind == "off" && r.id == "pack skills") && said.iter().any(|r| r.kind == "off" && r.id == "packs.full"));
     // a pack that is turned on by a row and also used by the folder says what the folder has
     home(&d, "reflexes.toml", "api = 1\n[[rule]]\nid = \"compact-junk\"\ndoc = \"x\"\non = \"task.settled\"\nwhen = \"ctx.grew >= 0.01\"\nthen = \"ask\"\ntext = \"t\"\ndo = \":compact junk\"\nlimit = { per = \"thread\", max = 1, within = \"10m\" }\noff = false\n");
     home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"reflexes\"\n");
@@ -227,15 +234,15 @@ fn under_packs_full_every_pack_is_on_with_that_reason_and_the_setting_is_not_lis
     let off: Vec<&str> = said.iter().filter(|r| r.kind == "off" && r.id.starts_with("pack ")).map(|r| r.id.as_str()).collect();
     assert_eq!(off, ["pack test"], "the empty `test` pack is the one pack J4n full leaves out: {off:?}");
     let on: Vec<&str> = said.iter().filter(|r| r.kind == "kept" && r.id.starts_with("pack ")).map(|r| r.id.as_str()).collect();
-    assert!(on.contains(&"pack habits") && on.contains(&"pack ledger") && on.contains(&"pack shape") && on.contains(&"pack qc"), "{on:?}");
+    assert!(on.contains(&"pack bench") && on.contains(&"pack skills") && on.contains(&"pack agent") && on.contains(&"pack reflexes"), "{on:?}");
     assert!(said.iter().filter(|r| r.kind == "kept" && r.id.starts_with("pack ")).all(|r| r.what == "on" && r.fix.contains("packs.full is on")), "{said:?}");
     assert!(!said.iter().any(|r| r.id == "packs.full" && r.kind == "off"), "the switch is on and is not listed off");
     let own = said.iter().find(|r| r.id == "packs.full").expect("a row of its own");
     assert!(own.kind == "kept" && own.what == "on", "{own:?}");
     // an enable row that turns one off wins over J4n full, and the doctor lists it off again
-    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"habits\"\non = false\n");
+    home(&d, "harness.toml", "api = 1\n[[enable]]\nid = \"bench\"\non = false\n");
     let said = doctor_rows(&d);
-    assert!(!said.iter().any(|r| r.kind == "kept" && r.id == "pack habits"), "{said:?}");
+    assert!(!said.iter().any(|r| r.kind == "kept" && r.id == "pack bench"), "{said:?}");
 }
 
 #[test]
@@ -293,12 +300,12 @@ fn the_doctor_lists_what_packs_full_turned_on_and_what_it_leaves() {
     for id in ["kit.mode", "lanes", "qc.on", "shape.on", "reflexes.on", "offload.on", "parts.mode"] {
         assert!(text.lines().any(|l| l.contains(id) && l.contains("on because of packs.full")), "{id}:\n{text}");
     }
-    assert!(text.contains("packs.full leaves") && text.contains("contribute.mode") && text.contains("each sends text or a line out of the project"), "{text}");
+    assert!(text.lines().any(|l| l.contains("packs.full leaves") && l.contains("reflexes.judge") && l.contains("each sends text or a line out of the project")), "{text}");
     // a row of the operator's takes one back: the doctor does not claim it
-    home(&d, "settings/mine.toml", "api = 1\n[[setting]]\nid = \"qc.on\"\nvalue = false\n");
+    home(&d, "settings/mine.toml", "api = 1\n[[setting]]\nid = \"reflexes.on\"\nvalue = false\n");
     let out = crate::run_cases::j4n(&d, &["doctor"], None, &[]);
     let text = format!("{}{}", out.out, out.err);
-    assert!(!text.lines().any(|l| l.contains("qc.on") && l.contains("on because of packs.full")) && text.lines().any(|l| l.contains("shape.on") && l.contains("on because of packs.full")), "{text}");
+    assert!(!text.lines().any(|l| l.contains("reflexes.on") && l.contains("on because of packs.full")) && text.lines().any(|l| l.contains("lanes") && l.contains("on because of packs.full")), "{text}");
     // a basic home says none of it
     let b = Dirs::bare("j4n-basic-doctor-basic");
     let text = { let o = crate::run_cases::j4n(&b, &["doctor"], None, &[]); format!("{}{}", o.out, o.err) };

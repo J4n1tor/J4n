@@ -1,6 +1,6 @@
 //! Tiers: which of a doer's models is the cheap one, the standard one and the strong one, found by code from data J4n keeps, never by asking a model
 //! First that holds: the list cost of what the doer's models have run (`run.metrics`), when every model that may be picked has run enough to
-//! tell; else the price words of the setting `offload.prices` (`haiku=1 sonnet=3 opus=5 …`, the shape of the list prices, the operator's to correct),
+//! tell; else the price words of the setting `tiers.prices` (`haiku=1 sonnet=3 opus=5 …`, the shape of the list prices, the operator's to correct),
 //! matched as whole words (`gemini` is not `mini`); else the model has no tier.
 //!
 //! `cheap` is the lowest price, `standard` the next price up (the cheap one's when no model costs more), `strong` the highest. **A tier never picks a
@@ -12,7 +12,7 @@ use super::models::{recency, words};
 use super::{Front, Pin};
 use std::collections::BTreeMap;
 
-/// The default of `offload.prices`: relative prices per token, a word of a model's name each. The first word a name holds is its price.
+/// The default of `tiers.prices`: relative prices per token, a word of a model's name each. The first word a name holds is its price.
 pub const PRICES: &str = "haiku=1 sonnet=3 opus=5 fable=8 nano=1 mini=1 flash=1 lite=1 pro=3";
 /// The families a tier never picks.
 pub const PINNED_ONLY: [&str; 2] = ["opus", "fable"];
@@ -51,7 +51,7 @@ pub struct Pick {
     pub measured: bool,
 }
 
-/// `offload.prices`: `word=number` pairs; a pair that does not read is left out.
+/// `tiers.prices`: `word=number` pairs; a pair that does not read is left out.
 pub fn parse(text: &str) -> Vec<(String, f64)> {
     text.split_whitespace().filter_map(|p| p.split_once('=')).filter_map(|(w, n)| Some((w.to_lowercase(), n.parse::<f64>().ok().filter(|n| *n > 0.0)?))).collect()
 }

@@ -389,6 +389,10 @@ pub struct Tables {
     say: Vec<BTreeMap<(String, String), Raw>>,
     merged: BTreeMap<String, BTreeMap<String, Merged>>,
     hashes: BTreeMap<(usize, String), String>,
+    /// The rows that name a removed setting, kind or entry: loaded as nothing, each with its note.
+    gone: Vec<crate::retired::Said>,
+    /// The entries this version renamed: a layer's row of the old id is read as the new one where it has none of the new.
+    renamed: Vec<crate::retired::Rename>,
 }
 
 fn meta_schema() -> Result<Schema, String> {
@@ -508,6 +512,12 @@ impl Tables {
     /// Load the core's kinds and then `layers`, lowest first; a layer of kind [`LayerKind::Project`] only tightens. Never fails:
     /// what could not be read is in the problems.
     pub fn load(layers: Vec<Layer>) -> (Tables, Vec<Problem>) {
+        Tables::load_with(layers, &crate::retired::RETIRED, &crate::retired::RENAMED)
+    }
+
+    /// [`Tables::load`] with `retired` as what this version removed, a row naming one of those ignored with a warning, not refused;
+    /// and `renamed` as what it renamed, a row of the old id read as the new one.
+    pub fn load_with(layers: Vec<Layer>, retired: &[crate::retired::Row], renamed: &[crate::retired::Rename]) -> (Tables, Vec<Problem>) {
         let mut problems = Vec::new();
         let mut files = vec![builtin()];
         for layer in layers {
@@ -525,6 +535,8 @@ impl Tables {
             kinds: BTreeMap::new(),
             merged: BTreeMap::new(),
             hashes: BTreeMap::new(),
+            gone: Vec::new(),
+            renamed: renamed.to_vec(),
         };
         let mut parsed: Vec<Vec<Entry>> = Vec::new();
         let mut count = 0;
@@ -546,8 +558,8 @@ impl Tables {
         match meta_schema() {
             Ok(meta) => {
                 t.declare(&parsed, &meta, &mut problems);
-                t.admit(parsed, &mut problems);
-                t.merge_all(&mut problems);
+                t.admit(parsed, retired, &mut problems);
+                t.merge_all(retired, &mut problems);
             }
             Err(e) => problems.push(Problem::refused("base", e)),
         }
@@ -633,13 +645,16 @@ impl Tables {
         }
     }
 
-    fn admit(&mut self, parsed: Vec<Vec<Entry>>, problems: &mut Vec<Problem>) {
+    fn admit(&mut self, parsed: Vec<Vec<Entry>>, retired: &[crate::retired::Row], problems: &mut Vec<Problem>) {
         for (li, entries) in parsed.into_iter().enumerate() {
             for e in entries.into_iter().filter(|e| e.kind != "kind") {
                 let at = format!("{}:{} [[{}]] {}", self.layers[li].1, e.file, e.kind, e.id);
                 let Some(info) = self.kinds.get(&e.kind) else {
-                    problems
-                        .push(Problem::refused(at, format!("no kind `{}` is declared by any layer in use", e.kind)));
+                    match crate::retired::find(retired, "kind", &e.kind) {
+                        // a kind this version removed: its rows are said once in the doctor, each at the start
+                        Some(note) => self.retire(format!("kind {}", e.kind), at, note, problems),
+                        None => problems.push(Problem::refused(at, format!("no kind `{}` is declared by any layer in use", e.kind))),
+                    }
                     continue;
                 };
                 let checked = info.schema.check(&e.fields, Mode::Partial, &|_, _| true);
@@ -676,6 +691,12 @@ impl Tables {
         }
     }
 
+    /// What layer `li` says of `(kind, id)`: its row of that id, else its row of an id this version renamed to it.
+    fn layer_say(&self, li: usize, kind: &str, id: &str) -> Option<&Raw> {
+        let get = |id: &str| self.say[li].get(&(kind.to_string(), id.to_string()));
+        get(id).or_else(|| self.renamed.iter().filter(|(w, _, new)| *w == kind && *new == id).find_map(|(_, old, _)| get(old)))
+    }
+
     fn exists(&self, kind: &str, id: &str) -> bool {
         let key = (kind.to_string(), id.to_string());
         self.say.iter().any(|layer| layer.contains_key(&key))
@@ -684,11 +705,10 @@ impl Tables {
     /// The layers' say about `(kind, id)` laid over each other; `over` puts another say in place of one layer's.
     fn merge(&self, kind: &str, id: &str, over: Option<(usize, Option<&Table>)>) -> Option<Merge> {
         let info = self.kinds.get(kind)?;
-        let key = (kind.to_string(), id.to_string());
         let says: Vec<(usize, &Table)> = (0..self.layers.len())
             .filter_map(|li| match over {
                 Some((o, replacement)) if o == li => replacement.map(|t| (li, t)),
-                _ => self.say[li].get(&key).map(|r| (li, &r.fields)),
+                _ => self.layer_say(li, kind, id).map(|r| (li, &r.fields)),
             })
             .collect();
         if says.is_empty() {
@@ -715,8 +735,37 @@ impl Tables {
         Some(Merge { merged: Merged { fields, from }, floors, errors: checked.errors, dangling: checked.dangling })
     }
 
-    fn merge_all(&mut self, problems: &mut Vec<Problem>) {
-        let keys: BTreeSet<(String, String)> = self.say.iter().flat_map(|l| l.keys().cloned()).collect();
+    /// A row that names a removed thing: a warning at the start, and one `gone` row of the doctor for each thing it names.
+    fn retire(&mut self, what: String, at: String, note: &str, problems: &mut Vec<Problem>) {
+        let said = crate::retired::Said { what, at, note: note.to_string() };
+        problems.push(Problem::warn(&said.at, format!("ignored: {note}")));
+        if !self.gone.iter().any(|g| g.what == said.what) {
+            self.gone.push(said);
+        }
+    }
+
+    /// The rows of an id this version renamed: each is read under the new id, unless its layer has a row of that, and says which.
+    fn renamed_rows(&self, kind: &str, old: &str, new: &str, problems: &mut Vec<Problem>) {
+        let (old_key, new_key) = ((kind.to_string(), old.to_string()), (kind.to_string(), new.to_string()));
+        for (li, layer) in self.say.iter().enumerate() {
+            let Some(raw) = layer.get(&old_key) else { continue };
+            let at = format!("{}:{} [[{kind}]] {old}", self.layers[li].1, raw.file);
+            problems.push(if layer.contains_key(&new_key) {
+                Problem::warn(at, format!("ignored: the name is `{new}` since this version, and this folder's `{new}` row is read in its place; the row can go"))
+            } else {
+                Problem::warn(at, format!("read as `{new}`, its name since this version; rename the row and this note goes"))
+            });
+        }
+    }
+
+    fn merge_all(&mut self, retired: &[crate::retired::Row], problems: &mut Vec<Problem>) {
+        let mut keys: BTreeSet<(String, String)> = self.say.iter().flat_map(|l| l.keys().cloned()).collect();
+        for (kind, old, new) in self.renamed.clone() {
+            if keys.remove(&(kind.to_string(), old.to_string())) {
+                self.renamed_rows(kind, old, new, problems);
+                keys.insert((kind.to_string(), new.to_string()));
+            }
+        }
         for (kind, id) in keys {
             let Some(m) = self.merge(&kind, &id, None) else { continue };
             let at = format!("[[{kind}]] {id}");
@@ -734,12 +783,22 @@ impl Tables {
                 self.merged.entry(kind).or_default().insert(id, m.merged);
             } else {
                 let (file, none) = (self.said_in(&kind, &id, "").unwrap_or_default(), m.errors.iter().all(|e| e.ends_with(": required")));
+                // a value for an entry this version removed, which nothing declares now
+                if let Some(note) = crate::retired::find(retired, &kind, &id).filter(|_| none) {
+                    self.retire(format!("{kind} {id}"), format!("{file} {at}"), note, problems);
+                    continue;
+                }
                 problems.push(Problem::refused(format!("{file} {at}"), m.errors.join("; ") + if none { ": no layer defines it" } else { "" }));
             }
         }
     }
 
     // ---- reading ----
+
+    /// The rows the layers hold of a setting, kind or entry this version removed, each with its note.
+    pub fn gone(&self) -> &[crate::retired::Said] {
+        &self.gone
+    }
 
     pub fn kinds(&self) -> impl Iterator<Item = (&str, &KindInfo)> {
         self.kinds.iter().map(|(k, v)| (k.as_str(), v))
@@ -810,9 +869,8 @@ impl Tables {
 
     /// `layer:file` of the highest layer that says `field` of an entry (any field when `field` is empty).
     pub fn said_in(&self, kind: &str, id: &str, field: &str) -> Option<String> {
-        let key = (kind.to_string(), id.to_string());
-        let says = |li: &usize| self.say[*li].get(&key).is_some_and(|r| field.is_empty() || r.fields.contains_key(field));
-        (0..self.layers.len()).rev().find(says).map(|li| format!("{}:{}", self.layers[li].1, self.say[li][&key].file))
+        let says = |li: &usize| self.layer_say(*li, kind, id).filter(|r| field.is_empty() || r.fields.contains_key(field));
+        (0..self.layers.len()).rev().find_map(|li| says(&li).map(|r| format!("{}:{}", self.layers[li].1, r.file)))
     }
 
     /// What the layers below `w`'s layer say of one field of an entry: the last of them that says it.

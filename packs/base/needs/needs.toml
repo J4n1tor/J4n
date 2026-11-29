@@ -1,6 +1,6 @@
 api = 1
 
-# The orchestrate mode needs a cheap model to read each line and a model for Main. With nothing set the tiers pick (`offload.prices`), so nothing stops;
+# The orchestrate mode needs a cheap model to read each line and a model for Main. With nothing set the tiers pick (`tiers.prices`), so nothing stops;
 # the card asks once to make the pick the operator's own.
 [[need]]
 id = "orchestrate"

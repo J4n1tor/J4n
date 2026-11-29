@@ -58,16 +58,16 @@ fn children_is_one_hole_and_a_row_with_none_is_alone() {
 }
 
 #[test]
-fn the_report_page_is_a_tree_of_the_ledger_view_whose_rows_hang_from_the_report() {
-    let pack = views(include_str!("../../../../packs/ledger/views/ledger.toml"));
-    let page = include_str!("../../../../packs/ledger/pages/ledger.toml");
-    assert!(page.contains("field = \"tree\"") && page.contains("view = \"ledger\""), "{page}");
-    let tree = Value::List(vec![pair(0, "◆ ledger · main · 1 tasks"), pair(1, "± 0 files"), pair(1, "❯ #1 “go” → t1 ✓"), pair(2, "t1  done")]);
-    let report = map(vec![("rid", Value::text("r17")), ("head", Value::text("◆ ledger · main · 1 tasks")), ("tree", tree)]);
-    let rows = pack.get("ledger").unwrap().rows(&Fake(vec![report]), &outer(Value::Map(BTreeMap::new())));
+fn the_agents_overview_is_a_tree_of_the_connect_view_whose_rows_hang_from_the_connection() {
+    let pack = views(include_str!("../../../../packs/connect/views/connect.toml"));
+    let page = include_str!("../../../../packs/connect/pages/connect.toml");
+    assert!(page.contains("field = \"tree\"") && page.contains("view = \"connect\""), "{page}");
+    let tree = Value::List(vec![pair(0, "claude"), pair(1, "models"), pair(1, "limits"), pair(2, "5h  12%")]);
+    let conn = map(vec![("id", Value::text("claude")), ("kind", Value::text("conn")), ("label", Value::text("claude")), ("is", Value::text("cli")), ("tree", tree)]);
+    let rows = pack.get("connect").unwrap().rows(&Fake(vec![conn]), &outer(Value::Map(BTreeMap::new())));
     let hung: Vec<(&str, Option<&str>)> = rows.iter().map(|r| (r.cells[0].text.as_str(), r.parent.as_deref())).collect();
-    assert_eq!(hung, [("◆ ledger · main · 1 tasks", None), ("± 0 files", Some("r17")), ("❯ #1 “go” → t1 ✓", Some("r17")), ("t1  done", Some("r17/2"))]);
-    assert_eq!(rows[0].cells[1].text, "r17");
+    assert_eq!(hung, [("claude", None), ("models", Some("claude")), ("limits", Some("claude")), ("5h  12%", Some("claude/2"))]);
+    assert_eq!(rows[0].cells[1].text, "cli");
 }
 
 fn said(v: Value, how: &str) -> String {
@@ -104,13 +104,14 @@ fn the_keys_and_asks_pages_use_them() {
 }
 
 #[test]
-fn a_view_says_which_rows_start_shut_and_the_report_page_opens_only_the_newest() {
+fn a_view_says_which_rows_start_shut_and_the_agents_overview_shuts_each_connection() {
     use j4n_proto::Fold;
-    let pack = views(include_str!("../../../../packs/ledger/views/ledger.toml"));
-    let report = |rid: &str| map(vec![("rid", Value::text(rid)), ("head", Value::text("head")), ("tree", Value::List(vec![pair(0, "head"), pair(1, "facts")]))]);
-    let rows = pack.get("ledger").unwrap().rows(&Fake(vec![report("r3"), report("r2"), report("r1")]), &outer(Value::Map(BTreeMap::new())));
+    let pack = views(include_str!("../../../../packs/connect/views/connect.toml"));
+    let conn = |id: &str| map(vec![("id", Value::text(id)), ("kind", Value::text("conn")), ("label", Value::text(id)), ("tree", Value::List(vec![pair(0, id), pair(1, "models")]))]);
+    let add = map(vec![("id", Value::text("add")), ("kind", Value::text("add")), ("label", Value::text("add"))]);
+    let rows = pack.get("connect").unwrap().rows(&Fake(vec![add, conn("claude"), conn("pi")]), &outer(Value::Map(BTreeMap::new())));
     let folds: Vec<(&str, Option<Fold>)> = rows.iter().map(|r| (r.key.as_str(), r.fold)).collect();
-    assert_eq!(folds, [("r3", None), ("r3/1", None), ("r2", Some(Fold::Folded)), ("r2/1", None), ("r1", Some(Fold::Folded)), ("r1/1", None)], "the newest is open, every older report starts shut");
+    assert_eq!(folds, [("add", None), ("claude", Some(Fold::Folded)), ("claude/1", None), ("pi", Some(Fold::Folded)), ("pi/1", None)], "the add line is open, every connection starts shut");
     const V: &str = "api = 1\n[[view]]\nid = \"v\"\nfrom = { from = \"tasks\" }\nkey = \"{n}\"\ncells = [\"{n}\"]\nfolded = \"n > 1 and place > 0\"\n";
     let rows = views(V).get("v").unwrap().rows(&Fake(vec![map(vec![("n", Value::num(5.0))]), map(vec![("n", Value::num(1.0))]), map(vec![("n", Value::num(7.0))])]), &outer(Value::Map(BTreeMap::new())));
     assert_eq!(rows.iter().map(|r| r.fold).collect::<Vec<_>>(), [None, None, Some(Fold::Folded)], "`folded` reads the row's fields and its place");

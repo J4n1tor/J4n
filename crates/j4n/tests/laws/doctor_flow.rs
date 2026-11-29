@@ -133,6 +133,40 @@ fn a_small_chat_model_with_a_key_is_not_a_default_doer_for_work() {
     assert!(line(&both.out, "default doer").contains("claude"), "{}", both.out);
 }
 
+/// What a version removed, as the doctor's facts and the start are given it: a pack and a connector it shipped.
+const GONE: [j4n_core::retired::Row; 2] = [("pack", "old", "the pack old was removed in this version"), ("connector", "old_tool", "went with the pack old, removed in this version")];
+
+#[test]
+fn doctor_lists_each_row_that_names_a_removed_pack_or_entry_as_gone_and_still_works() {
+    use j4n_core::table::{Layer, LayerKind, Tables};
+    let d = Dirs::new("doctor-gone");
+    let program = claude(&d);
+    fs::write(d.j4n_home().join("harness.toml"), "api = 1\n[[enable]]\nid = \"old\"\n").unwrap();
+    fs::write(d.j4n_home().join("tools.toml"), "api = 1\n[[connector]]\nid = \"old_tool\"\nrisk = \"read\"\n").unwrap();
+    // the report the doctor makes from the packs and the tables, each given the table
+    let (user, _) = Layer::from_dir(LayerKind::User, "home", &d.j4n_home());
+    let (rows, _) = j4n_core::pack::enables(vec![user.clone()]);
+    let (harness, _) = j4n::pack::harness_with(&j4n::pack::catalog(), std::slice::from_ref(&user), &rows, &GONE);
+    let (tables, _) = Tables::load_with(harness.layers.iter().cloned().chain([user]).collect(), &GONE, &j4n_core::retired::RENAMED);
+    let text = j4n_core::doctor::report(&j4n_core::doctor::Facts { gone: j4n::pack::gone(&harness, &tables), ..Default::default() }).text();
+    let pack = line(&text, "pack old");
+    assert!(pack.starts_with("gone ") && pack.contains("removed — the pack old") && pack.ends_with("the row that names it is ignored"), "{pack}");
+    let tool = line(&text, "connector old_tool");
+    assert!(tool.starts_with("gone ") && tool.contains("went with the pack old") && !tool.contains(".toml"), "no file is named on a row Setup shows too: {tool}");
+    assert!(!text.contains("off     pack old"), "it is not offered as a pack to turn on: {text}");
+    // the binary's own table names neither: its doctor works, and says nothing removed
+    let o = doctor(&d, &[("J4N_CLAUDE", program.as_str())]);
+    assert_eq!(o.rc, 0, "an id no version had does not make the doctor fail: {}{}", o.out, o.err);
+    assert!(!o.out.lines().any(|l| l.starts_with("gone ")), "{}", o.out);
+    // Agents › Setup lists the same rows, from the world's own facts
+    let w = world_with(&d, true, &GONE);
+    let rows: Vec<String> = view_rows(&w, "setup").iter().map(|r| r.cells.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ")).collect();
+    w.close();
+    for id in ["pack old", "connector old_tool"] {
+        assert!(rows.iter().any(|r| r.contains(id) && r.contains("removed") && r.contains("the row that names it is ignored")), "{id}: {rows:#?}");
+    }
+}
+
 #[test]
 fn doctor_takes_no_words() {
     let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
@@ -143,6 +177,11 @@ fn doctor_takes_no_words() {
 
 /// A world whose doers are all there and signed in, but pi when `pi_there` is not: the rows of the operator's own folder say where each is.
 pub(crate) fn world(d: &Dirs, pi_there: bool) -> wire::World {
+    world_with(d, pi_there, &j4n_core::retired::RETIRED)
+}
+
+/// [`world`] with `retired` as what the version removed.
+fn world_with(d: &Dirs, pi_there: bool, retired: &'static [j4n_core::retired::Row]) -> wire::World {
     let key = d.dir.join("key");
     crate::support::key_file(&key, "not-a-real-key\n");
     let mut rows = String::from("api = 1\n");
@@ -158,7 +197,7 @@ pub(crate) fn world(d: &Dirs, pi_there: bool) -> wire::World {
     fs::write(d.j4n_home().join("connectors/doctor-rows.toml"), rows).unwrap();
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     // a world that was closed a moment ago may still hold the Log: it is asked again for a few seconds
-    crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: claude(d) }, &opts, true, "main"))
+    crate::support::opened(|| wire::open_with(Setup { root: d.project(), home: d.j4n_home(), claude: claude(d) }, &opts, true, "main", retired))
 }
 
 #[test]

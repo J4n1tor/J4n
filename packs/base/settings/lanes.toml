@@ -88,13 +88,13 @@ default = ""
 
 [[setting]]
 id = "plan.cheap_doer"
-doc = "The doer the cheap branches run on, scouts and pieces, over the election (empty: the cheapest model of a doer that is signed in, the thread's own doer first, when `offload.prices` prices one of its models; else elected, or the thread's). The checker is not one: it runs the item's check command and uses no model."
+doc = "The doer the cheap branches run on, scouts and pieces, over the election (empty: the cheapest model of a doer that is signed in, the thread's own doer first, when `tiers.prices` prices one of its models; else elected, or the thread's). The checker is not one: it runs the item's check command and uses no model."
 ty = "str"
 default = ""
 
 [[setting]]
 id = "plan.cheap_model"
-doc = "The model the cheap branches (scouts and pieces) run on, as a model word of their doer: the newest match is taken (`haiku` is the newest Haiku), and one that matches none refuses the branch (empty: the cheapest model of the doer, by `offload.prices`; a tier never picks Opus or Fable)."
+doc = "The model the cheap branches (scouts and pieces) run on, as a model word of their doer: the newest match is taken (`haiku` is the newest Haiku), and one that matches none refuses the branch (empty: the cheapest model of the doer, by `tiers.prices`; a tier never picks Opus or Fable)."
 ty = "str"
 default = ""
 
@@ -117,7 +117,7 @@ default = ""
 [[setting]]
 basic = true
 id = "lane.model"
-doc = "The model of the doer `lane.doer`, as a model word of it (empty: under `orchestrate`, the standard tier of the doer, by `offload.prices`, never Opus or Fable; else the doer's own default)."
+doc = "The model of the doer `lane.doer`, as a model word of it (empty: under `orchestrate`, the standard tier of the doer, by `tiers.prices`, never Opus or Fable; else the doer's own default)."
 brief = "The model of that agent (empty: the agent's own default)."
 ty = "str"
 default = ""

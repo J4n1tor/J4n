@@ -233,7 +233,7 @@ impl Book {
     }
 
     /// The price of a token of `doer` on `model` that no turn has priced: the newest priced turn of another of its models, times the ratio of their price
-    /// words (`offload.prices`, `haiku=1 … opus=5`); none when no turn of the doer is priced or a model has no word.
+    /// words (`tiers.prices`, `haiku=1 … opus=5`); none when no turn of the doer is priced or a model has no word.
     pub fn unit_scaled(&self, doer: &str, model: &str, ratios: &crate::cost::Ratios, prices: &[(String, f64)]) -> Option<f64> {
         let (want, of) = (crate::front::tiers::price_of(prices, model)?, |m: &str| crate::front::tiers::price_of(prices, m));
         self.lock().rows.values().rev().filter(|r| r.spec.doer == doer).find_map(|r| Some(super::context::unit_of(r, ratios)? * want / of(&r.model)?))

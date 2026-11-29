@@ -1,6 +1,7 @@
-//! Through the binary's own wiring: `/plan` and `/build`, the flows of the pack `code`, run by the own agent against a
-//! gateway on the loopback: `/plan` writes nothing and the binding is untouched, the whole of plan → work in a worktree →
-//! check → apply on a yes, and the contract a line gets.
+//! Through the binary's own wiring: `/outline` and `/make`, two flows of the operator's home (`fixtures/flows/outline.toml`, so
+//! the engine is proved on flows no pack ships), run by the own agent against a gateway on the loopback: `/outline` writes
+//! nothing and the binding is untouched, the whole of plan → work in a worktree → check → apply on a yes, and the contract a
+//! line gets.
 
 use crate::run_cases::Dirs;
 use j4n::cli::{Approval, Opts};
@@ -13,7 +14,12 @@ use std::fs;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+/// The flows and the words that start them, as an operator's home holds them.
+pub const FLOWS: &str = include_str!("../../../../fixtures/flows/outline.toml");
+
 fn open(d: &Dirs, gateway: &Mock) -> World {
+    fs::create_dir_all(d.j4n_home().join("flows")).unwrap();
+    fs::write(d.j4n_home().join("flows/outline.toml"), FLOWS).unwrap();
     let key = d.dir.join("key");
     crate::support::key_file(&key, "sk-test-own-0001\n");
     fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
@@ -112,7 +118,7 @@ fn a_plan_in_a_bound_thread_writes_nothing_and_leaves_the_binding_as_it_was() {
     assert!(matches!(wait(&w, &first).state, State::Done { ok: true }));
     let bound = w.front.binding("main").expect("bound by the first line");
     let before = kinds(&w, "thread.bound").len();
-    let plan = started(&w, "/plan add a --verbose flag");
+    let plan = started(&w, "/outline add a --verbose flag");
     let row = wait(&w, &plan);
     assert!(matches!(row.state, State::Done { ok: true }), "{:?}\n{}", row.state, dump(&w));
     assert_eq!(row.answer.as_deref(), Some("1. add the flag in cli.rs\n2. test it"));
@@ -145,13 +151,13 @@ fn a_plan_with_nothing_after_it_or_a_flow_that_is_not_there_is_refused_in_words(
     let d = Dirs::new("plan_refused");
     let gateway = Mock::start(|_, _| answer("x"));
     let w = open(&d, &gateway);
-    assert!(matches!(w.front.say("main", "/plan"), Said::Refused(m) if m.contains("say what it is for")));
+    assert!(matches!(w.front.say("main", "/outline"), Said::Refused(m) if m.contains("say what it is for")));
     assert!(gateway.seen().is_empty());
     w.close();
 }
 
 #[test]
-fn a_build_plans_works_in_a_worktree_checks_and_brings_the_work_over_on_a_yes() {
+fn a_make_plans_works_in_a_worktree_checks_and_brings_the_work_over_on_a_yes() {
     let d = Dirs::new("build");
     repo(&d);
     let gateway = Mock::start(|_, n| match n {
@@ -161,7 +167,7 @@ fn a_build_plans_works_in_a_worktree_checks_and_brings_the_work_over_on_a_yes() 
         _ => answer("unexpected"),
     });
     let w = open(&d, &gateway);
-    let flow = started(&w, "/build add the feature");
+    let flow = started(&w, "/make add the feature");
     // nothing is built without a yes
     let q = reply(&w, j4n_proto::Reply::Yes);
     assert!(q.contains("Build this plan?") && q.contains("1. write feature.txt"), "{q}");
@@ -189,12 +195,12 @@ fn a_build_plans_works_in_a_worktree_checks_and_brings_the_work_over_on_a_yes() 
 }
 
 #[test]
-fn a_no_to_the_plan_ends_the_build_before_anything_is_built() {
+fn a_no_to_the_plan_ends_the_make_before_anything_is_built() {
     let d = Dirs::new("build_no");
     repo(&d);
     let gateway = Mock::start(|_, n| if n == 0 { answer("a plan") } else { answer("unexpected") });
     let w = open(&d, &gateway);
-    let flow = started(&w, "/build something");
+    let flow = started(&w, "/make something");
     reply(&w, j4n_proto::Reply::No);
     let row = wait(&w, &flow);
     assert!(matches!(row.state, State::Done { ok: true }), "{:?}\n{}", row.state, dump(&w));

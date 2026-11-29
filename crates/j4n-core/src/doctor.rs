@@ -81,6 +81,8 @@ pub struct Facts {
     pub orchestrating: bool,
     /// What a feature that is on lacks: the need, what is missing, and what was found and where to set it.
     pub needs: Vec<NeedFact>,
+    /// The rows of the operator's folders that name a pack, setting or kind this version removed: each is ignored, and said.
+    pub gone: Vec<crate::retired::Said>,
 }
 
 /// One feature that is on and lacks what it needs.
@@ -94,7 +96,7 @@ pub struct NeedFact {
 /// One line of the report, which a page shows as a row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    /// `doer`, `key`, `plan`, `need`, `safe`, `off` or `default`.
+    /// `doer`, `key`, `plan`, `need`, `safe`, `kept`, `gone`, `off` or `default`.
     pub kind: &'static str,
     pub id: String,
     /// `good`, `warn` or `bad`: the row's tone.
@@ -205,6 +207,10 @@ pub fn report(f: &Facts) -> Report {
     }
     for (id, why) in &f.kept {
         rows.push(row("kept", &format!("pack {id}"), "good", "on".into(), &format!("{why} · Settings › Packs › {id}: ⏎ turns it off")));
+    }
+    // a row that names what this version removed is ignored: it says so until the row is deleted; where it is, the start's notice says
+    for g in &f.gone {
+        rows.push(row("gone", &g.what, "warn", "removed".into(), &format!("{} · the row that names it is ignored", g.note)));
     }
     let kept = |id: &str| f.kept.iter().any(|(k, _)| id == format!("pack {k}"));
     for (id, what) in BASIC_OFF.iter().filter(|(id, _)| !kept(&format!("pack {id}"))) {

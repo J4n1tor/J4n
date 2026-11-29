@@ -3,6 +3,7 @@
 use crate::scripted::base_tables;
 use crate::world::*;
 use j4n_core::setting::Settings;
+use j4n_core::table::Level;
 use j4n_core::value::{Key, Value};
 
 fn load_one(body: &str) -> (Settings, String) {
@@ -157,4 +158,75 @@ fn a_home_row_with_only_a_value_for_an_id_no_layer_defines_is_refused_with_a_not
     assert!(s.get("compact.nope").is_none());
     assert!(said.contains("home:settings.toml") && said.contains("compact.nope") && said.contains("no layer defines it"), "{said}");
     assert_eq!(s.num("compact.at", 0.0), 0.7, "the others stand");
+}
+
+/// What a version removed, as the loader is given it: a setting and a kind that a pack took with it.
+const GONE: [j4n_core::retired::Row; 2] = [("setting", "old.mode", "went with the pack old, removed in this version"), ("kind", "old_rule", "went with the pack old, removed in this version")];
+
+#[test]
+fn a_home_row_of_a_removed_setting_or_kind_is_ignored_with_its_note_and_an_id_never_known_is_refused_as_before() {
+    let text = "api = 1\n[[setting]]\nid = \"old.mode\"\nvalue = \"on\"\n[[old_rule]]\nid = \"a\"\n[[old_rule]]\nid = \"b\"\n[[setting]]\nid = \"compact.nope\"\nvalue = 1\n[[setting]]\nid = \"compact.at\"\nvalue = 0.1\n";
+    let (t, problems) = j4n_core::table::Tables::load_with(vec![pack("p", PACK), home(&[("settings.toml", text)])], &GONE, &[]);
+    let (s, more) = Settings::load(&t);
+    assert!(more.is_empty(), "{more:?}");
+    let said = |id: &str| problems.iter().filter(|p| p.at.ends_with(id)).collect::<Vec<_>>();
+    let old = said("[[setting]] old.mode");
+    assert!(old.len() == 1 && old[0].level == Level::Warn && old[0].at == "home:settings.toml [[setting]] old.mode", "{problems:?}");
+    assert_eq!(old[0].msg, "ignored: went with the pack old, removed in this version");
+    assert!(said("[[old_rule]] a").iter().chain(&said("[[old_rule]] b")).all(|p| p.level == Level::Warn && p.msg.starts_with("ignored: went with the pack old")), "{problems:?}");
+    // the doctor's list says each removed thing once, however many rows name it
+    let gone: Vec<&str> = t.gone().iter().map(|g| g.what.as_str()).collect();
+    assert_eq!(gone, ["kind old_rule", "setting old.mode"], "{:?}", t.gone());
+    // an id no version had is refused as before, and the rest stands
+    let nope = said("[[setting]] compact.nope");
+    assert!(nope.len() == 1 && nope[0].level == Level::Refused && nope[0].msg.ends_with("no layer defines it"), "{problems:?}");
+    assert_eq!(s.num("compact.at", 0.7), 0.1);
+    assert!(s.get("old.mode").is_none());
+    // the same rows without the list: as before, refused
+    let (_, before) = j4n_core::table::Tables::load_with(vec![pack("p", PACK), home(&[("settings.toml", text)])], &[], &[]);
+    assert!(before.iter().filter(|p| p.at.contains("old")).all(|p| p.level == Level::Refused), "{before:?}");
+}
+
+/// What a version renamed, as the loader is given it: a setting that took the name of one the pack declares.
+const MOVED: [j4n_core::retired::Rename; 1] = [("setting", "compact.old", "compact.at")];
+
+#[test]
+fn a_row_of_a_renamed_setting_is_read_under_its_new_name_and_the_new_name_wins_in_the_same_folder_in_either_order() {
+    let row = |id: &str, v: &str| format!("[[setting]]\nid = \"{id}\"\nvalue = {v}\n");
+    let load = |layers: Vec<j4n_core::table::Layer>, moved: &[j4n_core::retired::Rename]| {
+        let (t, problems) = j4n_core::table::Tables::load_with(layers, &[], moved);
+        let (s, more) = Settings::load(&t);
+        (t, s, problems.into_iter().chain(more).collect::<Vec<_>>())
+    };
+    let mine = |rows: &str| home(&[("settings.toml", &format!("api = 1\n{rows}"))]);
+    // the old name alone: its value is read, and the start says so once
+    let (_, s, said) = load(vec![pack("p", PACK), mine(&row("compact.old", "0.2"))], &MOVED);
+    assert_eq!(s.num("compact.at", 0.7), 0.2);
+    assert!(s.get("compact.old").is_none());
+    assert!(said.len() == 1 && said[0].level == Level::Warn && said[0].at == "home:settings.toml [[setting]] compact.old", "{said:?}");
+    assert!(said[0].msg.starts_with("read as `compact.at`"), "{said:?}");
+    // both names in one folder, in either order: the new name's row is read, the old one is ignored with a note, nothing is refused
+    for rows in [row("compact.old", "0.2") + &row("compact.at", "0.3"), row("compact.at", "0.3") + &row("compact.old", "0.2")] {
+        let (_, s, said) = load(vec![pack("p", PACK), mine(&rows)], &MOVED);
+        assert_eq!(s.num("compact.at", 0.7), 0.3, "{rows}");
+        assert!(said.len() == 1 && said[0].level == Level::Warn && said[0].msg.starts_with("ignored: the name is `compact.at`"), "{said:?}");
+    }
+    // the layers keep their order: an old name in a higher folder is over a new name in a lower one
+    let lower = layer(j4n_core::table::LayerKind::User, "lower", &[("settings.toml", &format!("api = 1\n{}", row("compact.at", "0.3")))]);
+    let (_, s, _) = load(vec![pack("p", PACK), lower, mine(&row("compact.old", "0.4"))], &MOVED);
+    assert_eq!(s.num("compact.at", 0.7), 0.4);
+    // a value that does not fit is said where the old row is
+    let (_, s, said) = load(vec![pack("p", PACK), mine(&row("compact.old", "5.0"))], &MOVED);
+    assert_eq!(s.num("compact.at", 0.0), 0.7);
+    assert!(said.iter().any(|p| p.at == "home:settings.toml [[setting]] compact.at" && p.msg.contains("does not fit")), "{said:?}");
+    // an edit of the new name in a folder that holds only the old row adds a row of the new name, which the file does not hold yet
+    let (t, _, _) = load(vec![pack("p", PACK), mine(&row("compact.old", "0.2"))], &MOVED);
+    let op = j4n_core::table::Op::Set("value = 0.5".parse().unwrap());
+    let w = j4n_core::table::Write { to: j4n_core::change::Where::Home, file: None, kind: "setting".into(), id: "compact.at".into(), op, by: j4n_core::change::Actor::Operator, cause: None, at_ms: 1 };
+    let planned = t.plan(&w).expect("planned");
+    assert_eq!(planned.change.before, None);
+    // without the rename, the old name is refused as before
+    let (_, s, said) = load(vec![pack("p", PACK), mine(&row("compact.old", "0.2"))], &[]);
+    assert_eq!(s.num("compact.at", 0.0), 0.7);
+    assert!(said.iter().any(|p| p.level == Level::Refused && p.msg.ends_with("no layer defines it")), "{said:?}");
 }

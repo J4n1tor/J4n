@@ -357,7 +357,7 @@ impl Cfg {
         self.revisions = settings.num("plan.revisions", 3.0) as u32;
         self.grow = settings.num("plan.grow", 3.0) as u32;
         (self.planner, self.reviewer, self.cheap) = (pin("plan.doer", "plan.model"), pin("plan.review_doer", "plan.review_model"), pin("plan.cheap_doer", "plan.cheap_model"));
-        self.prices = super::tiers::parse(settings.word("offload.prices", super::tiers::PRICES));
+        self.prices = super::tiers::parse(settings.word("tiers.prices", super::tiers::PRICES));
         self.hand = settings.word("pick.hand", "").split_whitespace().map(String::from).collect();
         self.waived = settings.word("need.waived", "").split_whitespace().map(String::from).collect();
         (self.compact_at, self.compact_max) = (settings.num("compact.at", 0.7), settings.num("compact.max", 3.0) as u32);

@@ -6,3 +6,6 @@ target/
 .j4n/
 .env
 .env.*
+
+# the public identity for exports, per machine (docs/dev/release.env.example is the template)
+docs/dev/release.env
