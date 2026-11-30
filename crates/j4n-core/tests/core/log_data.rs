@@ -235,7 +235,7 @@ fn a_registered_secret_is_nowhere_on_disk_whatever_it_looks_like_and_wherever_it
     let host = j4n_core::fold::Folds::new(&s.join(".j4n/folds"));
     host.add(folds.pop().unwrap(), 0);
     host.attach(&log).unwrap();
-    log.sync();
+    log.settle();
     assert!(host.state("kept").unwrap().to_string().len() > 100, "the fold holds the events");
     assert!(s.join(".j4n/folds").is_dir());
     drop(log);

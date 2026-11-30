@@ -81,7 +81,9 @@ impl World {
             f.finish();
         }
         self.doers.iter().for_each(|d| d.shutdown());
-        self.front.log().sync();
+        // the start's check of the chain has told what it found, and the folds are on the disk, before the run ends
+        self.front.log().wait_check();
+        self.front.log().settle();
     }
 }
 
@@ -172,8 +174,15 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     // the signed charters: a fold of what the operator signed, read by the rule that answers for them
     let charters = j4n_core::charter::Charters::new();
     notices.extend(folds.add(Box::new(charters.clone()), log.head()).iter().map(ToString::to_string));
-    notices.extend(folds.attach(&log).map_err(|p| p.to_string())?.iter().map(ToString::to_string));
+    // with the folds saved at the head nothing is read here: the chain is checked beside the start, and a break told in the Log
+    notices.extend(folds.attach_start(&log).map_err(|p| p.to_string())?.iter().map(ToString::to_string));
     notices.extend(folds.add(Box::new(binds.clone()), log.head()).iter().map(ToString::to_string));
+    // what the completion reads of the Log: a fold, so the first key after a start reads none of it
+    let heard = j4n_core::front::complete::Heard::new();
+    notices.extend(folds.add(Box::new(heard.clone()), log.head()).iter().map(ToString::to_string));
+    // where each turn of a chat begins: a screen that comes reads its last turns, not the Log
+    let turns = j4n_core::front::turns::Turns::new();
+    notices.extend(folds.add(Box::new(turns.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::new(keeper.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::new(lanes.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::<j4n_core::cost::PlanRate>::default(), log.head()).iter().map(ToString::to_string));
@@ -730,7 +739,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         j4n_core::front::fonts::warm(); // what the marks' `auto` comes to is looked for while the rest starts
     }
     // each builder makes the core anew, so what holds the front weakly (the shelf, the mailbox, the hooks below) is given it after all of them
-    let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_live(live, live_plans, reload);
+    let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_heard(heard).with_turns(turns).with_live(live, live_plans, reload);
     let front = if let Some((desk, _, _)) = shape { front.with_desk(desk) } else { front };
     let front = front.with_librarian(&shelf).with_post(&mailbox);
     // the rule that answers for a signed charter asks this program for the Gate, the clock, the tree of a task and what a tree has spent

@@ -29,7 +29,7 @@ mod seg;
 
 pub use blob::{BLOB_MAX, Blobs, is_blob_id};
 pub use ev::{Ev, FLASH_KINDS, KIND_MAX, New, SETTLED_KINDS, actor_word, is_kind};
-pub use seg::{LINE_MAX, Reader, link};
+pub use seg::{LINE_MAX, Reader, link, passed};
 
 /// Where the Log under `dir` stands, read without opening it (another J4n may have it open): the last segment's path and length, and the
 /// `seq` of its last whole line (0: none). Only the last few KiB are read; nothing is written.
@@ -84,7 +84,8 @@ pub enum Scope {
 }
 
 pub struct Opts {
-    /// A segment is closed once it would pass this many bytes.
+    /// A segment is closed once it would pass this many bytes. Small, so a read from near the head parses a few hundred events and not
+    /// the Log; a bigger segment an older J4n wrote is closed at the next line.
     pub segment_bytes: u64,
     /// A line longer than this is stored as a blob.
     pub max_line: usize,
@@ -95,7 +96,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { segment_bytes: 8 << 20, max_line: 1 << 20, checkpoint_every: 1000, clock: Arc::new(SystemClock) }
+        Opts { segment_bytes: 256 << 10, max_line: 1 << 20, checkpoint_every: 1000, clock: Arc::new(SystemClock) }
     }
 }
 
@@ -105,8 +106,11 @@ impl Default for Opts {
 pub trait Sink: Send {
     fn event(&mut self, ev: &Ev);
 
-    /// The log is synced through `seq`: a snapshot taken now is not ahead of the disk.
+    /// The log is synced through `seq`: a snapshot taken now is not ahead of the disk. It may be written later, off the writer thread.
     fn checkpoint(&mut self, _seq: u64) {}
+
+    /// Wait until what the checkpoints took is on the disk: the log is closing, or a caller asked for it ([`Log::settle`]).
+    fn settle(&mut self) {}
 }
 
 /// A pack's `[[event]]`: what an event kind carries, and whether it is only ever flashed.
@@ -168,10 +172,29 @@ impl Sub {
     }
 }
 
+/// How an attach reads what is already written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// From the files, which checks the chain.
+    Files,
+    /// Nothing, when the sink has seen every event written and an attach of this run has read the files.
+    Follow,
+    /// Nothing, when the sink has seen every event written; the chain is checked by a thread of its own, if no attach of this run has.
+    Later,
+}
+
+/// What an attach found, and the head up to which the chain is left to check.
+type Attached = Result<(Vec<Problem>, Option<u64>), Problem>;
+
 enum Cmd {
     Append(New, Sender<Result<Ev, Problem>>),
-    Attach(Box<dyn Sink>, u64, Sender<Result<Vec<Problem>, Problem>>),
+    /// A sink to catch up from `after` and then follow.
+    Attach(Box<dyn Sink>, u64, Read, Sender<Attached>),
+    /// The breaks of the chain a check found: told in the Log, unless this run told them already.
+    Tell(Vec<(u64, String)>, Sender<()>),
     Sync(Sender<()>),
+    /// A sync whose snapshots are on the disk before the reply.
+    Settle(Sender<()>),
     Stop,
 }
 
@@ -188,16 +211,29 @@ struct Shared {
     declared: RwLock<HashMap<String, Declared>>,
     /// How many readers were opened from the first seq: each is a read of the whole Log, which grows with it.
     reads: AtomicU64,
+    /// The check of the chain a start left to a thread of its own: waited for before the writer stops, so its note is written.
+    check: Mutex<Option<JoinHandle<()>>>,
     join: Mutex<Option<JoinHandle<()>>>,
     _lock: File,
 }
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        if !ON_WRITER.get() {
+            self.wait_check();
+        }
         let _ = self.tx.send(Cmd::Stop);
         if let Some(handle) = self.join.lock().ok().and_then(|mut j| j.take())
             && !ON_WRITER.get()
         {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Shared {
+    fn wait_check(&self) {
+        if let Some(handle) = self.check.lock().ok().and_then(|mut c| c.take()) {
             let _ = handle.join();
         }
     }
@@ -233,6 +269,10 @@ struct Writer {
     subs: Subs,
     notes: Notes,
     sinks: Vec<Box<dyn Sink>>,
+    /// An attach of this run has read the files, and so checked the chain, or left the check to a thread.
+    checked: bool,
+    /// The `after` of each break this run told, so a check and an attach that meet the same break tell it once.
+    told: Vec<u64>,
     broken: Option<String>,
     /// The link of the last line written, which the next line carries as `prev`.
     last: Option<String>,
@@ -275,17 +315,36 @@ impl Writer {
                 Cmd::Append(n, reply) => {
                     let _ = reply.send(self.append(n));
                 }
-                Cmd::Attach(sink, after, reply) => {
-                    let _ = reply.send(self.attach(sink, after));
+                Cmd::Attach(sink, after, read, reply) => {
+                    // a sink that has seen every event written reads no file once the chain was checked, or is left to be checked
+                    let said = if read != Read::Files && after >= self.head && (self.checked || (read == Read::Later && self.head > 0)) {
+                        self.sinks.push(sink);
+                        let later = (!self.checked).then_some(self.head);
+                        self.checked = true;
+                        Ok((Vec::new(), later))
+                    } else {
+                        self.attach(sink, after).map(|p| (p, None))
+                    };
+                    let _ = reply.send(said);
+                }
+                Cmd::Tell(breaks, reply) => {
+                    self.tell(&breaks);
+                    let _ = reply.send(());
                 }
                 Cmd::Sync(reply) => {
                     self.checkpoint();
+                    let _ = reply.send(());
+                }
+                Cmd::Settle(reply) => {
+                    self.checkpoint();
+                    self.each_sink(|s| s.settle());
                     let _ = reply.send(());
                 }
                 Cmd::Stop => break,
             }
         }
         self.checkpoint();
+        self.each_sink(|s| s.settle());
     }
 
     fn checkpoint(&mut self) {
@@ -311,19 +370,27 @@ impl Writer {
     }
 
     fn attach(&mut self, mut sink: Box<dyn Sink>, after: u64) -> Result<Vec<Problem>, Problem> {
-        let mut reader = Reader::open(&self.dir, after + 1);
+        // the run's first attach checks the chain as far back as a start's check reaches, past the segment of `after` (a short tail)
+        let mut reader = if self.checked { Reader::open(&self.dir, after + 1) } else { Reader::reaching(&self.dir, after + 1, seg::CHECKED_BYTES) };
+        self.checked = true;
         for ev in reader.by_ref() {
             if catch_unwind(AssertUnwindSafe(|| sink.event(&ev))).is_err() {
                 return Err(Problem::refused("log", "the sink panicked while catching up"));
             }
         }
         self.sinks.push(sink);
-        // A break of the chain nobody has told is told in the Log, once, to every sink including this one
-        if let Some((after, at)) = reader.broken().first() {
-            let data = json!({ "after": after, "at": at, "lines": reader.broken().len() });
+        self.tell(&reader.broken());
+        Ok(reader.into_problems())
+    }
+
+    /// A break of the chain nobody has told is told in the Log, once, to every sink.
+    fn tell(&mut self, breaks: &[(u64, String)]) {
+        let untold: Vec<&(u64, String)> = breaks.iter().filter(|(after, _)| !self.told.contains(after)).collect();
+        if let Some((after, at)) = untold.first() {
+            self.told.push(*after);
+            let data = json!({ "after": after, "at": at, "lines": untold.len() });
             let _ = self.append(New::of("log.broken", Actor::Core, data));
         }
-        Ok(reader.into_problems())
     }
 
     fn rotate(&mut self) -> std::io::Result<()> {
@@ -374,6 +441,19 @@ impl Writer {
             self.checkpoint();
         }
         Ok(ev)
+    }
+}
+
+/// Check the chain of the Log in `dir` from the segment of `upto`, or the last 8 MiB, to the end: what it cannot read to the notes, a break to the writer.
+fn check_chain(dir: &Path, upto: u64, tx: &Sender<Cmd>, notes: &Notes) {
+    let (breaks, problems) = Reader::check(dir, upto);
+    if let Ok(mut n) = notes.lock() {
+        let room = 100usize.saturating_sub(n.len());
+        n.extend(problems.into_iter().take(room));
+    }
+    let (reply, answer) = mpsc::channel();
+    if !breaks.is_empty() && tx.send(Cmd::Tell(breaks, reply)).is_ok() {
+        let _ = answer.recv();
     }
 }
 
@@ -457,6 +537,8 @@ impl Log {
             subs: subs.clone(),
             notes: notes.clone(),
             sinks: Vec::new(),
+            checked: false,
+            told: Vec::new(),
             broken: None,
             last: chain,
         };
@@ -476,6 +558,7 @@ impl Log {
             max_line: opts.max_line,
             declared: RwLock::default(),
             reads: AtomicU64::new(0),
+            check: Mutex::new(None),
             join: Mutex::new(Some(join)),
             _lock: lock,
         }));
@@ -645,12 +728,52 @@ impl Log {
     /// Give `sink` every event after `after` that is already written, then every new one, in order, with none missed
     /// and none twice. The problems are what the catching up could not read.
     pub fn attach(&self, sink: Box<dyn Sink>, after: u64) -> Result<Vec<Problem>, Problem> {
+        self.attach_with(sink, after, Read::Files)
+    }
+
+    /// As [`attach`](Log::attach), but when nothing is written past `after` and an attach of this run has read the files (and so checked
+    /// the chain and told any break), they are not read again.
+    pub fn follow(&self, sink: Box<dyn Sink>, after: u64) -> Result<Vec<Problem>, Problem> {
+        self.attach_with(sink, after, Read::Follow)
+    }
+
+    /// The start's attach: as [`attach`](Log::attach), but when nothing is written past `after` no file is read on the way. The chain
+    /// is then checked by a thread of its own, from the head's segment, or the last 8 MiB of the files if further back, to their end, by the link
+    /// of each line and no event; a break is told with `log.broken` as an attach tells it, and once. What it cannot read goes to [`notes`](Log::notes).
+    pub fn attach_start(&self, sink: Box<dyn Sink>, after: u64) -> Result<Vec<Problem>, Problem> {
+        self.attach_with(sink, after, Read::Later)
+    }
+
+    fn attach_with(&self, sink: Box<dyn Sink>, after: u64, read: Read) -> Result<Vec<Problem>, Problem> {
         if ON_WRITER.get() {
             return Err(Problem::refused("log", "a sink may not attach another from the writer thread"));
         }
         let (reply, answer) = mpsc::channel();
-        self.0.tx.send(Cmd::Attach(sink, after, reply)).map_err(|_| Problem::refused("log", "the log has stopped"))?;
-        answer.recv().map_err(|_| Problem::refused("log", "the log has stopped"))?
+        self.0.tx.send(Cmd::Attach(sink, after, read, reply)).map_err(|_| Problem::refused("log", "the log has stopped"))?;
+        let (problems, later) = answer.recv().map_err(|_| Problem::refused("log", "the log has stopped"))??;
+        if let Some(upto) = later {
+            self.check_later(upto);
+        }
+        Ok(problems)
+    }
+
+    /// Check the chain from the segment of `upto`, or the last 8 MiB, on a thread of its own (here, when no thread can be had).
+    fn check_later(&self, upto: u64) {
+        let (dir, tx, notes) = (self.0.dir.clone(), self.0.tx.clone(), self.0.notes.clone());
+        let spawned = std::thread::Builder::new().name("j4n-log-check".into()).spawn(move || check_chain(&dir, upto, &tx, &notes));
+        match spawned {
+            Ok(handle) => {
+                if let Ok(mut c) = self.0.check.lock() {
+                    *c = Some(handle);
+                }
+            }
+            Err(_) => check_chain(&self.0.dir, upto, &self.0.tx, &self.0.notes),
+        }
+    }
+
+    /// Wait for the chain check a start left to a thread, if one runs: once it returns, a break it found is told.
+    pub fn wait_check(&self) {
+        self.0.wait_check();
     }
 
     /// The events from `from` on, as the files hold them now.
@@ -666,10 +789,25 @@ impl Log {
         self.0.reads.load(Ordering::Relaxed)
     }
 
-    /// Sync the log to disk and let the sinks snapshot.
+    /// Sync the log to disk and let the sinks take their snapshots: when it returns, the sinks have seen every event written before
+    /// it. The snapshots are written after, off the writer thread ([`settle`](Log::settle) waits for them).
     pub fn sync(&self) {
         let (reply, answer) = mpsc::channel();
         if self.0.tx.send(Cmd::Sync(reply)).is_ok() {
+            let _ = answer.recv();
+        }
+    }
+
+    /// As [`sync`](Log::sync), without waiting for it.
+    pub fn sync_later(&self) {
+        let (reply, _) = mpsc::channel();
+        let _ = self.0.tx.send(Cmd::Sync(reply));
+    }
+
+    /// As [`sync`](Log::sync), and the snapshots are on the disk when it returns: the way out takes it.
+    pub fn settle(&self) {
+        let (reply, answer) = mpsc::channel();
+        if self.0.tx.send(Cmd::Settle(reply)).is_ok() {
             let _ = answer.recv();
         }
     }

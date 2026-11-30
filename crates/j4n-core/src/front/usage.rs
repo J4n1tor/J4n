@@ -132,9 +132,10 @@ impl Usage {
         }
     }
 
-    /// An event as the server is told of it: counted once the Log has been read.
+    /// An event as the server is told of it: counted once the Log has been read, when it is the next one after the last counted. One past a
+    /// gap (a client that fell behind and lost events) is left for [`catch_up`](Usage::catch_up), which reads the gap from the Log.
     pub fn see(&mut self, ev: &Ev) {
-        if self.loaded && ev.seq > self.last {
+        if self.loaded && ev.seq == self.last + 1 {
             self.count(ev);
         }
     }
@@ -168,6 +169,9 @@ impl Usage {
     /// Count what the Log holds that was written since the last event counted: the readings stand as of now, in a front no screen tells of events.
     pub fn catch_up(&mut self, log: &Log) {
         self.load(log);
+        if self.last >= log.head() {
+            return;
+        }
         log.read(self.last + 1).for_each(|e| self.count(&e));
     }
 
@@ -640,11 +644,10 @@ impl Front {
         self.0.usage.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// An event the server is told of: the windows and the spend it says are counted once the Log has been read.
+    /// An event the server is told of: the windows and the spend it says are counted once the Log has been read. Every event is passed,
+    /// whatever its kind: the count is kept as far as the last event seen, so one left out here would never be read.
     pub fn usage_see(&self, ev: &Ev) {
-        if matches!(ev.kind.as_str(), "run.window" | "run.metrics" | "run.error" | "account.signin" | "account.checked" | "account.removed") {
-            self.usage().see(ev);
-        }
+        self.usage().see(ev);
     }
 
     /// The view `id` as it stands now, `{field, value, props?}` for the screen's field of that kind (`usage` is a `meter` of entries); `None`

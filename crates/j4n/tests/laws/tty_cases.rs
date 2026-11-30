@@ -711,6 +711,52 @@ fn the_real_screen_reads_keys_after_it_has_been_idle_answers_jumps_resizes_and_g
     assert!(status.success(), "j4n left with {status:?}");
 }
 
+/// The screen is up before the core is built, and what is typed while the core is built is not lost. The start is held on the home's
+/// salt, a fifo here, which the world reads as it opens: the screen waits for the core, a line is typed, and once the salt is written
+/// the core comes and the line is in the composer.
+#[test]
+fn a_line_typed_while_the_core_is_built_arrives_on_the_real_screen() {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-early");
+    let salt = d.j4n_home().join("guard.salt");
+    assert!(Command::new("mkfifo").arg(&salt).status().expect("mkfifo").success(), "a fifo for the salt");
+    let mut t = Tty::start(&d);
+    t.until_screen("the screen waiting for the core", |s| s.contains("waiting for the core"));
+    t.send(b"who");
+    thread::sleep(Duration::from_millis(300));
+    let held = t.screen();
+    assert!(held.contains("waiting for the core") && !held.contains("who"), "the core is still held on the salt:\n{held}");
+    let write = thread::spawn(move || fs::write(&salt, [7u8; 32]));
+    t.until_screen("the line typed while the core was built", |s| s.lines().any(|l| l.starts_with("│ who")));
+    write.join().expect("the salt's writer").expect("the salt written");
+    t.send(&[0x03]);
+}
+
+/// A start that fails leaves a terminal the operator can read: the screen that waited for the core is left first, and the reason is
+/// told after it, in the words a start with no screen uses, with the same status.
+#[test]
+fn a_start_that_fails_gives_the_terminal_back_and_then_says_why() {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-failed");
+    fs::write(d.project().join(".j4n"), "a file where the folder goes").unwrap();
+    let mut t = Tty::start(&d);
+    let end = Instant::now() + crate::support::PATIENCE;
+    let status = loop {
+        if let Some(s) = t.child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < end, "j4n did not end on a start that failed; the terminal was sent {:?}", t.text());
+        thread::sleep(Duration::from_millis(20));
+    };
+    // what the terminal was sent may still be on its way to the test
+    let text = t.until("the reason told", 0, |s| s.contains("cannot make the directory"));
+    assert_eq!(status.code(), Some(1), "{text:?}");
+    let left = text.rfind(ALT_OFF).expect("the alternate screen left");
+    let why = text.find("j4n: ").expect("the reason told");
+    assert!(text.find(ALT_ON).is_some_and(|on| on < left) && why > left, "the reason after the screen is left: {text:?}");
+    assert!(text[why..].contains("cannot make the directory"), "{text:?}");
+}
+
 /// What the start has to say is on the screen, not only on stderr, which the alternate screen covers: a home file that is left out
 /// says so where the operator looks.
 #[test]

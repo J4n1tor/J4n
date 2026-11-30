@@ -298,8 +298,11 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     let asks = Arc::new(if headless { asks } else { asks.with_charters(charters.clone()) });
     let binds = Binds::new();
     let all: Vec<Arc<dyn Doer>> = doers.iter().map(|d| d.clone() as Arc<dyn Doer>).collect();
+    // what the completion reads of the Log, a fold as the wiring adds it
+    let heard = j4n_core::front::complete::Heard::new();
+    let turns = j4n_core::front::turns::Turns::new();
     let rig = Rig::over(project, home, log, clock, doers.clone(), {
-        let (binds, asks, keeper, lanes, charters) = (binds.clone(), asks.clone(), keeper.clone(), lanes.clone(), charters.clone());
+        let (binds, asks, keeper, lanes, charters, heard, turns) = (binds.clone(), asks.clone(), keeper.clone(), lanes.clone(), charters.clone(), heard.clone(), turns.clone());
         move |c| {
             c.asks = Some(asks);
             let problems = c.folds.add(Box::new(charters), c.log.head());
@@ -311,6 +314,10 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
             let problems = c.folds.add(Box::new(keeper), c.log.head());
             assert!(problems.is_empty(), "{problems:?}");
             let problems = c.folds.add(Box::new(lanes), c.log.head());
+            assert!(problems.is_empty(), "{problems:?}");
+            let problems = c.folds.add(Box::new(heard), c.log.head());
+            assert!(problems.is_empty(), "{problems:?}");
+            let problems = c.folds.add(Box::new(turns), c.log.head());
             assert!(problems.is_empty(), "{problems:?}");
             // the windows the bottom bar reads, as the wiring adds them
             let problems = c.folds.add(Box::<j4n_core::cost::PlanRate>::default(), c.log.head());
@@ -326,7 +333,7 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     charters.set_on(c.crew.on);
     // the doer `check` runs the project's checks, as its manifest says: it is nobody's pick for another role
     let who = Arc::new(j4n_core::front::who::Who::new(asks.clone(), &all, [("check".to_string(), vec!["check".to_string()])].into(), c.hosts.clone(), rig.log.clone()));
-    let front = Front::new(c, rig.tasks.clone(), rig.log.clone(), binds, asks, phrases, all).with_who(who).with_keeper(keeper.clone()).with_lanes(lanes.clone());
+    let front = Front::new(c, rig.tasks.clone(), rig.log.clone(), binds, asks, phrases, all).with_who(who).with_keeper(keeper.clone()).with_lanes(lanes.clone()).with_heard(heard).with_turns(turns);
     let front = match screen {
         Some(s) => front.with_screen(Arc::new(s)),
         None => front,

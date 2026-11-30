@@ -77,42 +77,65 @@ impl App {
     }
 
     /// A word on the screen changes in `wait_ms`.
-    fn age_note(&self, now: u64, wait_ms: u64) {
+    pub(crate) fn age_note(&self, now: u64, wait_ms: u64) {
         let due = now + wait_ms;
         self.age_due.set(Some(self.age_due.get().map_or(due, |d| d.min(due))));
+    }
+
+    /// Whether the screen says a word of time of its own on `r` now: how long ago it was (`look.time`: not with `clock`), or the countdowns
+    /// of a held view.
+    fn says_time(&self, r: &Row) -> bool {
+        r.data.as_ref().is_some_and(|d| (self.time_ago && d.get("at_ms").is_some_and(Json::is_u64)) || d["view"]["value"].is_array())
     }
 
     /// The rows as the screen says them now: a row with `data.at_ms` ends in how long ago it was (`look.time`: not with `clock`), and the entries of a held
     /// view with a `resets_ms` count down. The rows come back as they are, borrowed, when there is nothing to say or no clock to say it by.
     pub(crate) fn aged<'a>(&self, rows: &'a [Row]) -> Cow<'a, [Row]> {
         let Some(now) = self.now_ms else { return Cow::Borrowed(rows) };
-        let ago = self.time_ago;
-        let live = |r: &Row| r.data.as_ref().is_some_and(|d| (ago && d.get("at_ms").is_some_and(Json::is_u64)) || d["view"]["value"].is_array());
-        if !rows.iter().any(live) {
+        if !rows.iter().any(|r| self.says_time(r)) {
             return Cow::Borrowed(rows);
         }
         let mut out = rows.to_vec();
-        for r in out.iter_mut().filter(|r| live(r)) {
-            let at = r.data.as_ref().and_then(|d| d["at_ms"].as_u64()).filter(|_| ago);
-            if let (Some(at), Some(c)) = (at, r.cells.last_mut()) {
-                let since = now as i64 - at as i64;
-                c.text = ago_of(since);
-                self.age_note(now, ago_wait(since));
-            }
-            let Some(entries) = r.data.as_mut().and_then(|d| d.pointer_mut("/view/value")).and_then(Json::as_array_mut) else { continue };
-            for e in entries {
-                let (Some(at), Some(left)) = (e["resets_ms"].as_u64(), e["left"].as_str().map(str::to_string)) else { continue };
-                let rest = at.saturating_sub(now);
-                if let Some(note) = e["note"].as_str() {
-                    e["note"] = Json::String(note.replacen(&format!("resets in {left}"), &format!("resets in {}", until(rest)), 1));
-                }
-                if let Some(wait) = until_wait(rest) {
-                    self.age_note(now, wait);
-                }
+        for r in &mut out {
+            if let Some(wait) = self.age_row(r, now) {
+                self.age_note(now, wait);
             }
         }
         Cow::Owned(out)
     }
+
+    /// `r` as the screen says it at `now`, which is how it was sent: its words of time put in place of the text the core made. Comes back with
+    /// how long until one of those words changes; none when it has none.
+    pub(crate) fn age_row(&self, r: &mut Row, now: u64) -> Option<u64> {
+        if !self.says_time(r) {
+            return None;
+        }
+        let mut soonest: Option<u64> = None;
+        let mut note = |wait: u64| soonest = Some(soonest.map_or(wait, |s| s.min(wait)));
+        let at = r.data.as_ref().and_then(|d| d["at_ms"].as_u64()).filter(|_| self.time_ago);
+        if let (Some(at), Some(c)) = (at, r.cells.last_mut()) {
+            let since = now as i64 - at as i64;
+            c.text = ago_of(since);
+            note(ago_wait(since));
+        }
+        let entries = r.data.as_mut().and_then(|d| d.pointer_mut("/view/value")).and_then(Json::as_array_mut).into_iter().flatten();
+        for e in entries {
+            let (Some(at), Some(left)) = (e["resets_ms"].as_u64(), e["left"].as_str().map(str::to_string)) else { continue };
+            let rest = at.saturating_sub(now);
+            if let Some(text) = e["note"].as_str() {
+                e["note"] = Json::String(text.replacen(&format!("resets in {left}"), &format!("resets in {}", until(rest)), 1));
+            }
+            if let Some(wait) = until_wait(rest) {
+                note(wait);
+            }
+        }
+        soonest
+    }
+}
+
+/// Whether `r` may carry a word of time the screen says itself: a time it happened (`data.at_ms`), or a held view's entries (`data.view.value`).
+pub(crate) fn timed(r: &Row) -> bool {
+    r.data.as_ref().is_some_and(|d| d.get("at_ms").is_some_and(Json::is_u64) || d["view"]["value"].is_array())
 }
 
 fn ago_of(since_ms: i64) -> String {

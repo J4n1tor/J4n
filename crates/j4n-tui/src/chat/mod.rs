@@ -6,6 +6,7 @@
 pub(crate) mod chats;
 mod compose;
 pub(crate) mod held;
+pub(crate) mod kept;
 pub(crate) mod live;
 mod plan;
 pub(crate) mod scroll;
@@ -21,6 +22,7 @@ use unicode_width::UnicodeWidthStr;
 use ratatui::widgets::Paragraph;
 
 /// How the transcript is laid out: the options of the chat field.
+#[derive(Clone, PartialEq)]
 pub struct Look {
     /// Where prose wraps.
     pub width: usize,
@@ -42,48 +44,10 @@ impl Look {
     }
 }
 
-/// The lines of the turns, newest last, built from the end: only as many turns as the screen needs, and the one the keys are on.
-fn build(app: &mut App, f: &Field, width: usize, room: usize) -> (Vec<Out>, usize, bool, bool) {
-    let look = Look::of(f);
-    let (flip, focus) = app.wins.get(&f.bind).map(|w| (w.flip.clone(), w.at.clone())).unwrap_or_default();
-    let up = app.scroll.get(&f.bind).copied().unwrap_or(0);
-    let core = app.rows.get(&f.bind).map_or(&[][..], Vec::as_slice);
-    // the lines sent that the core has not shown yet are turns after its own
-    let (waiting, live) = app.pending(&f.bind);
-    let owned: Vec<j4n_proto::Row>;
-    let rows = if waiting.is_empty() {
-        core
-    } else {
-        owned = core.iter().cloned().chain(waiting).collect();
-        &owned
-    };
-    // the words of time as the screen's clock says them now
-    let aged = app.aged(rows);
-    let rows = &*aged;
-    let mut plan = Plan::new(&app.theme, rows, &flip, &look, width, app.phase, focus.as_deref()).aimed(app.aim.as_deref());
-    plan.sign = app.sign;
-    plan.asks = &app.asks;
-    plan.read = &app.read;
-    plan.live = &live;
-    plan.pinned = app.pinned();
-    let turns = plan.turns().to_vec();
-    let mut blocks: Vec<Vec<Out>> = Vec::new();
-    let (mut have, mut seen) = (0, focus.is_none());
-    for (n, root) in turns.iter().enumerate().rev() {
-        let mut lines = plan.turn(*root);
-        // a blank row between turns, and above the first when the operator's line is a band
-        if n > 0 || app.theme.you != crate::theme::You::Mark {
-            lines.insert(0, Plan::gap());
-        }
-        have += lines.len();
-        seen |= lines.iter().any(|o| o.head.as_deref() == focus.as_deref());
-        blocks.push(lines);
-        if have >= room + up && seen {
-            break;
-        }
-    }
-    let lines: Vec<Out> = blocks.into_iter().rev().flatten().collect();
-    (lines, up, plan.breathes, plan.signs)
+/// The lines of the turns, newest last, built from the end: only as many turns as the screen needs, and the one the keys are on; the
+/// lines of a turn are kept from frame to frame while nothing they are made from changes (`kept`).
+fn build(app: &mut App, f: &Field, width: usize, room: usize) -> (Vec<Out>, usize, bool, bool, bool) {
+    kept::build(app, f, width, room)
 }
 
 pub fn draw(app: &mut App, f: &Field, area: Rect, fr: &mut Frame) {
@@ -103,7 +67,7 @@ pub fn draw(app: &mut App, f: &Field, area: Rect, fr: &mut Frame) {
     // the questions stand between the transcript and the composer; the transcript keeps its last lines above them
     let ask_h = crate::ask::height(app, area.width, top.saturating_sub(2));
     let room = usize::from(top - ask_h);
-    let (mut lines, up, breathes, signs) = build(app, f, usize::from(area.width), room);
+    let (mut lines, up, breathes, signs, oldest) = build(app, f, usize::from(area.width), room);
     // a chat that has no doer says so in its empty state, where the strip said it before
     if compose::no_doer(app.values.get(j4n_proto::COMPOSER_STRIP)) {
         if !lines.is_empty() {
@@ -135,6 +99,10 @@ pub fn draw(app: &mut App, f: &Field, area: Rect, fr: &mut Frame) {
     }
     let end = lines.len() - up;
     let first = end.saturating_sub(room);
+    // the oldest turn the screen holds is in sight and the core left turns before it out: they are asked for
+    if oldest && first == 0 {
+        app.older(&f.bind);
+    }
     let mut shown: Vec<Line<'static>> = lines[first..end].iter().map(|o| o.line.clone()).collect();
     // a line under its head, the keys on it: it has the selection behind it as the head has
     if let (Some(i), true) = (at, sub > 0)

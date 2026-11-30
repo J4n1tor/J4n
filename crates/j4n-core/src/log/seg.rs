@@ -4,15 +4,27 @@
 use super::ev::Ev;
 use crate::table::Problem;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A line longer than this is skipped by a reader, whatever it holds.
 pub const LINE_MAX: usize = 8 << 20;
 /// How much of a segment's end is looked at to find the last whole line.
 const WINDOW: u64 = 64 << 20;
+/// How much of the Log's end a start checks the chain of, at the least: what its one segment held when a segment could grow to 8 MiB,
+/// so a start with small segments checks as much of the Log as a start of 0.1.x did.
+pub(crate) const CHECKED_BYTES: u64 = 8 << 20;
 const PROBLEMS_MAX: usize = 20;
+static PASSED: AtomicU64 = AtomicU64::new(0);
+
+/// How many events the readers of this process have parsed and passed over on the way to their `from`: what a read from near the
+/// head is held to (the speed bench holds it to a bound).
+pub fn passed() -> u64 {
+    PASSED.load(Ordering::Relaxed)
+}
 
 pub(crate) fn name(index: u64) -> String {
     format!("{index:04}.jsonl")
@@ -50,9 +62,29 @@ pub(crate) struct Linked<'a> {
     pub prev: Option<&'a str>,
 }
 
+/// What the chain reads of a line, whatever else it holds: its `seq`, its `prev`, and its kind, for a `log.broken`'s `after`.
 #[derive(Deserialize)]
-struct Chain {
+struct Chain<'a> {
+    #[serde(default)]
+    seq: u64,
+    #[serde(borrow, default)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    prev: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct Prev {
     prev: Option<String>,
+}
+
+/// A line's `seq`, `prev`, and the `after` of a `log.broken`, with no event parsed: a check of the chain alone reads no more.
+fn links_of(line: &[u8]) -> (u64, Option<String>, Option<u64>) {
+    let Ok(c) = serde_json::from_slice::<Chain>(line) else {
+        return (0, serde_json::from_slice::<Prev>(line).ok().and_then(|c| c.prev), None);
+    };
+    let told = (c.kind.as_deref() == Some("log.broken")).then(|| serde_json::from_slice::<serde_json::Value>(line).ok()?["data"]["after"].as_u64());
+    (c.seq, c.prev.map(Cow::into_owned), told.flatten())
 }
 
 /// The least a line must say to be an event of ours. Repair judges by this alone, so a line a newer binary wrote (an actor
@@ -146,6 +178,8 @@ fn read_line(r: &mut BufReader<File>, buf: &mut Vec<u8>) -> io::Result<Line> {
 pub struct Reader {
     files: Vec<(String, PathBuf)>,
     next: usize,
+    /// The segments before this one are read for the chain alone, with no event parsed: none of them holds `from`.
+    quick: usize,
     cur: Option<Open>,
     from: u64,
     prev: u64,
@@ -174,6 +208,7 @@ struct Open {
     lines: BufReader<File>,
     line_no: u64,
     last: bool,
+    index: usize,
 }
 
 impl Reader {
@@ -182,6 +217,7 @@ impl Reader {
         let mut r = Reader {
             files: Vec::new(),
             next: 0,
+            quick: 0,
             cur: None,
             from,
             prev: 0,
@@ -204,6 +240,15 @@ impl Reader {
         r
     }
 
+    /// The events with `seq >= from` under `dir`, with the chain checked from as far back as the last `bytes` of the files reach, or
+    /// the first segment of `from` when that is further: the segments before that one are read for their links alone.
+    pub(crate) fn reaching(dir: &Path, from: u64, bytes: u64) -> Reader {
+        let mut r = Reader::open(dir, from);
+        r.quick = r.next;
+        r.next = r.next.min(reach(&r.files, bytes));
+        r
+    }
+
     /// What was skipped or off so far; complete once the iterator has returned `None`.
     pub fn problems(&self) -> &[Problem] {
         &self.problems
@@ -220,8 +265,8 @@ impl Reader {
     }
 
     /// Check the line in `buf` against the one before it: its `prev` is that line's link, or it has none and none had.
-    fn follow(&mut self, place: &str, ev: Option<&Ev>) {
-        let prev = serde_json::from_slice::<Chain>(&self.buf).ok().and_then(|c| c.prev);
+    fn follow(&mut self, place: &str) {
+        let (seq, prev, told) = links_of(&self.buf);
         let c = &mut self.chain;
         let ok = match (&c.last, &prev) {
             (Some((was, seq)), Some(p)) if p == was => {
@@ -233,15 +278,28 @@ impl Reader {
             _ => true,
         };
         c.chained |= prev.is_some();
-        if let Some(a) = ev.filter(|e| e.kind == "log.broken").and_then(|e| e.data.get("after")).and_then(|a| a.as_u64()) {
-            c.told.push(a);
-        }
-        c.last = Some((link(&self.buf), ev.map_or(0, |e| e.seq)));
+        c.told.extend(told);
+        c.last = Some((link(&self.buf), seq));
         if !ok {
             let sure = c.sure;
             c.breaks.push((sure, place.to_string()));
             self.note(Problem::warn(place, "the chain of the log is broken here: this line does not follow the one before it, so a line was edited, added or cut out by something other than J4n"));
         }
+    }
+
+    /// Check the chain from the segment that holds `upto`, or from further back as far as the last [`CHECKED_BYTES`] of the files reach,
+    /// to the end of the files, reading of each line its link alone and no event:
+    /// the breaks no `log.broken` has told, as [`broken`](Reader::broken), and what was off.
+    pub(crate) fn check(dir: &Path, upto: u64) -> (Vec<(u64, String)>, Vec<Problem>) {
+        // the segment of `upto` is a short tail of the Log
+        let mut r = Reader::reaching(dir, upto, CHECKED_BYTES);
+        // to the end, not to the line that says it is `upto`: a line's `seq` is as open to an edit as the rest of it, and a break shows
+        // only on the line after the edited one
+        while let Some(place) = r.whole() {
+            r.follow(&place);
+        }
+        r.finish();
+        (r.broken(), r.problems)
     }
 
     fn note(&mut self, p: Problem) {
@@ -260,8 +318,24 @@ impl Reader {
     }
 }
 
+/// The first segment of those that together hold at least the last `bytes` of the files (the first of all when they hold less).
+fn reach(files: &[(String, PathBuf)], bytes: u64) -> usize {
+    let mut held = 0;
+    for i in (0..files.len()).rev() {
+        held += fs::metadata(&files[i].1).map_or(0, |m| m.len());
+        if held >= bytes {
+            return i;
+        }
+    }
+    0
+}
+
 /// The first segment worth opening for `from`: the last one that starts at or before it.
 fn start(files: &[(String, PathBuf)], from: u64) -> usize {
+    // the first seq is in the first segment: no other is opened to learn it
+    if from <= 1 {
+        return 0;
+    }
     for i in (0..files.len()).rev() {
         let first = File::open(&files[i].1).ok().and_then(|f| {
             let mut line = Vec::new();
@@ -276,10 +350,9 @@ fn start(files: &[(String, PathBuf)], from: u64) -> usize {
     0
 }
 
-impl Iterator for Reader {
-    type Item = Ev;
-
-    fn next(&mut self) -> Option<Ev> {
+impl Reader {
+    /// The next whole line, in `buf`, and its place: across segments, past what cannot be read (said, never silently). `None` at the end.
+    fn whole(&mut self) -> Option<String> {
         loop {
             if self.cur.is_none() {
                 let Some((name, path)) = self.files.get(self.next).cloned() else {
@@ -289,7 +362,8 @@ impl Iterator for Reader {
                 self.next += 1;
                 match File::open(&path) {
                     Ok(f) => {
-                        self.cur = Some(Open { name, lines: BufReader::new(f), line_no: 0, last: self.next == self.files.len() })
+                        let (last, index) = (self.next == self.files.len(), self.next - 1);
+                        self.cur = Some(Open { name, lines: BufReader::new(f), line_no: 0, last, index })
                     }
                     Err(e) => self.note(Problem::warn(name, format!("cannot open: {e}"))),
                 }
@@ -299,48 +373,55 @@ impl Iterator for Reader {
             let line = read_line(&mut open.lines, &mut self.buf);
             let at = |open: &Open| format!("{}:{}", open.name, open.line_no + 1);
             match line {
-                Err(e) => {
-                    self.note(Problem::warn(at(&open), format!("cannot read: {e}")));
-                    continue;
-                }
-                Ok(Line::Eof) => continue,
+                Err(e) => self.note(Problem::warn(at(&open), format!("cannot read: {e}"))),
+                Ok(Line::Eof) => {}
                 Ok(Line::Partial) => {
                     self.chain.last = None;
                     if !open.last {
                         self.note(Problem::warn(at(&open), "a torn line in a closed segment — skipped"));
                     }
-                    continue;
                 }
                 Ok(Line::TooLong) => {
                     self.chain.last = None;
                     self.note(Problem::warn(at(&open), format!("a line over {LINE_MAX} bytes — skipped")));
                     open.line_no += 1;
+                    self.cur = Some(open);
                 }
                 Ok(Line::Whole) => {
                     let place = at(&open);
                     open.line_no += 1;
-                    let parsed = serde_json::from_slice::<Ev>(&self.buf);
-                    self.follow(&place, parsed.as_ref().ok());
-                    match parsed {
-                        Err(e) => self.note(Problem::warn(place, format!("not an event this version reads ({e}) — skipped"))),
-                        Ok(ev) if ev.seq <= self.prev => self.note(Problem::warn(
-                            place,
-                            format!("seq {} after {} — out of order, skipped", ev.seq, self.prev),
-                        )),
-                        Ok(ev) => {
-                            if self.prev > 0 && ev.seq > self.prev + 1 {
-                                self.note(Problem::warn(place, format!("seq {} follows {}: events are missing", ev.seq, self.prev)));
-                            }
-                            self.prev = ev.seq;
-                            if ev.seq >= self.from {
-                                self.cur = Some(open);
-                                return Some(ev);
-                            }
-                        }
-                    }
+                    self.cur = Some(open);
+                    return Some(place);
                 }
             }
-            self.cur = Some(open);
+        }
+    }
+}
+
+impl Iterator for Reader {
+    type Item = Ev;
+
+    fn next(&mut self) -> Option<Ev> {
+        loop {
+            let place = self.whole()?;
+            self.follow(&place);
+            if self.cur.as_ref().is_some_and(|o| o.index < self.quick) {
+                continue;
+            }
+            match serde_json::from_slice::<Ev>(&self.buf) {
+                Err(e) => self.note(Problem::warn(place, format!("not an event this version reads ({e}) — skipped"))),
+                Ok(ev) if ev.seq <= self.prev => self.note(Problem::warn(place, format!("seq {} after {} — out of order, skipped", ev.seq, self.prev))),
+                Ok(ev) => {
+                    if self.prev > 0 && ev.seq > self.prev + 1 {
+                        self.note(Problem::warn(place, format!("seq {} follows {}: events are missing", ev.seq, self.prev)));
+                    }
+                    self.prev = ev.seq;
+                    if ev.seq >= self.from {
+                        return Some(ev);
+                    }
+                    PASSED.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         }
     }
 }

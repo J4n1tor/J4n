@@ -7,7 +7,7 @@
 #      J4N_BLESS   passed on to the run when set
 #      CARGO_INCREMENTAL  passed on; 0 (no incremental cache) when unset
 #      J4N_SWEEP   passed on to the run when set: the folder the screen sweep writes its pages in (with J4N_SWEEP_ONLY)
-#      J4N_T_JOBS  how many jobs cargo builds with (default 2)
+#      J4N_T_JOBS  how many jobs cargo builds with (default 2; 1 for `bench`, whose release build peaks at about 4 GB with two)
 #      J4N_T_SLOTS how many runs of this script may build at once on this machine (default 1 under 12 GB of memory, else 2);
 #                  a run waits for a free slot, so parallel sessions cannot push the machine into swap together
 # Out: J4N_CAP     "on" when the run is under the 5G memory cap, "off" when no systemd user manager is there
@@ -77,10 +77,12 @@ if [ "${#CAP[@]}" -gt 0 ]; then
 else
   echo "t: no systemd user manager, running without the 5G cap" >&2
 fi
+# a release build of a bench peaks at about 4 GB with two jobs: under memory pressure the OOM daemon then ends the terminal
+T_JOBS=2; [ "${1:-}" = bench ] && T_JOBS=1
 ENVV=(
   HOME="$RUN/home" PATH="$RUN/bin" TMPDIR="$RUN/tmp" J4N_HERMETIC=1 J4N_CAP="$capped" TZ=UTC J4N_FONTS=icons
   CARGO_HOME="$CARGO_MIRROR" RUSTUP_HOME="${RUSTUP_HOME:-$REAL_HOME/.rustup}"
-  CARGO_BUILD_JOBS="${J4N_T_JOBS:-2}" CARGO_PROFILE_DEV_DEBUG=0
+  CARGO_BUILD_JOBS="${J4N_T_JOBS:-$T_JOBS}" CARGO_PROFILE_DEV_DEBUG=0
   # off unless the caller asks: the incremental cache grows by gigabytes per build
   CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"

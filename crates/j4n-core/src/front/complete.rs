@@ -18,17 +18,19 @@ use crate::answer::chain::Walk;
 use crate::answer::{State, StateView};
 use crate::ask::{Answer, Opt};
 use crate::change::Actor;
+use crate::fold::Fold;
 use crate::gate::{Action, Gate, Verb, Verdict};
-use crate::log::{Log, New};
+use crate::log::{Ev, New};
 use crate::setting::{SettingRow, Ty};
 use crate::table::Kind;
-use crate::value::Value;
+use crate::value::{Key, Value};
 use j4n_proto::{Cell, Json, Look, Row, Tone, json};
-use std::collections::{HashMap, VecDeque};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The slots the core has words for, besides `word:look` and words written out joined by `|`.
@@ -50,9 +52,8 @@ const LINES: f64 = 30.0;
 /// A start of the typed words (the plan's match weights): as typed, or with a typo in the last word.
 const START: i64 = 300;
 const TYPO: i64 = 200;
-/// How long a typed line takes to count half as much, and the most events read from the Log on one key.
+/// How long a typed line takes to count half as much.
 const HALF_MS: f64 = 7.0 * 86_400_000.0;
-const READ: usize = 50_000;
 /// The most steps taken from an answer, and the words a list item that is a step to take may start with.
 const STEPS: usize = 5;
 const VERBS: [&str; 40] = [
@@ -83,12 +84,65 @@ pub fn known(slot: &str) -> bool {
 }
 
 /// What the completion keeps between keys: the project's file names as last read, kept a moment so that typing does not read the folders
-/// on every key, and the Log as read so far.
+/// on every key, and the day this screen said the notice of the cap.
 #[derive(Default)]
 pub struct Kept {
     read: Option<(Instant, Vec<String>)>,
-    said: Said,
+    told: Option<u64>,
     rank: Rank,
+}
+
+/// The fold `complete`: what the completion reads of the Log ([`Said`]), kept as events are written and saved with the other folds, so
+/// that the first key after a start reads no Log. A clone is a second handle on the same state.
+#[derive(Clone, Default)]
+pub struct Heard(Arc<Mutex<Said>>);
+
+impl Heard {
+    pub fn new() -> Heard {
+        Heard::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Said> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Fold for Heard {
+    fn id(&self) -> &str {
+        "complete"
+    }
+
+    fn version(&self) -> u64 {
+        1
+    }
+
+    fn wants(&self, kind: &str) -> bool {
+        matches!(kind, "chat.say" | "task.queued" | "run.message" | "complete.ranked" | "chat.note")
+    }
+
+    fn apply(&mut self, ev: &Ev) {
+        self.lock().take(ev);
+    }
+
+    /// How many lines and answers it holds, and the Decider's asks of its day: never the lines themselves.
+    fn read(&self, path: &[Key], _now_ms: u64) -> Value {
+        let said = self.lock();
+        let n = |k: &str, v: usize| (k.to_string(), Value::num(v as f64));
+        Value::Map(BTreeMap::from([n("lines", said.lines.len()), n("answers", said.answers.len()), n("asked", said.asked.1 as usize)])).at(path)
+    }
+
+    fn save(&self) -> Json {
+        serde_json::to_value(&*self.lock()).unwrap_or(Json::Null)
+    }
+
+    fn load(&mut self, state: Json) -> Result<(), String> {
+        *self.lock() = serde_json::from_value(state).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        *self.lock() = Said::default();
+    }
 }
 
 /// The Decider's side of a screen: the pause that waits, the one ask in flight, and the orders it gave.
@@ -162,15 +216,14 @@ impl Kept {
     }
 }
 
-/// The Log, read on from where it was left: each line the operator typed (how often, each time counting half as much a week later, as of
-/// when it was last typed), the newest whole answer of each thread, and the tasks whose words are no answer to the operator (the quick
-/// look, a split), as the chat leaves them out.
-#[derive(Default)]
+/// What the completion reads of the Log: each line the operator typed (how often, each time counting half as much a week later, as of
+/// when it was last typed; the count kept as the bits of its number, so a snapshot gives it back exactly), the newest whole answer of
+/// each thread, and the tasks whose words are no answer to the operator (the quick look, a split), as the chat leaves them out.
+#[derive(Default, Serialize, Deserialize)]
 struct Said {
-    next: u64,
-    lines: HashMap<String, (f64, u64)>,
-    answers: HashMap<String, String>,
-    unsaid: std::collections::HashSet<String>,
+    lines: BTreeMap<String, (u64, u64)>,
+    answers: BTreeMap<String, String>,
+    unsaid: BTreeSet<String>,
     /// The Decider's asks of a day (its day, how many), and the day the notice of its cap was said.
     asked: (u64, u64),
     told: Option<u64>,
@@ -184,44 +237,38 @@ fn decay(f: f64, ms: u64) -> f64 {
 }
 
 impl Said {
-    fn catch(&mut self, log: &Log) {
-        if self.next > log.head() {
-            return;
-        }
-        for ev in log.read(self.next).take(READ) {
-            self.next = ev.seq + 1;
-            let text = ev.data.get("text").and_then(Json::as_str).unwrap_or_default().trim();
-            match ev.kind.as_str() {
-                "chat.say" if ev.by == Actor::Operator && kept_line(text) => {
-                    let (f, at) = self.lines.get(text).copied().unwrap_or((0.0, ev.at_ms));
-                    self.lines.insert(text.to_string(), (decay(f, ev.at_ms.saturating_sub(at)) + 1.0, ev.at_ms));
-                }
-                "task.queued" if matches!(ev.data.pointer("/spec/role").and_then(Json::as_str), Some("look" | "split")) => {
-                    self.unsaid.extend(ev.task.clone());
-                }
-                "run.message" if ev.data.get("partial").and_then(Json::as_bool) != Some(true) && !text.is_empty() && !ev.task.as_ref().is_some_and(|t| self.unsaid.contains(t)) => {
-                    if let Some(t) = &ev.thread {
-                        self.answers.insert(t.clone(), text.to_string());
-                    }
-                }
-                "complete.ranked" if ev.data.get("cached").and_then(Json::as_bool) == Some(false) => {
-                    let day = ev.at_ms / DAY_MS;
-                    self.asked = if self.asked.0 == day { (day, self.asked.1 + 1) } else { (day, 1) };
-                    self.fails = if ev.data.get("failed").and_then(Json::as_bool) == Some(true) { self.fails + 1 } else { 0 };
-                    if self.fails >= FAILS {
-                        (self.fails, self.rest) = (0, ev.at_ms + REST_MS);
-                    }
-                }
-                "chat.note" if ev.by == Actor::Core && text.starts_with(CAPPED) => self.told = Some(ev.at_ms / DAY_MS),
-                _ => {}
+    fn take(&mut self, ev: &Ev) {
+        let text = ev.data.get("text").and_then(Json::as_str).unwrap_or_default().trim();
+        match ev.kind.as_str() {
+            "chat.say" if ev.by == Actor::Operator && kept_line(text) => {
+                let (f, at) = self.lines.get(text).map_or((0.0, ev.at_ms), |(f, at)| (f64::from_bits(*f), *at));
+                self.lines.insert(text.to_string(), ((decay(f, ev.at_ms.saturating_sub(at)) + 1.0).to_bits(), ev.at_ms));
             }
+            "task.queued" if matches!(ev.data.pointer("/spec/role").and_then(Json::as_str), Some("look" | "split")) => {
+                self.unsaid.extend(ev.task.clone());
+            }
+            "run.message" if ev.data.get("partial").and_then(Json::as_bool) != Some(true) && !text.is_empty() && !ev.task.as_ref().is_some_and(|t| self.unsaid.contains(t)) => {
+                if let Some(t) = &ev.thread {
+                    self.answers.insert(t.clone(), text.to_string());
+                }
+            }
+            "complete.ranked" if ev.data.get("cached").and_then(Json::as_bool) == Some(false) => {
+                let day = ev.at_ms / DAY_MS;
+                self.asked = if self.asked.0 == day { (day, self.asked.1 + 1) } else { (day, 1) };
+                self.fails = if ev.data.get("failed").and_then(Json::as_bool) == Some(true) { self.fails + 1 } else { 0 };
+                if self.fails >= FAILS {
+                    (self.fails, self.rest) = (0, ev.at_ms + REST_MS);
+                }
+            }
+            "chat.note" if ev.by == Actor::Core && text.starts_with(CAPPED) => self.told = Some(ev.at_ms / DAY_MS),
+            _ => {}
         }
     }
 
     /// What a line adds by how often and how lately it was typed: up to [`LINES`].
     fn weight(&self, line: &str, now: u64) -> i64 {
         let (f, at) = self.lines.get(line).copied().unwrap_or_default();
-        let f = decay(f, now.saturating_sub(at));
+        let f = decay(f64::from_bits(f), now.saturating_sub(at));
         (LINES * f / (f + 2.0)).round() as i64
     }
 }
@@ -316,6 +363,22 @@ impl Kept {
 }
 
 impl Front {
+    /// The same front, its completion reading the Log from `heard`, a fold the host keeps.
+    pub fn with_heard(self, heard: Heard) -> Front {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut core) => {
+                core.heard = heard;
+                Front(Arc::new(core))
+            }
+            Err(shared) => Front(shared),
+        }
+    }
+
+    /// `f` of what the completion has read of the Log, under the fold's lock.
+    fn said<R>(&self, f: impl FnOnce(&Said) -> R) -> R {
+        f(&self.0.heard.lock())
+    }
+
     /// The rows of `complete:` for `find`: `~for`, then at most `most` candidates, best first.
     pub fn complete(&self, thread: &str, find: &str, most: usize, kept: &mut Kept) -> Vec<Row> {
         let (slot, rest) = find.split_once(' ').unwrap_or((find, ""));
@@ -324,7 +387,7 @@ impl Front {
         let on = !self.screen().setting_is("complete.on", &toml::Value::Boolean(false));
         let mut found: Vec<(i64, String, String)> = match slot.as_str() {
             _ if !on => Vec::new(),
-            "sentence" | "next" => self.sentences(thread, &token, kept),
+            "sentence" | "next" => self.sentences(thread, &token),
             _ => self.words_for(thread, &slot, &token, &before, kept).into_iter().filter_map(|(text, detail, plus)| fit(&token, &text).map(|s| (s + plus, text, detail))).collect(),
         };
         // a stable sort: ties go to the shorter, then to the one listed first
@@ -405,17 +468,17 @@ impl Front {
             self.ranked_said(&w, &p, (0, Some(0.0)), None);
             return landed;
         }
-        kept.said.catch(&self.0.log);
+        let (asked, rest, told) = self.said(|s| (s.asked, s.rest, s.told));
         let day = now / DAY_MS;
         let cap = self.screen().set.pointer("/complete/decider_day").to_json().as_f64().unwrap_or(300.0).max(0.0) as u64;
-        let used = if kept.said.asked.0 == day { kept.said.asked.1 } else { 0 };
+        let used = if asked.0 == day { asked.1 } else { 0 };
         // after FAILS failed asks in a row the completion rests, by code's order alone; the answerer is not touched
-        if now < kept.said.rest {
+        if now < rest {
             return landed;
         }
         if used >= cap {
-            if kept.said.told != Some(day) {
-                kept.said.told = Some(day);
+            if told != Some(day) && kept.told != Some(day) {
+                kept.told = Some(day);
                 let text = format!("{CAPPED}: the Decider was asked {used} times today, as complete.decider_day allows · ⏎ opens Settings › All");
                 self.note_to(thread, &text, "dim", super::Lead::open("open All", "config"));
             }
@@ -495,27 +558,25 @@ impl Front {
     /// Whole lines for the words typed, each with its score: the newest answer's steps, the project's lines and the phrases' wordings
     /// whose first words they are. With nothing typed, the next line: the steps in the answer's order, then the lines by how often and how
     /// lately they were typed. The line as typed, and one that may be a key, never are.
-    fn sentences(&self, thread: &str, typed: &str, kept: &mut Kept) -> Vec<(i64, String, String)> {
+    fn sentences(&self, thread: &str, typed: &str) -> Vec<(i64, String, String)> {
         let next = typed.trim().is_empty();
         if !next && !kept_line(typed.trim()) {
             return Vec::new();
         }
-        let said = &mut kept.said;
-        said.catch(&self.0.log);
         let now = self.0.log.clock().now_ms();
         let same = |s: &str| s.trim().eq_ignore_ascii_case(typed.trim());
-        let steps = said.answers.get(thread).map(|a| steps(a)).unwrap_or_default();
+        // what is read of the fold is taken out under its lock: the writer feeds it meanwhile
+        let (answer, lines) = self.said(|said| {
+            let lines: Vec<(i64, String, String)> = said.lines.keys().filter_map(|line| Some((if next { 0 } else { starts(typed, line)? } + said.weight(line, now), line.clone(), String::new()))).collect();
+            (said.answers.get(thread).cloned(), lines)
+        });
         let mut out: Vec<(i64, String, String)> = Vec::new();
-        for (i, s) in steps.into_iter().enumerate() {
+        for (i, s) in answer.map(|a| steps(&a)).unwrap_or_default().into_iter().enumerate() {
             if let Some(m) = starts(typed, &s) {
                 out.push((m + STEP - if next { i as i64 } else { 0 }, s, String::new()));
             }
         }
-        for line in said.lines.keys() {
-            if let Some(m) = if next { Some(0) } else { starts(typed, line) } {
-                out.push((m + said.weight(line, now), line.clone(), String::new()));
-            }
-        }
+        out.extend(lines);
         if !next {
             out.extend(self.0.phrases.wordings().into_iter().filter_map(|w| starts(typed, w).map(|m| (m + WORDING, w.to_string(), String::new()))));
         }

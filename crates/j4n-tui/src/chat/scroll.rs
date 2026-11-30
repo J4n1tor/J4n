@@ -102,3 +102,27 @@ impl App {
         self.glide.map(|g| g.due.saturating_duration_since(now))
     }
 }
+
+impl App {
+    /// The oldest turn of the chat at `bind` is in sight: when the core left turns before it out (the `from` of its rows), they are asked
+    /// for with the next tick, once for each `from`.
+    pub(crate) fn older(&mut self, bind: &str) {
+        let from = self.span.get(bind).map_or(0, |s| s.0);
+        if from == 0 {
+            self.older_asked.remove(bind);
+        } else if self.older_asked.get(bind) != Some(&from) {
+            self.older_asked.insert(bind.to_string(), from);
+            self.older_due = Some(bind.to_string());
+        }
+    }
+
+    /// The ask for older turns, when one is due.
+    pub(crate) fn older_tick(&mut self) -> Vec<j4n_proto::Up> {
+        self.older_due.take().map(|bind| j4n_proto::Up::Window { bind, from: 0, count: 0, sort: String::new(), find: String::new() }).into_iter().collect()
+    }
+
+    /// Whether an ask for older turns waits for the next tick.
+    pub(crate) fn older_wait(&self) -> Option<Duration> {
+        self.older_due.as_ref().map(|_| Duration::ZERO)
+    }
+}

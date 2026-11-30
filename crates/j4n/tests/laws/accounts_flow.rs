@@ -830,7 +830,8 @@ fn an_account_is_added_from_the_form_and_a_login_of_yours_is_named_with_no_grow_
     op.press(vec![press(KeyCode::Enter)]);
     op.until_app("the dollars editor", |app| app.row_ed.is_some());
     op.press(j4n_tui::headless::typed("24", true));
-    wait_for(&mut op, &world, "the price", || held(&d, "plan.toml").contains("price = \"$24\""));
+    // the file is written before the edit's row is in the Log: both are waited for
+    wait_for(&mut op, &world, "the price", || held(&d, "plan.toml").contains("price = \"$24\"") && events(&world, "edit.applied").len() == 3);
     // three edits of the operator's, each a Change with an undo, and no Proposal: Grow holds only what J4n drafts
     assert_eq!((events(&world, "proposal.made").len(), events(&world, "edit.applied").len()), (0, 3), "edits, no Proposal");
     world.close();

@@ -27,6 +27,8 @@ const READ: usize = 50_000;
 const EVERY: Duration = Duration::from_millis(50);
 /// The most tasks listed.
 const TASKS_SHOWN: usize = 200;
+/// How many of a chat's last turns a screen that comes is sent; each time it scrolls back to the oldest of them, as many more.
+pub const TURNS: usize = 40;
 
 pub(super) fn usd(micros: i64) -> String {
     format!("${:.4}", micros as f64 / 1e6)
@@ -93,6 +95,9 @@ pub struct Serve {
     kept: super::complete::Kept,
     /// When the answerers were last got ready for a line being typed.
     warmed: Option<Instant>,
+    /// How many of the last turns of the chat in hand are read, and how many before them were left out (the `from` of its rows).
+    turns: usize,
+    older: u64,
 }
 
 /// The least time between two times the answerers are got ready while a line is typed.
@@ -106,7 +111,7 @@ impl Serve {
         front.route_resume();
         front.need_check_now(&thread);
         front.archive_sweep();
-        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, probed: 0, swept: Some(Instant::now()), kept: Default::default(), warmed: None }
+        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, probed: 0, swept: Some(Instant::now()), kept: Default::default(), warmed: None, turns: TURNS, older: 0 }
     }
 
     /// The same client, sent a window of the Log for the events that are written no oftener than every `every`.
@@ -219,6 +224,21 @@ impl Serve {
                 (downs, false)
             }
             Up::Resize { .. } => (Vec::new(), false),
+            // the screen scrolled back to the oldest turn it holds: the turns before it come too
+            Up::Window { bind, .. } if bind == page::chat(&self.home) && self.watched.contains(&bind) => {
+                // as many turns more as it takes for the window to move: a task that ran over many lines begins all of their turns
+                if self.older > 0 && self.branch.is_none() {
+                    let was = self.front.turns_window(&self.thread, self.turns).from;
+                    loop {
+                        self.turns = self.turns.saturating_add(TURNS);
+                        let now = self.front.turns_window(&self.thread, self.turns);
+                        if now.from != was || now.older == 0 {
+                            break;
+                        }
+                    }
+                }
+                (self.rows_now(&bind, false), false)
+            }
             Up::Window { bind, from, count, sort, find } if self.watched.contains(&bind) => {
                 if bind == j4n_proto::COMPLETE {
                     self.warm();
@@ -394,6 +414,7 @@ impl Serve {
         let mine = self.mine(ev);
         if mine && ev.kind == "chat.cleared" {
             self.chat = rows::fold_in(self.front.screen().show(), self.group(), std::iter::empty());
+            self.older = 0;
         } else if mine && ev.kind == "chat.history" {
             self.replay();
         }
@@ -572,6 +593,11 @@ impl Serve {
     /// `rows` as the screen is to have them: the window it asked for; else all of them, unless the field shows windows and they are
     /// many, and then the first. Sent only if they differ from what was sent last, or `force`.
     fn send_rows(&mut self, bind: &str, rows: Vec<PRow>, force: bool) -> Option<Down> {
+        // the chat's rows begin after the turns left out: `from` says how many
+        if bind == page::chat(&self.home) {
+            let (from, n) = (self.older, rows.len() as u64);
+            return self.deliver(bind, from, from + n, rows, force);
+        }
         let many = rows.len() > self.whole && self.windowed.contains_key(bind);
         let (from, total, rows) = match self.asked.get(bind).cloned().or(many.then(|| Ask { count: self.first, ..Ask::default() })) {
             None => (0, rows.len() as u64, rows),
@@ -667,12 +693,19 @@ impl Serve {
     }
 
     /// The chat of the thread from the Log, as it stands: what a client that has just come, or come back, is shown.
+    /// Its last turns are read, from where the fold `turns` says they begin; a branch chat, which holds the steps of a task of another
+    /// thread, is read whole.
     fn replay(&mut self) -> Vec<PRow> {
-        let events: Vec<Ev> = self.front.log().read(0).filter(|e| self.mine(e)).collect();
-        // what `:clear` emptied stays out until `:history` (the Log keeps it)
+        let window = if self.branch.is_none() { self.front.turns_window(&self.thread, self.turns) } else { super::turns::Window::default() };
+        let events: Vec<Ev> = self.front.log().read(window.from).filter(|e| self.mine(e)).collect();
+        // what `:clear` emptied stays out until `:history` (the Log keeps it); the fold has said where the last one was, and one written
+        // since is among these
         let cut = super::chats::cleared_before(&events);
         let tagged: Vec<Ev> = events.iter().filter(|e| e.seq > cut).map(|e| super::chats::tagged(e, &self.here)).collect();
-        self.chat = rows::fold_in(self.front.screen().show(), self.group(), tagged.iter());
+        // turns before these come when the screen scrolls back to them, unless the rows are more than are sent already
+        let bound = if cut == 0 { window.bound } else { None };
+        self.chat = rows::fold_after(self.front.screen().show(), self.group(), bound, tagged.iter());
+        self.older = if cut > 0 || self.chat.over() { 0 } else { window.older };
         self.filled(self.chat.rows())
     }
 
@@ -746,6 +779,7 @@ impl Serve {
             return Vec::new();
         }
         (self.here, self.thread, self.branch) = (here, thread, branch);
+        (self.turns, self.older) = (TURNS, 0);
         self.front.mail_resume(Some(&self.here).filter(|h| !h.is_empty()).map(String::as_str));
         self.chat = Rows::new();
         self.strip = Json::Null;

@@ -302,7 +302,8 @@ impl Tasks {
         if let Some(p) = engine.failed.take() {
             return Err(p);
         }
-        cfg.log.attach(Box::new(Relay { to: tx.clone(), rules: cfg.rules.clone() }), cfg.log.head())?;
+        // the folds' attach read the Log and checked its chain: the loop follows from the head, with nothing read again
+        cfg.log.follow(Box::new(Relay { to: tx.clone(), rules: cfg.rules.clone() }), cfg.log.head())?;
         let down = Arc::new(AtomicBool::new(false));
         if cfg.rules.wants_flash() {
             listen_for_flashes(&cfg.log, &cfg.rules, tx.clone(), down.clone());

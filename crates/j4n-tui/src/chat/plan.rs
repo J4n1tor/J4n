@@ -16,7 +16,7 @@ use crate::wrap::{fit, wrap};
 use j4n_proto::{AskView, By, Cell, Fold, Json, Row, Tone};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_width::UnicodeWidthStr;
 
 /// The marks of the rows that are the core's own business (a session resumed, a grant given, a compaction, a notice): they fold into
@@ -28,6 +28,7 @@ const SAID_CHAT: usize = 8;
 const SAID_LANE: usize = 6;
 
 /// One line of the transcript.
+#[derive(Clone)]
 pub(crate) struct Out {
     pub line: Line<'static>,
     /// The key of the row this line heads, for the keys.
@@ -60,18 +61,75 @@ enum Entry {
     Control(Vec<usize>, String),
 }
 
-pub(crate) struct Plan<'a> {
-    th: &'a Theme,
-    rows: &'a [Row],
+/// Which row hangs from which, made once for each set of rows the core sends and kept while they stand: the rows under each row, the turns,
+/// what the doer said about each run, the lanes that work, and the rows of each turn that carry a word of time.
+#[derive(Default)]
+pub(crate) struct Tree {
     kids: Vec<Vec<usize>>,
     roots: Vec<usize>,
     /// What the doer said about the run (limits, a retry, a model that was switched): `(turn, row)`. These rows leave the tree and stand
     /// after it as bands.
     lifted: Vec<(usize, usize)>,
+    /// The rows of a turn's lanes that say `working`: the ones that may breathe.
+    working: Vec<usize>,
+    /// The rows of each turn, by the place of the turn's row, that say how long ago they were or count down to a reset (`age`).
+    timed: HashMap<usize, Vec<usize>>,
+}
+
+impl Tree {
+    pub(crate) fn of(rows: &[Row]) -> Tree {
+        let index: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r.key.as_str(), i)).collect();
+        let mut kids = vec![Vec::new(); rows.len()];
+        let (mut roots, mut lifted) = (Vec::new(), Vec::new());
+        let mut turn_of = vec![0; rows.len()];
+        let mut timed: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, r) in rows.iter().enumerate() {
+            match r.parent.as_deref().and_then(|p| index.get(p).copied()).filter(|p| *p < i) {
+                Some(p) => {
+                    turn_of[i] = turn_of[p];
+                    if r.by == By::Doer && r.cells.first().is_some_and(|c| c.icon == "notice") {
+                        lifted.push((turn_of[p], i));
+                    } else {
+                        kids[p].push(i);
+                    }
+                }
+                None => {
+                    turn_of[i] = i;
+                    roots.push(i);
+                }
+            }
+            if crate::age::timed(r) {
+                timed.entry(turn_of[i]).or_default().push(i);
+            }
+        }
+        let turns: HashSet<&str> = roots.iter().map(|r| rows[*r].key.as_str()).collect();
+        let working = (0..rows.len()).filter(|i| rows[*i].cells.first().is_some_and(|c| c.icon == "working") && rows[*i].parent.as_deref().is_some_and(|p| turns.contains(p))).collect();
+        Tree { kids, roots, lifted, working, timed }
+    }
+
+    /// The turns, as the places of their rows.
+    pub(crate) fn turns(&self) -> &[usize] {
+        &self.roots
+    }
+
+    /// The rows of the turn at `root` that carry a word of time.
+    pub(crate) fn timed(&self, root: usize) -> &[usize] {
+        self.timed.get(&root).map_or(&[], Vec::as_slice)
+    }
+}
+
+pub(crate) struct Plan<'a> {
+    th: &'a Theme,
+    rows: &'a [Row],
+    kids: &'a [Vec<usize>],
+    roots: &'a [usize],
+    lifted: &'a [(usize, usize)],
+    working: &'a [usize],
     flip: &'a BTreeSet<String>,
     look: &'a Look,
     w: usize,
-    phase: u8,
+    /// The tick of the breath (`App.phase`).
+    pub phase: u8,
     /// The frame of the loading sign (`App.sign`).
     pub sign: u8,
     focus: Option<&'a str>,
@@ -111,42 +169,17 @@ struct Head {
 }
 
 impl<'a> Plan<'a> {
-    pub(crate) fn new(th: &'a Theme, rows: &'a [Row], flip: &'a BTreeSet<String>, look: &'a Look, w: usize, phase: u8, focus: Option<&'a str>) -> Plan<'a> {
-        let index: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, r)| (r.key.as_str(), i)).collect();
-        let mut kids = vec![Vec::new(); rows.len()];
-        let (mut roots, mut lifted) = (Vec::new(), Vec::new());
-        let mut turn_of = vec![0; rows.len()];
-        for (i, r) in rows.iter().enumerate() {
-            match r.parent.as_deref().and_then(|p| index.get(p).copied()).filter(|p| *p < i) {
-                Some(p) => {
-                    turn_of[i] = turn_of[p];
-                    if r.by == By::Doer && r.cells.first().is_some_and(|c| c.icon == "notice") {
-                        lifted.push((turn_of[p], i));
-                    } else {
-                        kids[p].push(i);
-                    }
-                }
-                None => {
-                    turn_of[i] = i;
-                    roots.push(i);
-                }
-            }
-        }
+    /// The lines of `rows` hanging as `tree` says, which was made of them.
+    pub(crate) fn new(th: &'a Theme, rows: &'a [Row], tree: &'a Tree, flip: &'a BTreeSet<String>, look: &'a Look, w: usize, focus: Option<&'a str>) -> Plan<'a> {
         // a row ends one cell before the edge, so that an icon at the right never touches it
-        Plan { th, rows, kids, roots, lifted, flip, look, w: w.saturating_sub(1).max(8), phase, sign: 0, focus, asks: &[], breathes: false, signs: false, breather: None, read: &DEFAULT_READ, live: &[], pinned: &[], flat: false, hung: 0 }.aimed(None)
+        Plan { th, rows, kids: &tree.kids, roots: &tree.roots, lifted: &tree.lifted, working: &tree.working, flip, look, w: w.saturating_sub(1).max(8), phase: 0, sign: 0, focus, asks: &[], breathes: false, signs: false, breather: None, read: &DEFAULT_READ, live: &[], pinned: &[], flat: false, hung: 0 }.aimed(None)
     }
 
     /// Choose the lane that breathes: only one does, however many work. A lane is a row of a turn, so a step that says `working` is no candidate.
     pub(crate) fn aimed(mut self, aim: Option<&str>) -> Plan<'a> {
-        let lanes: Vec<usize> = (0..self.rows.len()).filter(|i| self.icon(*i) == "working" && self.rows[*i].parent.as_deref().is_some_and(|p| self.roots.iter().any(|r| self.rows[*r].key == p))).collect();
-        let pick = |k: Option<&str>| k.and_then(|k| lanes.iter().copied().find(|i| self.rows[*i].key == k));
-        self.breather = pick(self.focus).or_else(|| pick(aim)).or_else(|| lanes.last().copied());
+        let pick = |k: Option<&str>| k.and_then(|k| self.working.iter().copied().find(|i| self.rows[*i].key == k));
+        self.breather = pick(self.focus).or_else(|| pick(aim)).or_else(|| self.working.last().copied());
         self
-    }
-
-    /// The turns, as the places of their rows.
-    pub(crate) fn turns(&self) -> &[usize] {
-        &self.roots
     }
 
     fn icon(&self, i: usize) -> &str {

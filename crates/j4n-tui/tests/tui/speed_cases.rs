@@ -5,7 +5,7 @@
 use crate::world::*;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use j4n_proto::{Cell, Down, Field, FieldKind, Json, Node, Present, Row, Tone, Up};
-use j4n_tui::term::{GROUND_BACK, Msg, drive, ground_to};
+use j4n_tui::term::{Core, GROUND_BACK, Msg, attach, drive, ground_to, key_flags};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -211,6 +211,76 @@ fn a_key_is_drawn_at_once_and_the_core_closing_ends_the_loop() {
     assert!(t.elapsed() < Duration::from_millis(1000), "a key waits for nothing: {:?}", t.elapsed());
     s.send(Msg::Input(Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))));
     assert!(s.run.join().expect("the loop did not panic").is_ok(), "⌃c leaves");
+}
+
+/// The screen is drawn before the core is built. What is typed while it waits has nothing to act on yet: it is kept, and read once the
+/// core's page comes, in the order it was typed.
+#[test]
+fn keys_typed_while_the_core_is_built_are_read_once_its_page_comes() {
+    let s = screen(Vec::new());
+    s.until("the screen waiting for the core", |k| k.text().contains("waiting"));
+    j4n_tui::headless::typed("who", false).into_iter().for_each(|k| s.send(Msg::Input(Event::Key(k))));
+    thread::sleep(Duration::from_millis(100));
+    assert!(!s.sink.text().contains("who"), "nothing is typed before the page is there");
+    let before = s.sink.text().len();
+    shown().into_iter().for_each(|m| s.send(m));
+    s.until("the words typed while the core was built, on its page", |k| k.text()[before..].contains("who"));
+    s.finish();
+}
+
+/// ⌃c while the core is built leaves at once: it is not kept for a page that may be long in coming.
+#[test]
+fn ctrl_c_while_the_core_is_built_leaves_at_once() {
+    let s = screen(Vec::new());
+    s.until("the screen waiting for the core", |k| k.frames() >= 1);
+    s.send(Msg::Input(Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))));
+    let end = Instant::now() + Duration::from_secs(5);
+    while !s.run.is_finished() {
+        assert!(Instant::now() < end, "⌃c did not end the loop");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(s.run.join().expect("the loop did not panic").is_ok());
+}
+
+/// The frame that tells the guard the build came up is one drawn after the core spoke, not the screen that waits for it.
+#[test]
+fn the_first_frame_is_told_once_the_core_has_spoken() {
+    let told = Arc::new(Mutex::new(false));
+    let mark = told.clone();
+    let s = screen_told(Vec::new(), move || *mark.lock().expect("the mark") = true);
+    s.until("the screen waiting for the core", |k| k.frames() >= 1);
+    thread::sleep(Duration::from_millis(50));
+    assert!(!*told.lock().expect("the mark"), "told before the core spoke");
+    shown().into_iter().for_each(|m| s.send(m));
+    s.until("the page", |k| k.frames() >= 2);
+    s.until("told once the page is drawn", |_| *told.lock().expect("the mark"));
+    s.finish();
+}
+
+/// The core is handed to a screen that is up: what the screen sent before it came reaches it first, the keyboard flags are asked for
+/// once it is there, and what it sends reaches the screen. A core that never comes (a start that failed) closes the screen.
+#[test]
+fn the_core_handed_over_takes_what_the_screen_sent_before_and_a_core_that_never_comes_closes_the_screen() {
+    let wait = Duration::from_secs(5);
+    let (give, core) = mpsc::channel::<Core>();
+    let (tx, rx) = mpsc::channel();
+    let _queue = attach(core, tx, true);
+    drop(give);
+    assert!(matches!(rx.recv_timeout(wait), Ok(Msg::Closed)), "a start that failed closes the screen");
+
+    let (give, core) = mpsc::channel::<Core>();
+    let (tx, rx) = mpsc::channel();
+    let queue = attach(core, tx, true);
+    queue.send(Up::Hello { api: j4n_proto::API }).expect("the queue");
+    let (up, ups) = mpsc::channel();
+    let (downs, down) = mpsc::channel();
+    give.send(Core { down, up, hold: false }).expect("the screen waits");
+    assert!(matches!(rx.recv_timeout(wait), Ok(Msg::Flags(f)) if f == key_flags(false)), "the flags of keys.hold off");
+    assert_eq!(ups.recv_timeout(wait).expect("the hello sent before the core came"), Up::Hello { api: j4n_proto::API });
+    downs.send(hello()).expect("the carrier");
+    assert!(matches!(rx.recv_timeout(wait), Ok(Msg::Down(_))), "what the core sends reaches the screen");
+    drop(downs);
+    assert!(matches!(rx.recv_timeout(wait), Ok(Msg::Closed)), "the core closing its end closes the screen");
 }
 
 /// How many times the thread `tid` of this process has gone to sleep of its own accord.

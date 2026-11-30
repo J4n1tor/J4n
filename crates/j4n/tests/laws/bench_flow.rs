@@ -98,6 +98,8 @@ fn a_hold_out_is_scored_once_for_a_doer_and_a_run_that_cannot_be_made_says_why()
     assert!(s.contains("again runs it anyway"), "{s}");
     say(&mut op, &world, ":bench once doer=idler", "once with idler: FAIL");
     say(&mut op, &world, ":bench once doer=worker again", "once with worker: pass");
+    // the case's words are on the screen a moment before its task ends, and a line that comes in that moment is held
+    crate::screen_drive::wait_idle(&world);
     // `all` leaves a hold-out alone
     let s = say(&mut op, &world, ":bench all doer=worker", "port-fixed with worker: pass");
     assert!(!s.lines().last().unwrap_or_default().contains("once"), "{s}");

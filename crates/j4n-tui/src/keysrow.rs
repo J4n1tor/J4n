@@ -9,6 +9,7 @@
 //! `?` opens the sheet: all the hints of the page, with what each does, the keys of the completion on a chat, and the keys of the tabs.
 
 use crate::app::App;
+use std::collections::HashMap;
 use crate::leader;
 use crate::theme::palette::Role as Hue;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -97,8 +98,16 @@ impl App {
         let Some(rows) = self.field().and_then(|f| self.rows.get(&f.bind)) else { return false };
         let lane = |r: &&Row| r.data.as_ref().is_some_and(|d| d.get("lane").is_some());
         let over = |r: &Row| r.cells.first().is_some_and(|c| matches!(c.icon.as_str(), "done" | "failed" | "stopped"));
-        rows.iter().any(|r| r.data.as_ref().is_some_and(|d| d.get("door").is_some()))
-            || rows.iter().filter(lane).any(|r| over(r) && rows.iter().filter(lane).filter(|o| o.parent == r.parent).count() > 1)
+        if rows.iter().any(|r| r.data.as_ref().is_some_and(|d| d.get("door").is_some())) {
+            return true;
+        }
+        // a lane that is over, beside another of its turn: the lanes of each turn counted once, not once for each lane
+        let mut lanes: HashMap<Option<&str>, (usize, bool)> = HashMap::new();
+        for r in rows.iter().filter(lane) {
+            let e = lanes.entry(r.parent.as_deref()).or_default();
+            *e = (e.0 + 1, e.1 || over(r));
+        }
+        lanes.values().any(|(n, over)| *over && *n > 1)
     }
 
     /// The keys that are live only now, first in the row: the act of the chat's newest note while the line is empty and no

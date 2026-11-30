@@ -11,8 +11,7 @@ use j4n_core::clock::ManualClock;
 use j4n_core::log::{Ev, Log, New, Opts as LogOpts, Scope};
 use j4n_core::redact::Redactor;
 use j4n_core::task::Mode;
-use j4n_proto::Up;
-use j4n_tui::term::{Msg, drive};
+use j4n_tui::term::{Core, Msg, attach, drive};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -479,19 +478,12 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// The screen of `world`, watching from its first frame for each of `looks` (see [`Sink::shown`]).
-    pub fn launch(world: &World, looks: &[&str]) -> Screen {
-        let (up, down) = world.front.connect();
+    /// The screen as the binary starts it, before the core is built: it draws while it waits, watching from its first frame for each
+    /// of `looks` (see [`Sink::shown`]), and takes the core when it is sent on the channel returned beside it ([`attach`]).
+    pub fn launch(looks: &[&str]) -> (Screen, Sender<Core>) {
+        let (give, core) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
-        let carry = tx.clone();
-        thread::spawn(move || {
-            while let Ok(d) = down.recv() {
-                if carry.send(Msg::Down(Box::new(d))).is_err() {
-                    return;
-                }
-            }
-            let _ = carry.send(Msg::Closed);
-        });
+        let up = attach(core, tx.clone(), false);
         let sink = Sink::default();
         looks.iter().for_each(|l| sink.arm(l));
         let tid: Arc<Mutex<String>> = Arc::default();
@@ -499,12 +491,17 @@ impl Screen {
         let run = thread::spawn(move || {
             let backend = CrosstermBackend::new(writer);
             let mut terminal = Terminal::with_options(backend, TerminalOptions { viewport: Viewport::Fixed(Rect::new(0, 0, 160, 48)) }).expect("a memory terminal");
-            let up: Sender<Up> = up;
             drive(&mut terminal, &rx, &up, move || {
                 *told.lock().expect("the id") = std::fs::read_link("/proc/thread-self").ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
             })
         });
-        Screen { tx, sink, tid, run: Some(run) }
+        (Screen { tx, sink, tid, run: Some(run) }, give)
+    }
+
+    /// The core of `world`, handed to a screen that waits for it, as the binary hands it over.
+    pub fn give(give: &Sender<Core>, world: &World) {
+        let (up, down) = world.front.connect();
+        give.send(Core { down, up, hold: j4n::keys_hold(&world.front) }).expect("the screen waits for its core");
     }
 
     pub fn send(&self, m: Msg) {

@@ -191,6 +191,30 @@ fn usage_is_a_row_of_the_chat_that_holds_the_view_and_is_drawn_again_when_a_wind
     assert!(matches!(f.say(":usage"), Said::Command(c) if c == "usage"), "the colon word is the same command");
 }
 
+/// What a Decider's ask cost is counted though the screen's event path passes the events of every kind, a model step's among them, and
+/// though a client that fell behind passes a later event and not the step: the count reads what it did not see from the Log.
+#[test]
+fn an_asks_cost_written_between_two_counts_is_counted_whatever_event_the_screen_passes_after_it() {
+    let f = fx(vec![Scripted::new("alpha", vec![vec![Beat::Session("s".into()), say("a"), end("a")]])], |_| {});
+    let spent = |f: &crate::front_cases::Fx| f.front.spent_today("intake");
+    assert_eq!(spent(&f), 0.0, "nothing spent yet");
+    let step = |usd: f64| New::of("ask.step", Actor::Core, json!({ "ask": "intake#1", "answerer": "decider:jev", "usd": usd }));
+    let window = || New::of("run.window", Actor::Doer("claude".into()), json!({ "window": "five_hour", "utilization": 0.3, "resets_at": 4_000_000_000_i64, "status": "allowed" })).task("t9").thread("other");
+    // the screen passes every event it is told of, in order
+    let head = f.rig.log.head();
+    f.rig.log.append(step(0.25)).unwrap();
+    f.rig.log.append(window()).unwrap();
+    f.rig.log.read(head + 1).for_each(|e| f.front.usage_see(&e));
+    assert!((spent(&f) - 0.25).abs() < 1e-9, "the step's cost: {}", spent(&f));
+    // a client that fell behind lost the step and passes only the reading after it
+    let head = f.rig.log.head();
+    f.rig.log.append(step(0.5)).unwrap();
+    f.rig.log.append(window()).unwrap();
+    f.rig.log.read(head + 1).filter(|e| e.kind == "run.window").for_each(|e| f.front.usage_see(&e));
+    assert!((spent(&f) - 0.75).abs() < 1e-9, "both steps' cost: {}", spent(&f));
+    assert_eq!(f.front.window_now("claude", ""), Some(0.3), "the reading is counted too");
+}
+
 // ---- every agent, its runs as it reported them, and the other projects ----
 
 fn ran(doer: &str, account: &str, usd: Option<f64>, tokens: (u64, u64), at: u64) -> Ev {

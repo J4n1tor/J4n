@@ -304,6 +304,11 @@ impl Rows {
         self.rows.iter().any(|r| r.data.as_ref().is_some_and(|d| d.get("view").is_some()))
     }
 
+    /// Whether more rows were folded than are sent ([`SENT`]): turns folded before these would not be sent either.
+    pub fn over(&self) -> bool {
+        self.rows.len() > SENT
+    }
+
     /// The rows as they stand: the last turns, whole, up to [`SENT`] rows. A turn longer than that is sent with its last rows only,
     /// and a row whose parent was left out is left out with it.
     pub fn rows(&self) -> Vec<Row> {
@@ -1246,9 +1251,15 @@ pub fn fold_with<'a>(show: Show, events: impl IntoIterator<Item = &'a Ev>) -> Ro
 
 /// The same, in orchestrate's group view when `group` names the thread's own lane (`Main`, or the chat's id).
 pub fn fold_in<'a>(show: Show, group: Option<String>, events: impl IntoIterator<Item = &'a Ev>) -> Rows {
+    fold_after(show, group, None, events)
+}
+
+/// The same, from the middle of a thread: `bound` is the doer and the model of the binding its earlier events made, which a lane is named against.
+pub fn fold_after<'a>(show: Show, group: Option<String>, bound: Option<(String, String)>, events: impl IntoIterator<Item = &'a Ev>) -> Rows {
     let mut rows = Rows::new();
     rows.show = show;
     rows.group = group;
+    rows.bound = bound;
     for ev in events {
         rows.put(ev);
     }

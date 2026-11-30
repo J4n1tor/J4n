@@ -24,8 +24,10 @@ fi
 stage "tests" scripts/t test --workspace --locked --no-fail-fast -- --skip tty_cases
 # the real binary on a pty, with the scripted doer: the screen reads keys, answers, jumps, resizes and gives the terminal back
 stage "tty" scripts/t test -p j4n --test laws tty_cases
-# the speed of the screen against its ratchet (fixtures/tui-bench.toml): a release build, so the slowest stage to start cold
-stage "speed" scripts/t bench -p j4n --bench tui_speed
+# the speed of the screen against its ratchet (fixtures/tui-bench.toml): a release build, so the slowest stage to start cold.
+# One build job by default (J4N_T_BENCH_JOBS changes it): the release build of the bench peaks at about 4 GB with two,
+# which on a small machine with a desktop open is enough for the OOM daemon to end it under memory pressure.
+stage "speed" env J4N_T_JOBS="${J4N_T_BENCH_JOBS:-1}" scripts/t bench -p j4n --bench tui_speed
 
 echo "== pack tests"
 shopt -s nullglob

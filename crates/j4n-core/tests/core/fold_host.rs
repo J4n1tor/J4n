@@ -200,6 +200,8 @@ fn the_logs_own_checkpoints_write_snapshots_and_a_restart_goes_on_from_them() {
     let host = host_with_folds(&s, 0);
     host.attach(&log).unwrap();
     fill(&log, &clock, 95, 99);
+    // the checkpoints take the snapshots; the host's own thread writes them
+    host.settle();
     let dir = s.join("folds");
     let snaps = |_: ()| fs::read_dir(&dir).unwrap().flatten().count();
     assert_eq!(snaps(()), 8, "one snapshot a fold, rewritten in place");
@@ -208,7 +210,7 @@ fn the_logs_own_checkpoints_write_snapshots_and_a_restart_goes_on_from_them() {
         serde_json::from_slice::<Json>(&fs::read(f.path()).unwrap()).unwrap()["seq"].as_u64().unwrap()
     };
     assert_eq!(seq_of("calls"), 90, "the last checkpoint");
-    log.sync();
+    log.settle();
     assert_eq!(seq_of("calls"), 95);
     let want = picture(&host, 1_000 + 95 * 4000);
     drop(host);
@@ -228,6 +230,80 @@ fn the_logs_own_checkpoints_write_snapshots_and_a_restart_goes_on_from_them() {
     all_again.attach(&log).unwrap();
     let end = all(&log).last().unwrap().at_ms;
     assert_eq!(picture(&host, end), picture(&all_again, end));
+}
+
+#[test]
+fn a_sync_with_nothing_new_takes_no_snapshot_and_the_close_saves_each_fold_once_at_the_head() {
+    let s = Scratch::new("host-changed");
+    let (log, clock) = open_log(&s);
+    let host = host_with_folds(&s, 0);
+    host.attach(&log).unwrap();
+    fill(&log, &clock, 40, 7);
+    log.settle();
+    let after_first = host.written();
+    assert_eq!(after_first, 8, "one snapshot a fold");
+    // nothing written since: a sync and the close have nothing to save
+    log.sync();
+    log.settle();
+    assert_eq!(host.written(), after_first, "a sync with nothing new writes no file");
+    fill(&log, &clock, 3, 8);
+    log.settle();
+    assert_eq!(host.written(), after_first + 8);
+    drop(log);
+    assert_eq!(host.written(), after_first + 8, "the Log's last checkpoint found nothing new");
+    let dir = s.join("folds");
+    let names: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(names.iter().all(|n| n.ends_with(".json")), "no file is left half written: {names:?}");
+    for f in fs::read_dir(&dir).unwrap().flatten() {
+        assert_eq!(serde_json::from_slice::<Json>(&fs::read(f.path()).unwrap()).unwrap()["seq"], 43, "{:?}", f.path());
+    }
+}
+
+#[test]
+fn the_close_waits_for_the_snapshots_a_checkpoint_took() {
+    let s = Scratch::new("host-close");
+    let clock = Arc::new(ManualClock::at(1_000));
+    let o = Opts { checkpoint_every: 10, ..opts(&clock) };
+    let (log, _) = Log::open(&s.join(".j4n"), Scope::Project, o, Redactor::new()).unwrap();
+    let host = host_with_folds(&s, 0);
+    host.attach(&log).unwrap();
+    fill(&log, &clock, 25, 5);
+    drop(log);
+    // the Log is let go: its last checkpoint took the folds at 25 and waited for the files
+    let (log, _) = Log::open(&s.join(".j4n"), Scope::Project, opts(&clock), Redactor::new()).unwrap();
+    let again = host_with_folds(&s, log.head());
+    for id in ids() {
+        assert_eq!(again.applied(&id), Some(25), "{id}");
+    }
+}
+
+#[test]
+fn a_catch_up_over_many_events_saves_the_folds_without_a_sync() {
+    let s = Scratch::new("host-cold");
+    let (log, clock) = open_log(&s);
+    fill(&log, &clock, 1_200, 11);
+    log.sync();
+    let host = host_with_folds(&s, log.head());
+    host.attach(&log).unwrap();
+    // the catch-up asked the Log for a sync it does not wait for: the snapshots come at the head with no event after
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.written() < 8 {
+        assert!(std::time::Instant::now() < end, "the folds were not saved after the catch-up: {} written", host.written());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    host.settle();
+    let again = host_with_folds(&s, log.head());
+    for id in ids() {
+        assert_eq!(again.applied(&id), Some(1_200), "{id}");
+    }
+    // a short catch-up is saved at the next checkpoint, as before
+    let few = Scratch::new("host-cold-few");
+    let (log, clock) = open_log(&few);
+    fill(&log, &clock, 30, 11);
+    let host = host_with_folds(&few, log.head());
+    host.attach(&log).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(host.written(), 0);
 }
 
 #[test]

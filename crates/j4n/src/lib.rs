@@ -74,13 +74,11 @@ pub fn run(args: Vec<String>) -> i32 {
             let thread = if tty { "main".to_string() } else { fresh("pipe") };
             // a folder J4n has not worked in: its `.j4n` is made by opening the world, so it is looked for first
             let new_folder = tty && std::env::current_dir().is_ok_and(|d| !d.join(".j4n").exists());
-            let status = with_world(&opts, tty, &thread, |w| {
-                if tty {
-                    screen(w, new_folder.then(|| place_line(&std::env::current_dir().unwrap_or_default(), &opts)))
-                } else {
-                    lines::drive(w, &opts, &mut std::io::stdin().lock(), &mut std::io::stdout(), &mut std::io::stderr(), true)
-                }
-            });
+            let status = if tty {
+                screen(&opts, &thread, new_folder.then(|| place_line(&std::env::current_dir().unwrap_or_default(), &opts)))
+            } else {
+                with_world(&opts, false, &thread, |w| lines::drive(w, &opts, &mut std::io::stdin().lock(), &mut std::io::stdout(), &mut std::io::stderr(), true))
+            };
             // `:restart`: the world is closed, so the next J4n can open the Log. One a guard started is asked for by its exit; a plain one
             // becomes the guard
             match status {
@@ -205,10 +203,15 @@ pub fn refuse_place(dir: &std::path::Path, home: Option<&std::path::Path>) -> Op
     Some(format!("this folder is {what} (`{}`), not a project; go into a project folder, or add --anywhere to work here anyway", dir.display()))
 }
 
-fn with_world(opts: &cli::Opts, interactive: bool, thread: &str, go: impl FnOnce(&wire::World) -> i32) -> i32 {
+/// Why J4n will not start here, told on stderr, or none (see [`refuse_place`]).
+fn refused_here(opts: &cli::Opts) -> bool {
     let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
-    if let Some(why) = std::env::current_dir().ok().filter(|_| !opts.anywhere).and_then(|d| refuse_place(&d, home.as_deref())) {
-        eprintln!("j4n: {why}");
+    let why = std::env::current_dir().ok().filter(|_| !opts.anywhere).and_then(|d| refuse_place(&d, home.as_deref()));
+    why.inspect(|why| eprintln!("j4n: {why}")).is_some()
+}
+
+fn with_world(opts: &cli::Opts, interactive: bool, thread: &str, go: impl FnOnce(&wire::World) -> i32) -> i32 {
+    if refused_here(opts) {
         return 2;
     }
     match wire::Setup::from_env().and_then(|setup| wire::open(setup, opts, interactive, thread)) {
@@ -249,7 +252,7 @@ fn place_line(dir: &std::path::Path, opts: &cli::Opts) -> String {
 }
 
 /// Whether the screen asks the terminal to report ⌥ held alone (`keys.hold`): every word but `off` does, where the terminal speaks the kitty
-/// protocol. The flags are asked once, before the screen is up, so the setting acts at the next start.
+/// protocol. The flags are asked once, when the core is handed to the screen, so the setting acts at the next start.
 pub fn keys_hold(front: &j4n_core::front::Front) -> bool {
     !matches!(front.screen().set.pointer("/keys/hold"), j4n_core::value::Value::Str(s) if s == "off")
 }
@@ -257,10 +260,56 @@ pub fn keys_hold(front: &j4n_core::front::Front) -> bool {
 /// How many of the notices of the start the chat shows.
 const NOTICES_SHOWN: usize = 8;
 
-/// The screen: the TUI on one end of a client of the front, until the operator leaves.
-fn screen(world: &wire::World, new_folder: Option<String>) -> i32 {
+/// The screen: the TUI, drawn at once, waiting for the core while the world opens beside it, then on one end of a client of the
+/// front until the operator leaves. Nothing is written to stderr while the screen is up: a start that failed, and the notices of the
+/// start, are told once the terminal is given back, in the words a start with no screen uses.
+fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
+    if refused_here(opts) {
+        return 2;
+    }
+    let setup = match wire::Setup::from_env() {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            return 1;
+        }
+    };
+    let (give, core) = std::sync::mpsc::channel();
+    let shown = std::thread::spawn(move || j4n_tui::term::run(core, guard::mark_ready));
+    let world = match wire::open(setup, opts, true, thread) {
+        Ok(w) => w,
+        Err(why) => {
+            // the screen ends when the core will not come, and gives the terminal back before the reason is told
+            drop(give);
+            let _ = shown.join();
+            let _ = writeln!(std::io::stderr(), "j4n: {why}");
+            return 1;
+        }
+    };
+    let _ = give.send(attach(&world, new_folder));
+    let done = shown.join();
+    for n in &world.notices {
+        let _ = writeln!(std::io::stderr(), "j4n: {n}");
+    }
+    let restart = world.front.restart_asked();
+    world.close();
+    j4n_connect::proc::end_captures(); // a question in flight ends with the process (not in `close`: tests hold many worlds)
+    match done {
+        Ok(Ok(())) if restart => guard::RESTART_CODE,
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            let _ = writeln!(std::io::stderr(), "j4n: the terminal failed: {e}"); // not `eprintln!`: on a terminal that is gone it panics
+            1
+        }
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// The core's end of a screen for `world`: a client of the front, the notices of the start as the first lines of the chat, and the
+/// Setup card and a new folder's note made beside it.
+pub fn attach(world: &wire::World, new_folder: Option<String>) -> j4n_tui::term::Core {
     let (up, down) = world.front.connect();
-    // the notices of the start went to stderr, which the alternate screen covers: the first lines of the chat say them
+    // the notices of the start reach stderr only once the screen is left: the first lines of the chat say them
     for n in world.notices.iter().take(NOTICES_SHOWN) {
         world.front.note("main", &format!("j4n: {n}"), "warn");
     }
@@ -277,14 +326,7 @@ fn screen(world: &wire::World, new_folder: Option<String>) -> i32 {
         front.setup_card_open();
         new_folder.and_then(|place| first_start_note(&front, true, &place)).into_iter().for_each(|n| front.first_note("main", &n));
     });
-    match j4n_tui::term::run(down, &up, keys_hold(&world.front), guard::mark_ready) {
-        Ok(()) if world.front.restart_asked() => guard::RESTART_CODE,
-        Ok(()) => 0,
-        Err(e) => {
-            let _ = writeln!(std::io::stderr(), "j4n: the terminal failed: {e}"); // not `eprintln!`: on a terminal that is gone it panics
-            1
-        }
-    }
+    j4n_tui::term::Core { down, up, hold: keys_hold(&world.front) }
 }
 
 /// Become the guard of the next J4n: the build that is running is kept to go back to, and the one on disk now is started and watched.

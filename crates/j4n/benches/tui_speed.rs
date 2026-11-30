@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 mod yardstick;
 
 /// What the screen is held to, in microseconds; a ceiling above it is refused. `None` where it asks for "no visible delay".
-const SPEC_US: [(&str, u64); 23] = [
+const SPEC_US: [(&str, u64); 27] = [
     ("first_frame_main", 100_000),
     ("frame_main_160x48", 1_000),
     ("key_main_160x48", 16_000),
@@ -44,18 +44,17 @@ const SPEC_US: [(&str, u64); 23] = [
     ("turn_first_log4k", 100_000),
     ("key_chat_log4k", 16_000),
     ("frame_wait_chat_log4k", 1_500),
+    ("complete_first_log4k", 16_000),
+    ("chat_first_log4k", 16_000),
+    ("append_sync_log4k", 16_000),
+    ("quit_log4k", 200_000),
 ];
 
 /// The cases whose spec is a goal not met yet: each ceiling is three times what was measured when the case came, it only goes down,
 /// and it may stand above the spec until the spec is met. A case leaves this list in the change that brings its ceiling under its spec.
-const UNMET: [&str; 8] = [
-    "start_first_log4k",
-    "start_main_log4k",
-    "start_main_log4k_cold",
-    "line_started_code_log4k",
+const UNMET: [&str; 3] = [
     "line_started_decider_1s",
     "line_started_decider_stall",
-    "turn_first_log4k",
     "frame_wait_chat_log4k",
 ];
 
@@ -316,6 +315,11 @@ fn measure() -> BTreeMap<&'static str, u64> {
 /// How many rounds a case of the real start or the real line takes: each opens a project of a real size, so it is kept to a few.
 const REAL_ROUNDS: usize = 3;
 
+/// The most events the readers of the process may pass over on their way to a read, in the least of the rounds of a line on the
+/// generated Log (two lines, their turns and 20 keys): a read from near the head parses a small segment, a few thousand events a round,
+/// where one segment that held the whole Log made it pass tens of thousands.
+const PASSED_MAX: u64 = 10_000;
+
 /// What an operator gives the screen once it is up, before typing: the start's own work in the background has its moment.
 const SETTLE: Duration = Duration::from_millis(500);
 
@@ -328,10 +332,12 @@ fn least(times: &[Duration]) -> Duration {
 /// (the one that shows the keys row), and the world and screen, still up.
 fn start(project: &Path, home: &Path, claude: &str) -> (Duration, Duration, j4n::wire::World, yardstick::Screen) {
     let t = Instant::now();
+    // the screen first, as the binary starts it: it draws while the world opens beside it, and takes the core once it is built
+    let (screen, give) = yardstick::Screen::launch(&["⏎"]);
     let world = yardstick::open(project, home, claude);
     let said: Vec<&String> = world.notices.iter().filter(|n| n.contains("log") || n.contains("fold")).collect();
     assert!(said.is_empty(), "the start found something to say about the Log or the folds: {said:?}");
-    let screen = yardstick::Screen::launch(&world, &["⏎"]);
+    yardstick::Screen::give(&give, &world);
     screen.until("the main frame", Duration::from_secs(30), |s| s.shown("⏎").is_some());
     let first = screen.sink.first_end().expect("a first frame") - t;
     let main = screen.sink.shown("⏎").expect("the main frame") - t;
@@ -387,8 +393,10 @@ fn decider_line(dir: &Path, fresh: &Path, home: &Path, stand: &yardstick::StandI
 }
 
 /// One round of a line in the bound chat of a copy of `template`: the time from ⏎ to its work and to its first word drawn, a key to its
-/// frame (the mean of 20), the CPU of one frame while a turn waits, and how many whole-Log reads the line took.
-fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration, Duration, Duration, u64) {
+/// frame (the mean of 20), the CPU of one frame while a turn waits, how many whole-Log reads the line took, the time from ⏎ to
+/// the work of the line after it (the first line of a run reads what a later one does not), and how many events the readers passed
+/// over on their way to where they read from, over both lines and turns.
+fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration, Duration, Duration, u64, Duration, u64) {
     let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
     yardstick::copy_dir(template, &p);
     yardstick::copy_dir(plain, &h);
@@ -396,6 +404,7 @@ fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration,
     let (_, _, world, screen) = start(&p, &h, &claude);
     screen.settle(SETTLE);
     screen.sink.arm(yardstick::FIRST_WORD);
+    let passed = j4n_core::log::passed();
     let reads = world.front.log().reads();
     let (said, enter, took) = yardstick::time_line(&world, &screen, "look at the parser and say what it does", Duration::from_secs(60));
     assert!(said.rounds.is_empty(), "a line in a bound chat asks nothing: {said:?}");
@@ -416,15 +425,117 @@ fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration,
         .collect();
     let key = times.iter().sum::<Duration>() / times.len() as u32;
     // the second turn waits three seconds before its first word: the frames of its loading sign, on the CPU of the drawing thread
-    yardstick::time_line(&world, &screen, "and the server, what does it do", Duration::from_secs(60));
+    let (_, _, later) = yardstick::time_line(&world, &screen, "and the server, what does it do", Duration::from_secs(60));
     std::thread::sleep(Duration::from_millis(300));
     let (cpu, frames) = (screen.cpu_ns(), screen.sink.frames());
     std::thread::sleep(Duration::from_millis(1_500));
     let drawn = screen.sink.frames() - frames;
     assert!(drawn >= 3, "a waiting turn draws its loading sign: {drawn} frames in 1.5 s");
     let wait = Duration::from_nanos((screen.cpu_ns() - cpu) / drawn as u64);
+    // the second turn ends
+    std::thread::sleep(Duration::from_millis(2_000));
+    let passed = j4n_core::log::passed() - passed;
     stop(world, screen);
-    (took, word, key, wait, reads)
+    (took, word, key, wait, reads, later, passed)
+}
+
+/// The first words typed on a world opened on a copy of `template`, as a screen asks the core to complete them: the time from the window
+/// to its answer, how many whole-Log reads the answer took, and how many candidates it held.
+fn complete_first(dir: &Path, template: &Path, plain: &Path, claude: &str) -> (Duration, u64, usize) {
+    let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
+    yardstick::copy_dir(template, &p);
+    yardstick::copy_dir(plain, &h);
+    let world = yardstick::open(&p, &h, claude);
+    std::thread::sleep(SETTLE);
+    let mut serve = j4n_core::front::serve::Serve::new(world.front.clone());
+    serve.up(Up::Watch { bind: j4n_proto::COMPLETE.into() });
+    let reads = world.front.log().reads();
+    let t = Instant::now();
+    let (downs, _) = serve.up(Up::Window { bind: j4n_proto::COMPLETE.into(), from: 0, count: 0, sort: String::new(), find: "line look at the".into() });
+    let took = t.elapsed();
+    let reads = world.front.log().reads() - reads;
+    let found = downs.iter().find_map(|d| match d {
+        Down::Rows { bind, rows, .. } if bind == j4n_proto::COMPLETE => Some(rows.len().saturating_sub(1)),
+        _ => None,
+    });
+    world.close();
+    (took, reads, found.expect("the first window is answered"))
+}
+
+/// The chat a screen that has just come is sent, on a world opened on a copy of `template`: the time from its watch to its rows, how
+/// many whole-Log reads that took, and how many rows it held.
+fn chat_first(dir: &Path, template: &Path, plain: &Path, claude: &str) -> (Duration, u64, usize) {
+    let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
+    yardstick::copy_dir(template, &p);
+    yardstick::copy_dir(plain, &h);
+    let world = yardstick::open(&p, &h, claude);
+    std::thread::sleep(SETTLE);
+    let mut serve = j4n_core::front::serve::Serve::new(world.front.clone());
+    let bind = j4n_core::front::page::chat(serve.thread());
+    let reads = world.front.log().reads();
+    let t = Instant::now();
+    let (downs, _) = serve.up(Up::Watch { bind: bind.clone() });
+    let took = t.elapsed();
+    let reads = world.front.log().reads() - reads;
+    let rows = downs.iter().find_map(|d| match d {
+        Down::Rows { bind: b, rows, .. } if *b == bind => Some(rows.len()),
+        _ => None,
+    });
+    world.close();
+    (took, reads, rows.expect("the chat is sent"))
+}
+
+/// A sync of the Log and the quit, on a world opened on a copy of `template`, with a line written every millisecond from a thread of its
+/// own as a turn writes them: the time of one sync alone, the longest a line waited to be written while a sync ran (of five), the time of
+/// the quit (the world closed and let go), and how many fold snapshots the quit wrote.
+fn sync_round(dir: &Path, template: &Path, plain: &Path, claude: &str) -> (Duration, Duration, Duration, u64) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
+    yardstick::copy_dir(template, &p);
+    yardstick::copy_dir(plain, &h);
+    let world = yardstick::open(&p, &h, claude);
+    std::thread::sleep(SETTLE);
+    let log = world.front.log().clone();
+    let tick = |n: u64| j4n_core::log::New::of("bench.tick", j4n_core::change::Actor::Core, serde_json::json!({ "n": n }));
+    log.append(tick(0)).expect("a line is written");
+    let t = Instant::now();
+    log.sync();
+    let alone = t.elapsed();
+    let (writer, done, took) = (log.clone(), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<(Instant, Instant)>::new())));
+    let (end, kept) = (done.clone(), took.clone());
+    let lines = std::thread::spawn(move || {
+        for n in 1.. {
+            if end.load(Ordering::SeqCst) {
+                break;
+            }
+            let t = Instant::now();
+            writer.append(tick(n)).expect("a line is written");
+            kept.lock().expect("the times").push((t, Instant::now()));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let mut syncs = Vec::new();
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(30));
+        let t = Instant::now();
+        log.sync();
+        syncs.push((t, Instant::now()));
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    done.store(true, Ordering::SeqCst);
+    lines.join().expect("the lines");
+    // a line waited on a sync when its write and the sync overlap
+    let took = took.lock().expect("the times").clone();
+    let longest = took.iter().filter(|(a, b)| syncs.iter().any(|(s, e)| a < e && b > s)).map(|(a, b)| *b - *a).max().unwrap_or_default();
+    log.append(tick(0)).expect("a line is written");
+    drop(log);
+    let written = j4n_core::fold::written();
+    let t = Instant::now();
+    world.close();
+    drop(world);
+    let quit = t.elapsed();
+    (alone, longest, quit, j4n_core::fold::written() - written)
 }
 
 /// The start and the line on a Log of a real size, through the real open path: the world opened as the binary opens it, the screen
@@ -446,7 +557,8 @@ fn real(got: &mut BTreeMap<&'static str, u64>) {
     yardstick::copy_dir(&cold, &warm);
     let (_, _, world, screen) = start(&warm, &plain, &claude);
     assert!(world.front.log().head() >= head, "the generated Log was not the one opened");
-    println!("bench: the generated Log: {head} events, {} bytes; the start's notices: {:?}", dir_bytes(&cold.join(".j4n/log")), world.notices);
+    let segments = std::fs::read_dir(cold.join(".j4n/log")).map_or(0, |d| d.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".jsonl")).count());
+    println!("bench: the generated Log: {head} events, {} bytes in {segments} segments; the start's notices: {:?}", dir_bytes(&cold.join(".j4n/log")), world.notices);
     stop(world, screen);
     let (_, _, world, screen) = start(&fresh, &plain, &claude);
     stop(world, screen);
@@ -505,26 +617,52 @@ fn real(got: &mut BTreeMap<&'static str, u64>) {
     std::fs::create_dir_all(&empty).expect("an empty project");
     let (_, main_empty) = rounds(&empty, REAL_ROUNDS);
     println!("bench: beside them, the main frame of an empty project: {:?}", least(&main_empty));
+    // the chat a screen is sent when it comes: what of the main frame grows with the chat's history
+    let chats: Vec<_> = (0..REAL_ROUNDS).map(|_| chat_first(&dir, &warm, &plain, &claude)).collect();
+    println!("bench: the chat sent to a screen that comes, on the 4k Log (time, whole-Log reads, rows): {chats:?}");
+    assert!(chats.iter().all(|c| c.1 == 0), "the chat a screen is sent read the whole Log: {chats:?}");
+    put("chat_first_log4k", least(&chats.iter().map(|c| c.0).collect::<Vec<_>>()));
+    // a sync of the Log while lines are written, and the quit
+    let syncs: Vec<_> = (0..REAL_ROUNDS).map(|_| sync_round(&dir, &warm, &plain, &claude)).collect();
+    println!("bench: a sync on the 4k Log alone, the longest line written during a sync, the quit, the snapshots it wrote: {syncs:?}");
+    put("append_sync_log4k", least(&syncs.iter().map(|c| c.1).collect::<Vec<_>>()));
+    put("quit_log4k", least(&syncs.iter().map(|c| c.2).collect::<Vec<_>>()));
 
     // a line in the bound chat: nothing asked; its first word; a key; a frame while a turn waits
-    let (mut line, mut word, mut key, mut wait) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut line, mut word, mut key, mut wait, mut passed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..REAL_ROUNDS {
         let r = line_round(&dir, &warm, &plain);
-        println!("bench: a line on the 4k Log: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}", r.0, r.1, r.2, r.3, r.4);
+        println!("bench: a line on the 4k Log: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}; the next line's work {:?}; events passed on the way to a read {}", r.0, r.1, r.2, r.3, r.4, r.5, r.6);
         line.push(r.0);
         word.push(r.1);
         key.push(r.2);
         wait.push(r.3);
+        passed.push(r.6);
     }
+    let fewest = passed.iter().copied().min().unwrap_or_default();
+    assert!(fewest <= PASSED_MAX, "a read from near the head passed over the Log: {fewest} events in the least of the rounds {passed:?}, more than {PASSED_MAX}");
     // beside them, the same on a Log that holds the binding alone: the slope is what the 4k Log costs
     let bare = dir.join("bare");
     yardstick::write_log(&bare, false, 0);
     let r = line_round(&dir, &bare, &plain);
-    println!("bench: beside them, a line on a Log with no history: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}", r.0, r.1, r.2, r.3, r.4);
+    println!("bench: beside them, a line on a Log with no history: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}; the next line's work {:?}; events passed on the way to a read {}", r.0, r.1, r.2, r.3, r.4, r.5, r.6);
     put("line_started_code_log4k", least(&line));
     put("turn_first_log4k", least(&word));
     put("key_chat_log4k", least(&key));
     put("frame_wait_chat_log4k", least(&wait));
+    // the first words typed after a start: the core's answer to the first window of plain words
+    let (mut first_words, mut first_reads) = (Vec::new(), Vec::new());
+    for _ in 0..REAL_ROUNDS {
+        let (took, reads, found) = complete_first(&dir, &warm, &plain, &claude);
+        // the generated Log's lines all start so: the answer holds them
+        assert!(found > 2, "the first window was answered with the Log's lines: {found} candidates");
+        first_words.push(took);
+        first_reads.push(reads);
+    }
+    println!("bench: the first window of plain words on the 4k Log: {first_words:?}, whole-Log reads {first_reads:?}");
+    let (took, reads, _) = complete_first(&dir, &bare, &plain, &claude);
+    println!("bench: beside them, the same on a Log with no history: {took:?}, whole-Log reads {reads}");
+    put("complete_first_log4k", least(&first_words));
 
     // a first line, with a Decider that answers in a second
     let decided: Vec<Duration> = (0..REAL_ROUNDS)

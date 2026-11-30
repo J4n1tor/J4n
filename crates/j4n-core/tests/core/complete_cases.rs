@@ -550,15 +550,129 @@ fn a_cached_order_asks_nothing() {
 }
 
 /// [`deciding`] with `complete.decider_day` at `cap`.
-fn capped(cap: u32) -> (Fx, Serve) {
+/// A screen whose settings let the Decider be asked `cap` times a day.
+fn capped_screen(cap: u32) -> Screen {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/base");
     let (mut base, _) = j4n_core::table::Layer::from_dir(LayerKind::Pack, "base-data", &dir);
     base.files.retain(|f| !f.path.starts_with("kinds/") && f.path != "pack.toml");
     let mine = format!("api = 1\n[[setting]]\nid = \"complete.decider_day\"\nvalue = {cap}\n");
     let (tables, problems) = Tables::load(vec![base, layer(LayerKind::User, "you", &[("settings/mine.toml", mine.as_str())])]);
     assert!(problems.is_empty(), "{problems:?}");
-    let screen = Screen::load(tables.clone(), &Settings::load(&tables).0, Vec::new(), &BTreeMap::new()).0;
-    deciding_over(crate::front_cases::fx_reflexes_in(vec![chatty("claude", &[])], Some("complete=2,1"), screen, false, |_| {}))
+    Screen::load(tables.clone(), &Settings::load(&tables).0, Vec::new(), &BTreeMap::new()).0
+}
+
+fn capped(cap: u32) -> (Fx, Serve) {
+    deciding_over(crate::front_cases::fx_reflexes_in(vec![chatty("claude", &[])], Some("complete=2,1"), capped_screen(cap), false, |_| {}))
+}
+
+#[test]
+fn the_days_asks_are_counted_from_the_log_after_a_restart() {
+    let (f, mut s) = capped(1);
+    ask(&mut s, "line dep");
+    f.rig.clock.advance(600);
+    sent_again(&mut s);
+    assert_eq!(asked(&f).len(), 1);
+    // the process is stopped and started on the same Log, the same day: the ask made before counts, and the cap is said once
+    let g = crate::front_cases::fx_reflexes_again(&f, vec![chatty("claude", &[])], Some("complete=2,1"), capped_screen(1), |_| {});
+    let mut s = serve(&g);
+    ask(&mut s, "line deploy the d");
+    g.rig.clock.advance(600);
+    settle(&mut s);
+    assert!(asked(&g).is_empty(), "the day's ask before the restart counts against its cap");
+    let notes = g.rig.of_kind("chat.note").into_iter().filter(|e| e.data["text"].as_str().is_some_and(|t| t.starts_with("suggestions by code only today"))).count();
+    assert_eq!(notes, 1, "the cap is said once");
+    ask(&mut s, "line deploy");
+    g.rig.clock.advance(600);
+    settle(&mut s);
+    let again = g.rig.of_kind("chat.note").into_iter().filter(|e| e.data["text"].as_str().is_some_and(|t| t.starts_with("suggestions by code only today"))).count();
+    assert_eq!(again, 1, "and not again that day");
+}
+
+/// What the completion reads of `log` when it is fed every event from the first.
+fn whole(log: &j4n_core::log::Log) -> j4n_proto::Json {
+    use j4n_core::fold::Fold;
+    let mut h = j4n_core::front::complete::Heard::new();
+    for ev in log.read(0) {
+        if h.wants(&ev.kind) {
+            h.apply(&ev);
+        }
+    }
+    h.save()
+}
+
+/// Lines typed, a look whose words are no answer, a whole answer with its steps, three failed asks and the notice of the cap: what the
+/// completion reads of a Log, `round` apart.
+fn talk(log: &j4n_core::log::Log, clock: &j4n_core::clock::ManualClock, round: u64) {
+    let put = |n: New| {
+        clock.advance(60_000);
+        log.append(n.thread("main")).expect("written");
+    };
+    let task = |n: u64| format!("t{}", round * 10 + n);
+    for line in ["deploy the fix", "review the plan", "deploy the fix"] {
+        put(New::of("chat.say", Actor::Operator, j4n_proto::json!({ "text": line })));
+    }
+    put(New::of("task.queued", Actor::Core, j4n_proto::json!({ "spec": { "role": "look", "goal": "g", "doer": "claude", "tune": {} } })).task(&task(1)));
+    put(New::of("run.message", Actor::Doer("claude".into()), j4n_proto::json!({ "text": "the look's own words" })).task(&task(1)));
+    put(New::of("run.message", Actor::Doer("claude".into()), j4n_proto::json!({ "text": format!("Done {round}.\n\nNext:\n- run the tests again") })).task(&task(2)));
+    for _ in 0..3 {
+        put(New::of("complete.ranked", Actor::Core, j4n_proto::json!({ "cached": false, "failed": true })));
+    }
+    put(New::of("chat.note", Actor::Core, j4n_proto::json!({ "text": "suggestions by code only today: the Decider was asked 3 times today" })));
+}
+
+#[test]
+fn what_the_completion_reads_of_an_old_log_is_replayed_once_and_then_kept_in_a_snapshot() {
+    use j4n_core::clock::ManualClock;
+    use j4n_core::fold::Folds;
+    use j4n_core::front::complete::Heard;
+    use j4n_core::log::{Log, Scope};
+    let s = Scratch::new("complete-fold");
+    let reopen = |at: u64| {
+        let clock = Arc::new(ManualClock::at(at));
+        let (log, problems) = Log::open(&s.join(".j4n"), Scope::Project, crate::world::opts(&clock), j4n_core::redact::Redactor::new()).expect("opens");
+        assert!(problems.is_empty(), "{problems:?}");
+        (log, clock)
+    };
+    // a Log of 0.1.x and its folds: another fold's snapshot, none of the completion's
+    let (log, clock) = reopen(1_000);
+    talk(&log, &clock, 0);
+    let folds = Folds::new(&s.join(".j4n/folds"));
+    folds.add(Box::new(j4n_core::lanes::Lanes::new()), log.head());
+    folds.attach(&log).expect("attached");
+    log.sync();
+    drop((folds, log));
+    assert!(!s.join(".j4n/folds/complete.v1.json").exists());
+    // the next start adds the fold as the wiring does, after the attach: its catch-up reads the Log once
+    let start = |at: u64| {
+        let (log, clock) = reopen(at);
+        let folds = Folds::new(&s.join(".j4n/folds"));
+        folds.add(Box::new(j4n_core::lanes::Lanes::new()), log.head());
+        assert!(folds.attach_start(&log).expect("attached").is_empty());
+        let added = folds.add(Box::new(Heard::new()), log.head());
+        assert!(added.is_empty(), "{added:?}");
+        (log, clock, folds)
+    };
+    let (log, clock, folds) = start(10_000_000);
+    assert_eq!(folds.applied("complete"), Some(0), "no snapshot: it starts from the first event");
+    assert!(folds.catch_up(&log).is_empty());
+    let state = folds.state("complete").expect("the fold");
+    assert_eq!(state, whole(&log), "a reading of every event ends where the fold is");
+    assert_eq!(state["lines"].as_object().map(|l| l.len()), Some(2), "{state}");
+    assert_eq!(state["answers"]["main"], "Done 0.\n\nNext:\n- run the tests again", "the look's words are no answer: {state}");
+    talk(&log, &clock, 1);
+    log.sync();
+    log.wait_check();
+    let head = log.head();
+    drop((folds, log));
+    // a start after that takes the snapshot, and the events written after it, to the same state
+    let (log, clock, folds) = start(20_000_000);
+    assert_eq!(folds.applied("complete"), Some(head), "the snapshot is at the head");
+    talk(&log, &clock, 2);
+    assert!(folds.catch_up(&log).is_empty());
+    let state = folds.state("complete").expect("the fold");
+    assert_eq!(state, whole(&log), "a reading of every event ends where the fold is");
+    assert_eq!(state["answers"]["main"], "Done 2.\n\nNext:\n- run the tests again");
+    log.wait_check();
 }
 
 #[test]

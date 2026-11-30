@@ -507,6 +507,9 @@ impl Front {
     fn proof_last(&self) -> (bool, Option<Json>) {
         let mut p = self.0.connect.proof.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let from = p.upto;
+        if from >= self.log().head() {
+            return (p.running, p.last.clone());
+        }
         for ev in self.log().read(from).filter(|e| e.seq > from) {
             p.upto = p.upto.max(ev.seq);
             if ev.kind == "setup.tested" {

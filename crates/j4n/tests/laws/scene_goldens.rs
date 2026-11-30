@@ -321,3 +321,45 @@ fn a_scene_has_the_look_it_names_and_a_page_of_the_theme_in_place_of_the_screen(
     assert!(shots[0].snap.text.contains("glyphs · ascii") && !shots[0].snap.ansi.contains("38;2"), "{}", shots[0].snap.text);
     assert!(shots[1].snap.text.contains("waiting for the core"), "off brings the screen back: {}", shots[1].snap.text);
 }
+
+#[test]
+fn every_scene_drawn_after_each_step_with_the_lines_it_kept_is_what_it_draws_with_none_kept() {
+    // the screen keeps the lines of a chat from frame to frame; at every step of every scene, the frame drawn with what it kept is the frame
+    // drawn after it let go of all of it, in words and in style
+    use j4n_tui::App;
+    use j4n_tui::headless::{Headless, KeyCode, press};
+    use std::time::{Duration, Instant};
+    let mut found = Vec::new();
+    for scene in &all() {
+        let (cols, rows) = scene.sizes.first().copied().unwrap_or((80, 24));
+        let mut app = App::new();
+        app.read = scene.read.clone();
+        app.theme = Theme::build(&scene.theme, &[]).expect("the scene's look");
+        let mut screen = Headless::new(cols, rows);
+        app.start();
+        let (start, mut waited) = (Instant::now(), Duration::ZERO);
+        app.tick(start);
+        for (n, step) in scene.steps.iter().enumerate() {
+            match step {
+                Step::Down(d) => drop(app.down((**d).clone())),
+                Step::Key(k) => drop(app.key(*k)),
+                Step::Text(t) => t.chars().for_each(|c| drop(app.key(press(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) })))),
+                Step::Paste(t) => app.paste(t),
+                Step::Resize(c, r) => screen = Headless::new(*c, *r),
+                Step::Wait(ms) => {
+                    waited += Duration::from_millis(*ms);
+                    app.tick(start + waited);
+                }
+                Step::Preview(p) => app.preview = *p,
+                Step::Shot(_) => {}
+            }
+            let kept = screen.snap(&mut app);
+            app.forget_lines();
+            let first = screen.snap(&mut app);
+            if (&kept.text, &kept.ansi) != (&first.text, &first.ansi) {
+                found.push(format!("{} after step {}: with the lines kept\n{}\nwith none kept\n{}", scene.name, n + 1, kept.text, first.text));
+            }
+        }
+    }
+    assert_clean("the lines kept from frame to frame", &found);
+}

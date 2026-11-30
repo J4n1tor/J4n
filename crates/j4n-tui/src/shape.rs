@@ -80,6 +80,7 @@ impl App {
     pub fn tick(&mut self, now: Instant) -> Vec<Up> {
         let mut ups = self.esc_due(now);
         ups.extend(self.draft_tick(now));
+        ups.extend(self.older_tick());
         ups
     }
 
@@ -116,7 +117,7 @@ impl App {
         } else {
             None
         };
-        [pause, self.beat_wait(now), self.numbers_wait(now), self.glide_wait(now), self.pin_wait(now), self.esc_wait(now)].into_iter().flatten().min()
+        [pause, self.beat_wait(now), self.numbers_wait(now), self.glide_wait(now), self.pin_wait(now), self.esc_wait(now), self.older_wait()].into_iter().flatten().min()
     }
 
     /// An Enter on `text`. `None` when the line is sent as it is; otherwise what to send now (maybe nothing: the Enter waits).

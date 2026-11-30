@@ -295,7 +295,7 @@ fn a_fresh_projects_state_directory_leaves_git_status_empty() {
     let folds = Folds::new(&root.join("folds"));
     folds.add(Box::new(Changes::new()), 0);
     folds.attach(&log).unwrap();
-    log.sync();
+    log.settle();
     assert!(root.join("folds").is_dir() && root.join("blobs").is_dir() && root.join("log").is_dir());
     drop(log);
     assert_eq!(git(s.path(), &["status", "--porcelain"]), "", "the directory shows nothing");

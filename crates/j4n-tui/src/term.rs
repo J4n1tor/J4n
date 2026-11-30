@@ -51,6 +51,9 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 /// Whether ⌥digit may come as a bare Esc and the digit in two reads: the terminal does not speak the kitty protocol.
 static SPLIT: AtomicBool = AtomicBool::new(false);
 
+/// Whether the screen pushed its keyboard flags on the terminal's stack, so that leaving pops them.
+static PUSHED: AtomicBool = AtomicBool::new(false);
+
 /// What gives the terminal its own background back (OSC 111).
 pub const GROUND_BACK: &str = "\x1b]111\x07";
 
@@ -183,8 +186,49 @@ fn ask_version() -> Option<String> {
 pub enum Msg {
     Down(Box<Down>),
     Input(Event),
+    /// The core is there: the keyboard flags to ask of a terminal that speaks the kitty protocol ([`key_flags`]).
+    Flags(KeyboardEnhancementFlags),
     /// The core closed its end.
     Closed,
+}
+
+/// The core's end of the screen, handed over once the core is built: what it sends, where the screen's messages go, and whether the
+/// screen asks the terminal to report ⌥ held (`keys.hold`, read from the settings the core loads).
+pub struct Core {
+    pub down: Receiver<Down>,
+    pub up: Sender<Up>,
+    pub hold: bool,
+}
+
+/// Carry the core to a screen that is drawing already. The screen sends into the queue this returns from its first frame on; when the
+/// core comes over `core`, the keyboard flags are asked for (`kitty`: the terminal speaks the protocol), what the screen queued goes to
+/// the core in the order it was sent, and what the core sends goes to `to`. A core that never comes (its sender dropped: the start
+/// failed) closes the screen.
+pub fn attach(core: Receiver<Core>, to: Sender<Msg>, kitty: bool) -> Sender<Up> {
+    let (queue, queued) = mpsc::channel::<Up>();
+    std::thread::spawn(move || {
+        let Ok(Core { down, up, hold }) = core.recv() else {
+            let _ = to.send(Msg::Closed);
+            return;
+        };
+        if kitty && to.send(Msg::Flags(key_flags(hold))).is_err() {
+            return;
+        }
+        std::thread::spawn(move || {
+            for u in queued {
+                if up.send(u).is_err() {
+                    return;
+                }
+            }
+        });
+        while let Ok(d) = down.recv() {
+            if to.send(Msg::Down(Box::new(d))).is_err() {
+                return;
+            }
+        }
+        let _ = to.send(Msg::Closed);
+    });
+    queue
 }
 
 /// What J4n asks of a terminal that speaks the kitty keyboard protocol. Always: ⇧⏎ told from ⏎ (CSI-u), and a key pressed told from one
@@ -196,9 +240,10 @@ pub fn key_flags(hold: bool) -> KeyboardEnhancementFlags {
     if hold { always | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES } else { always }
 }
 
-/// Show the screen until the operator leaves or the core closes the channel; `hold` asks the terminal to report ⌥ held ([`key_flags`]).
-/// The terminal is given back on every way out.
-pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl FnOnce()) -> io::Result<()> {
+/// Show the screen until the operator leaves or the core closes the channel. The screen is drawn before the core is built: it waits for
+/// the core on `core` ([`attach`]), and a dropped sender (a start that failed) ends it. `first_frame` is told when the first frame that
+/// the core sent something to is drawn. The terminal is given back on every way out.
+pub fn run(core: Receiver<Core>, first_frame: impl FnOnce()) -> io::Result<()> {
     let mut terminal = ratatui::init();
     // the terminal's background is given back when the screen panics or is killed, as well as when it ends
     let before = std::panic::take_hook();
@@ -222,21 +267,14 @@ pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl 
     }
     // a paste arrives as one piece of text, not as keys (a line break in it is not Enter)
     let _ = crossterm::execute!(io::stdout(), EnableBracketedPaste);
-    // a terminal that does not speak the kitty protocol keeps ⌃j for a new line, a held key is told by the clock, and ⌥ held shows nothing
-    let csi_u = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) && crossterm::execute!(io::stdout(), PushKeyboardEnhancementFlags(key_flags(hold))).is_ok();
-    SPLIT.store(!csi_u, Ordering::SeqCst);
+    // a terminal that does not speak the kitty protocol keeps ⌃j for a new line, a held key is told by the clock, and ⌥ held shows nothing;
+    // it is asked before the keys are read (its reply would be taken for keys), and the flags are pushed once the core has said which
+    let kitty = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    SPLIT.store(!kitty, Ordering::SeqCst);
     CAPS.get_or_init(probe);
     let (tx, rx) = mpsc::channel();
     let left = Arc::new(AtomicBool::new(false));
-    let carry = tx.clone();
-    std::thread::spawn(move || {
-        while let Ok(d) = down.recv() {
-            if carry.send(Msg::Down(Box::new(d))).is_err() {
-                return;
-            }
-        }
-        let _ = carry.send(Msg::Closed);
-    });
+    let up = attach(core, tx.clone(), kitty);
     // the screen ends itself when its terminal is gone (a SIGHUP that was ignored when J4n started does not end it), and when a signal
     // asks it to: then it leaves as on `:q`, and if J4n has not ended within GRACE the signal ends it. That watch outlives the screen,
     // as the way out goes on after it (the turns stopped, the folds saved).
@@ -282,9 +320,9 @@ pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl 
             }
         }
     });
-    let done = drive(&mut terminal, &rx, up, first_frame);
+    let done = drive(&mut terminal, &rx, &up, first_frame);
     left.store(true, Ordering::Relaxed);
-    if csi_u {
+    if PUSHED.swap(false, Ordering::SeqCst) {
         let _ = crossterm::execute!(io::stdout(), PopKeyboardEnhancementFlags);
     }
     let _ = crossterm::execute!(io::stdout(), DisableBracketedPaste);
@@ -364,7 +402,8 @@ fn frame<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, app: &mut App, 
 }
 
 /// The loop: tick the clock, draw if anything changed, then sleep until a message or the time the clock next matters. The terminal's
-/// background, if the loop set it, is given back however the loop ends.
+/// background, if the loop set it, is given back however the loop ends. `first_frame` is told when the first frame drawn after a
+/// message of the core is out.
 pub fn drive<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receiver<Msg>, up: &Sender<Up>, first_frame: impl FnOnce()) -> io::Result<()> {
     let mut ground = None;
     let done = run_loop(terminal, rx, up, first_frame, &mut ground);
@@ -374,6 +413,45 @@ pub fn drive<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receiv
         return done.and(back);
     }
     done
+}
+
+/// Whether the screen still waits for the core's first page.
+fn waiting(app: &App) -> bool {
+    app.tree.is_none() && app.fatal.is_none()
+}
+
+/// Whether `e` waits for the core's first page: a key, a paste or the wheel that comes while the screen still waits for the core has
+/// nothing to act on, and is kept to be read when the page is there. ⌃c and ⌃d still leave at once, and a resize is told at once.
+fn waits(app: &App, e: &Event) -> bool {
+    let leaves = matches!(e, Event::Key(k) if k.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) && matches!(k.code, crossterm::event::KeyCode::Char('c' | 'd')));
+    waiting(app) && !leaves && !matches!(e, Event::Resize(..))
+}
+
+/// One event of the terminal that came at `at`: what it sends to the core, whether it changed the screen, and the size a resize asks for.
+fn input(app: &mut App, e: Event, at: Instant, resize: &mut Option<(u16, u16)>) -> (Vec<Up>, bool) {
+    match e {
+        // ⌥'s press and release reach the screen (the hold); another release or modifier alone is nothing and draws nothing
+        Event::Key(k) => {
+            // timed as it came, not as the frame began: three arrows of a wheel notch are told by how close they are
+            app.set_clock(at);
+            let ups = app.key(k);
+            (ups, crate::leader::reads(&k))
+        }
+        // the wheel, where the terminal reports it (`theme.mouse`): three lines
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) => (app.wheel(m.kind == MouseEventKind::ScrollUp), true),
+        Event::Paste(mut text) => {
+            app.paste(&text);
+            // a paste can be a key: what the terminal handed over is wiped once it is read
+            j4n_proto::Zeroize::zeroize(&mut text);
+            (Vec::new(), true)
+        }
+        // a window dragged to its size sends a resize for each step of it: only the last is told
+        Event::Resize(cols, rows) => {
+            *resize = Some((cols, rows));
+            (Vec::new(), true)
+        }
+        _ => (Vec::new(), false),
+    }
 }
 
 fn run_loop<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receiver<Msg>, up: &Sender<Up>, first_frame: impl FnOnce(), ground: &mut Option<(u8, u8, u8)>) -> io::Result<()> {
@@ -397,6 +475,8 @@ fn run_loop<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receive
         }
     };
     send(app.start(), &mut open);
+    // whether the core has sent anything yet, and what was typed before its first page, each with the time it came
+    let (mut spoke, mut held) = (false, Vec::<(Instant, Event)>::new());
     let mut dirty = true;
     while open && !app.quit {
         let now = Instant::now();
@@ -405,7 +485,7 @@ fn run_loop<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receive
         if dirty {
             frame(terminal, &mut app, ground)?;
             dirty = false;
-            if let Some(told) = first_frame.take() {
+            if spoke && let Some(told) = first_frame.take() {
                 told();
             }
         }
@@ -426,33 +506,29 @@ fn run_loop<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receive
             match msg {
                 Msg::Down(d) => {
                     send(app.down(*d), &mut open);
+                    (spoke, dirty) = (true, true);
+                    // the page is there: what was typed while the core was built is read now, in the order and at the times it came
+                    if !held.is_empty() && !waiting(&app) {
+                        for (at, e) in std::mem::take(&mut held) {
+                            let (ups, changed) = input(&mut app, e, at, &mut resize);
+                            send(ups, &mut open);
+                            dirty |= changed;
+                        }
+                        app.set_clock(Instant::now());
+                    }
+                }
+                Msg::Flags(flags) => {
+                    let pushed = crossterm::queue!(terminal.backend_mut(), PushKeyboardEnhancementFlags(flags)).is_ok();
+                    PUSHED.store(pushed, Ordering::SeqCst);
                     dirty = true;
                 }
                 Msg::Closed => app.quit = true,
-                // ⌥'s press and release reach the screen (the hold); another release or modifier alone is nothing and draws nothing
-                Msg::Input(Event::Key(k)) => {
-                    // timed as it came, not as the frame began: three arrows of a wheel notch are told by how close they are
-                    app.set_clock(Instant::now());
-                    send(app.key(k), &mut open);
-                    dirty |= crate::leader::reads(&k);
+                Msg::Input(e) if waits(&app, &e) => held.push((Instant::now(), e)),
+                Msg::Input(e) => {
+                    let (ups, changed) = input(&mut app, e, Instant::now(), &mut resize);
+                    send(ups, &mut open);
+                    dirty |= changed;
                 }
-                // the wheel, where the terminal reports it (`theme.mouse`): three lines
-                Msg::Input(Event::Mouse(m)) if matches!(m.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) => {
-                    send(app.wheel(m.kind == MouseEventKind::ScrollUp), &mut open);
-                    dirty = true;
-                }
-                Msg::Input(Event::Paste(mut text)) => {
-                    app.paste(&text);
-                    // a paste can be a key: what the terminal handed over is wiped once it is read
-                    j4n_proto::Zeroize::zeroize(&mut text);
-                    dirty = true;
-                }
-                // a window dragged to its size sends a resize for each step of it: only the last is told
-                Msg::Input(Event::Resize(cols, rows)) => {
-                    resize = Some((cols, rows));
-                    dirty = true;
-                }
-                Msg::Input(_) => {}
             }
             if app.quit || Instant::now() >= until {
                 break;
@@ -464,6 +540,12 @@ fn run_loop<W: Write>(terminal: &mut Terminal<CrosstermBackend<W>>, rx: &Receive
         }
         if let Some((cols, rows)) = resize {
             send(vec![Up::Resize { cols, rows }], &mut open);
+        }
+    }
+    // a paste kept for a page that never came is wiped as a read one is
+    for (_, e) in &mut held {
+        if let Event::Paste(text) = e {
+            j4n_proto::Zeroize::zeroize(text);
         }
     }
     Ok(())

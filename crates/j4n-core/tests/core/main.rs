@@ -145,6 +145,7 @@ mod chat_told_cases;
 mod strip_cases;
 mod chat_shown_cases;
 mod chat_archive;
+mod chat_window_cases;
 mod live_settings_cases;
 mod provider_key_cases;
 mod setup_check_cases;

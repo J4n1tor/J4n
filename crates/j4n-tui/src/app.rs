@@ -40,6 +40,12 @@ pub struct App {
     /// The first field of each stack of fields that is drawn, by the stack's id: a stack taller than its room scrolls to the field the keys are on.
     pub(crate) stack_top: HashMap<String, usize>,
     pub rows: HashMap<String, Vec<Row>>,
+    /// When the rows of each binding last came, as a count of the screen's own: the lines kept of a chat are made again when it moves.
+    pub(crate) revs: HashMap<String, u64>,
+    rev: u64,
+    /// The lines of each chat kept between frames, by its binding (`chat::kept`), and how many turns have been laid out in all.
+    pub(crate) kept: HashMap<String, crate::chat::kept::Kept>,
+    pub(crate) laid: u64,
     pub asks: Vec<AskView>,
     /// What the screen keeps of the questions: the ones put off, the one the keys are for, what is opened.
     pub ui: ask::Ui,
@@ -142,6 +148,9 @@ pub struct App {
     pub(crate) burst: Option<std::time::Instant>,
     /// The half screen `PgUp`/`PgDn` is drawing in steps, while it is.
     pub(crate) glide: Option<crate::chat::scroll::Glide>,
+    /// The older turns of a chat to ask the core for, and the `from` each chat's were last asked at, so a `from` is asked once.
+    pub(crate) older_due: Option<String>,
+    pub(crate) older_asked: HashMap<String, u64>,
     /// The ↑ or ↓ of the composer that came last, while more may be coming with it: a terminal on the alternate screen sends a
     /// wheel notch as three of them within a few ms.
     pub(crate) arrow: Option<Arrow>,
@@ -182,6 +191,10 @@ impl Default for App {
             tab: 0,
             sub: HashMap::new(),
             rows: HashMap::new(),
+            revs: HashMap::new(),
+            rev: 0,
+            kept: HashMap::new(),
+            laid: 0,
             asks: Vec::new(),
             ui: ask::Ui::default(),
             confirm: None,
@@ -241,6 +254,8 @@ impl Default for App {
             clock: None,
             burst: None,
             glide: None,
+            older_due: None,
+            older_asked: HashMap::new(),
             arrow: None,
             sheet: false,
             bar_news: false,
@@ -274,6 +289,22 @@ impl App {
         App::default()
     }
 
+    /// How many turns of a chat have been laid out as lines since the screen began; a turn whose lines were kept from an earlier frame is not
+    /// counted again.
+    pub fn turns_laid(&self) -> u64 {
+        self.laid
+    }
+
+    /// Drop the lines kept of every chat: the next frame lays out every turn it shows, as the first frame does.
+    pub fn forget_lines(&mut self) {
+        self.kept.clear();
+    }
+
+    /// When the rows of `bind` last came (0: never), by the screen's own count.
+    pub(crate) fn rows_rev(&self, bind: &str) -> u64 {
+        self.revs.get(bind).copied().unwrap_or(0)
+    }
+
     /// What is sent first.
     pub fn start(&mut self) -> Vec<Up> {
         vec![Up::Hello { api: API }]
@@ -300,7 +331,13 @@ impl App {
                 let n = rows.len();
                 let card = bind == SHAPE_CARD;
                 self.rows.insert(bind.clone(), rows);
+                self.rev += 1;
+                self.revs.insert(bind.clone(), self.rev);
                 self.span.insert(bind.clone(), (from, total));
+                // older turns asked for at another `from` (another chat came, or what was asked has come): the next `from` is asked anew
+                if self.older_asked.get(&bind).is_some_and(|f| *f != from) {
+                    self.older_asked.remove(&bind);
+                }
                 self.wins.get_mut(&bind).into_iter().for_each(|w| w.stale = false);
                 let cur = &mut self.win(&bind).cur;
                 cur.select(cur.at, total.max(n as u64));

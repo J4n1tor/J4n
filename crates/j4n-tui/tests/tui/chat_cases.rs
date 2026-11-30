@@ -3633,3 +3633,25 @@ mod key_guard {
         assert!(format!("{:?}", type_in(&mut a, "open 3f9a2c71b8e4d05a/")).contains("file 3f9a2c71b8e4d05a/"));
     }
 }
+
+#[test]
+fn a_report_of_the_cores_hangs_its_rows_from_the_left_edge_whatever_turn_comes_after_it() {
+    // a row the core made about a chat stands at the left edge with no bracket over it, so the rows under it hang from the edge: the same
+    // when it is the newest row and when a line of yours in its bracket has come after it
+    let mut card = row("r", "c1 merged", "done", "");
+    card.by = By::Core;
+    let mut under = row("r1", "the parser reads the tokens", "read", "r");
+    under.by = By::Core;
+    let mut a = app_with(Json::Null, vec![card.clone(), under.clone()]);
+    look(&mut a, bracket("unicode"));
+    let alone = lines(&mut a, 80, 24);
+    let was = alone.iter().find(|l| l.contains("the parser reads")).unwrap_or_else(|| panic!("the row under the card: {alone:#?}")).clone();
+    send(&mut a, vec![card, under, turn("t", "and the server", "12:30"), row("l", "A work", "working", "t")]);
+    // a newer turn folds the card: the keys go up to it and open it
+    a.key(j4n_tui::headless::KeyEvent::new(KeyCode::Up, ratatui::crossterm::event::KeyModifiers::CONTROL));
+    a.key(j4n_tui::headless::KeyEvent::new(KeyCode::Up, ratatui::crossterm::event::KeyModifiers::CONTROL));
+    a.key(press(KeyCode::Char(' ')));
+    let after = lines(&mut a, 80, 24);
+    let now = after.iter().find(|l| l.contains("the parser reads")).unwrap_or_else(|| panic!("the row under the card, after: {alone:#?} {after:#?}"));
+    assert_eq!(now, &was, "the row under the card moved when a line came after it: {alone:#?} {after:#?}");
+}

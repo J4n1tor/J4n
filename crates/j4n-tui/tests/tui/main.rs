@@ -16,6 +16,7 @@ mod gauge_cases;
 mod golden_cases;
 mod immediate_answer_cases;
 mod ground_cases;
+mod kept_cases;
 mod key_cases;
 mod layout_cases;
 mod keys_row_cases;
