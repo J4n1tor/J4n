@@ -539,7 +539,7 @@ impl Lane {
 }
 
 /// The case of a field Log: the only task of the chat waits out a limit and no other login is open. A line is held on a card, not refused, and
-/// says how long the wait is; the commands that get out of a limit, and the restart, run, the restart saying it stops the task that waits;
+/// says how long the wait is; the commands that get out of a limit, and the restart, run, the restart saying it keeps the task that waits;
 /// `leave` on the card leaves the line unsent and the task waiting.
 #[test]
 fn a_line_while_the_chat_cools_is_held_on_a_card_and_the_commands_run() {
@@ -555,7 +555,7 @@ fn a_line_while_the_chat_cools_is_held_on_a_card_and_the_commands_run() {
     assert!(matches!(l.f.say(":fresh"), Said::Command(_)), "{}", l.notes());
     assert!(matches!(l.f.say(":switch claude"), Said::Command(_)), "{}", l.notes());
     assert_eq!(l.f.say(":restart"), Said::Quit, "{}", l.notes());
-    assert!(l.notes().contains(&format!("the restart stops {id}, which waits out a limit")), "the restart says what it ends: {}", l.notes());
+    assert!(l.notes().contains(&format!("the restart keeps {id}, which waits out a limit")), "the restart says what becomes of it: {}", l.notes());
     assert!(!l.notes().contains("still going"), "{}", l.notes());
     assert_eq!(l.f.front.reply("main", &ask, Reply::Pick { id: "leave".into() }), Said::Nothing);
     assert!(l.f.front.cool_asks().is_empty());
@@ -701,4 +701,206 @@ fn the_card_is_sent_to_a_screen_that_watches_the_questions_with_the_line() {
     let (downs, _) = s.up(Up::Intent { intent: Intent::Say { text: "and a --quiet flag".into(), with: Vec::new() } });
     let open: Vec<String> = downs.iter().filter_map(|d| if let Down::Asks { open } = d { Some(open.iter().map(|a| a.ask.clone())) } else { None }).flatten().collect();
     assert_eq!(open, [format!("cool:{id}")], "{downs:?}");
+}
+
+// ---- a task that waits out a limit is kept across a restart ----
+
+impl Lane {
+    /// J4n leaves by the way out of `:q` and starts again over the same Log and clock, its `claude` run as `logins` say: nothing of the
+    /// front's or the loop's memory is left. The old lane stays alive, as its folders hold the Log.
+    fn restart(&self, logins: Vec<(&str, Vec<Vec<Beat>>)>) -> Lane {
+        self.f.rig.tasks.close(std::time::Duration::from_secs(5)).unwrap();
+        let claude = Scripted::by_account("claude", logins);
+        let f = crate::front_cases::fx_trusting_again(&self.f, vec![claude.clone()], |c| {
+            c.doer = Some("claude".into());
+            c.accounts = Some(Arc::new(Vec::new));
+        });
+        Lane { f, claude }
+    }
+
+    /// [`Lane::restart`] over the same project and home, as J4n starts again on the folders it left.
+    fn restart_in_place(&self, logins: Vec<(&str, Vec<Vec<Beat>>)>) -> Lane {
+        self.f.rig.tasks.close(std::time::Duration::from_secs(5)).unwrap();
+        let claude = Scripted::by_account("claude", logins);
+        let f = crate::front_cases::fx_trusting_again_in_place(&self.f, vec![claude.clone()], |c| {
+            c.doer = Some("claude".into());
+            c.accounts = Some(Arc::new(Vec::new));
+        });
+        Lane { f, claude }
+    }
+
+    /// Nothing of `id` is started for a while, the clock at `at` and the timers told.
+    fn still(&self, id: &str, at: u64) {
+        self.f.rig.clock.set(at);
+        self.f.rig.timers.poke();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        self.f.rig.tasks.sync().unwrap();
+        assert!(self.claude.starts().is_empty(), "{:?}\n{}", self.claude.starts().iter().map(|s| &s.task).collect::<Vec<_>>(), self.f.rig.dump());
+        assert!(matches!(self.f.rig.tasks.book().get(id).unwrap().state, State::Cooling { .. }), "{}", self.f.rig.dump());
+    }
+}
+
+/// The case of a field Log: a chat's turn waits out a limit, and J4n restarts before the wait is over. The task is not stopped: the start
+/// takes it back, asks nothing, and when the wait ends it goes on by itself in its own session, as the login it had.
+#[test]
+fn a_wait_still_running_at_a_restart_is_kept_and_goes_on_in_its_own_session_when_it_ends() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    let State::Cooling { until_ms } = l.cooled(&id).state else { unreachable!() };
+    l.f.rig.clock.set(T0 + H);
+    let again = l.restart(vec![("", vec![works("")])]);
+    assert_eq!(again.f.rig.tasks.book().get(&id).unwrap().state, State::Cooling { until_ms }, "{}", again.f.rig.dump());
+    assert!(again.f.rig.of_kind("task.stopped").is_empty(), "{}", again.f.rig.dump());
+    assert_eq!(again.f.rig.tasks.kept_at_start(), std::slice::from_ref(&id));
+    again.f.front.cool_start();
+    assert!(again.f.front.cool_asks().is_empty(), "a wait still running asks nothing: {:?}", again.f.front.cool_asks());
+    again.still(&id, until_ms - 1);
+    again.f.rig.clock.set(until_ms);
+    again.f.rig.timers.poke();
+    let row = again.done(&id);
+    assert_eq!(row.state, State::Done { ok: true }, "{}", again.f.rig.dump());
+    let starts = again.claude.starts();
+    assert_eq!(starts.len(), 1, "{}", again.f.rig.dump());
+    assert_eq!((starts[0].task.as_str(), starts[0].resume.as_deref(), starts[0].text.as_deref(), starts[0].account.as_deref()), (id.as_str(), Some("old"), Some(j4n_core::task::CONTINUE), None));
+    assert!(again.f.rig.of_kind("task.resumed").iter().any(|e| e.task.as_deref() == Some(&id) && e.data["cooled"] == true), "{}", again.f.rig.dump());
+    assert!(again.f.rig.of_kind("task.stopped").is_empty(), "{}", again.f.rig.dump());
+}
+
+/// The wait was over before J4n started again: nothing of the task goes on by itself, hours late. The start gives one card, whose login is
+/// the routing's (its own, open again: so its own session); a second ask makes no second card; the pick goes on in its session.
+#[test]
+fn a_wait_that_ended_while_j4n_was_not_running_asks_with_one_card_and_makes_no_turn_by_itself() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    let State::Cooling { until_ms } = l.cooled(&id).state else { unreachable!() };
+    l.f.rig.clock.set(until_ms + 3 * H);
+    let again = l.restart(vec![("", vec![works("")])]);
+    again.still(&id, until_ms + 3 * H + 1);
+    assert!(again.f.rig.tasks.late(&id));
+    again.f.front.cool_start();
+    again.f.front.cool_start();
+    let (ask, options, words) = again.card();
+    assert_eq!(options, ["move", "stop", "leave"], "{words}");
+    assert!(words.contains("ended 3:00 ago") && words.contains("go on now as default") && words.contains("in its own session"), "{words}");
+    // a sweep (a sign-in, a limit said) does not take it either
+    again.f.front.limits_sweep();
+    again.still(&id, until_ms + 3 * H + 2);
+    assert_eq!(again.f.front.reply("main", &ask, Reply::Pick { id: "move".into() }), Said::Nothing, "{}", again.notes());
+    let row = again.done(&id);
+    assert_eq!(row.state, State::Done { ok: true }, "{}", again.f.rig.dump());
+    let starts = again.claude.starts();
+    assert_eq!((starts.len(), starts[0].resume.as_deref(), starts[0].account.as_deref()), (1, Some("old"), None), "{}", again.f.rig.dump());
+    assert!(again.f.rig.of_kind("task.moved").is_empty(), "{}", again.f.rig.dump());
+    assert!(again.f.front.cool_asks().is_empty());
+}
+
+/// A Log 0.1.x left with a chat's turn waiting out a limit (it was killed): its `task.cooling` says nothing of what the run read, nor here
+/// when the wait ends. The start takes it back as a wait that is over, with one card, and stops nothing.
+#[test]
+fn a_wait_a_log_of_0_1_left_open_is_taken_back_with_one_card() {
+    let l = lane(vec![], &[], &[]);
+    let mut spec = TaskSpec::new("add a --verbose flag to main.rs", "claude");
+    spec.thread = Some("main".into());
+    let log = &l.f.rig.log;
+    log.append(New::of("task.queued", Actor::Operator, json!({ "spec": spec })).task("t7").thread("main")).unwrap();
+    log.append(New::of("task.started", Actor::Core, json!({ "doer": "claude", "place": "here", "resumed": false, "session": null, "parent": null })).task("t7").thread("main")).unwrap();
+    log.append(New::of("run.session", Actor::Doer("claude".into()), json!({ "doer": "claude", "id": "old" })).task("t7").thread("main")).unwrap();
+    log.append(New::of("task.cooling", Actor::Core, json!({ "ms": H, "why": "rate limit" })).task("t7").thread("main")).unwrap();
+    l.f.rig.clock.set(T0 + H);
+    let again = l.restart(vec![("", vec![works("")])]);
+    again.still("t7", T0 + H);
+    assert!(again.f.rig.of_kind("task.stopped").is_empty(), "{}", again.f.rig.dump());
+    assert!(again.f.front.asks().gate.as_ref().expect("a gate").tainted("t7").is_some(), "a row that does not say what its run read is held as having read it");
+    again.f.front.cool_start();
+    let (_, options, words) = again.card();
+    assert_eq!(options, ["move", "stop", "leave"], "{words}");
+    assert_eq!(again.f.say("2"), Said::Nothing, "{}", again.notes());
+    assert!(matches!(again.f.rig.tasks.book().get("t7").unwrap().state, State::Stopped { .. }), "{}", again.f.rig.dump());
+    assert!(again.claude.starts().is_empty());
+}
+
+/// The restart says what becomes of a task that waits: it is kept, and goes on by itself when its wait ends.
+#[test]
+fn the_restart_says_it_keeps_the_task_that_waits() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    assert_eq!(l.f.say(":restart"), Said::Quit, "{}", l.notes());
+    assert!(l.notes().contains(&format!("the restart keeps {id}, which waits out a limit (back in 2:00): it waits on after the restart")), "{}", l.notes());
+}
+
+/// A part of a task waits out a limit while the task it is part of runs on: the start does not take back a part without its task, so the
+/// restart says it stops it, not that it goes on by itself; and the start does stop it.
+#[test]
+fn the_restart_says_it_stops_a_part_whose_task_does_not_wait() {
+    let l = lane(vec![("", vec![vec![Beat::Session("whole".into()), Beat::Forever], shut(T0 + 2 * H)])], &[], &[]);
+    let whole = l.f.rig.tasks.spawn(TaskSpec::new("look over the project", "claude"), Actor::Operator).unwrap();
+    l.f.rig.until(&whole, "running", |r| r.state == State::Running);
+    let mut spec = TaskSpec::new("add a --verbose flag to main.rs", "claude");
+    spec.parent = Some(whole.clone());
+    let part = l.f.rig.tasks.spawn(spec, Actor::Operator).unwrap();
+    l.cooled(&part);
+    assert_eq!(l.f.say(":restart"), Said::Quit, "{}", l.notes());
+    assert!(l.notes().contains(&format!("the restart stops {part}, which waits out a limit as part of a task the restart does not keep: nothing of it goes on")), "{}", l.notes());
+    assert!(!l.notes().contains("the restart keeps"), "{}", l.notes());
+    let again = l.restart(vec![]);
+    assert!(matches!(again.f.rig.tasks.book().get(&part).unwrap().state, State::Stopped { .. }), "{}", again.f.rig.dump());
+    assert!(again.f.rig.tasks.kept_at_start().is_empty(), "{}", again.f.rig.dump());
+}
+
+/// A task that writes is taken back with the checkpoint its first start made, left in the home by the run before: a rewind after it ends
+/// puts the folder back as it was before its work began, the work done before the restart included.
+#[test]
+fn a_task_taken_back_keeps_the_checkpoint_of_its_first_start() {
+    use j4n_core::place::checkpoint;
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    l.f.rig.project.put("main.rs", "fn main() {}\n");
+    let id = l.start("add a --verbose flag to main.rs");
+    let State::Cooling { until_ms } = l.cooled(&id).state else { unreachable!() };
+    // what the run wrote before its limit, and what it writes after the restart
+    l.f.rig.project.put("main.rs", "fn main() { verbose(); }\n");
+    l.f.rig.clock.set(T0 + H);
+    let again = l.restart_in_place(vec![("", vec![works("")])]);
+    assert_eq!(again.f.rig.tasks.kept_at_start(), std::slice::from_ref(&id), "{}", again.f.rig.dump());
+    let notices: Vec<String> = again.f.rig.of_kind("run.notice").iter().map(|e| e.data["text"].to_string()).collect();
+    assert!(!notices.iter().any(|n| n.contains("checkpoint") || n.contains("as it was at the restart")), "the checkpoint of the first start is taken: {notices:?}");
+    again.f.rig.project.put("main.rs", "fn main() { verbose(); quiet(); }\n");
+    again.f.rig.clock.set(until_ms);
+    again.f.rig.timers.poke();
+    assert_eq!(again.done(&id).state, State::Done { ok: true }, "{}", again.f.rig.dump());
+    let (home, root) = (again.f.rig.home.path(), again.f.rig.project.path());
+    checkpoint::rewind(home, root, Some(&id), false).unwrap();
+    assert_eq!(again.f.rig.project.read("main.rs"), "fn main() {}\n", "the folder as it was before the task's work began");
+}
+
+/// A task with a wall of its own waits out a limit, and J4n starts again after its wall is past: the wall counts from the task's start, so
+/// the start stops it at its wall, once the loop follows the Log (a timer due at once is not lost below where it follows from).
+#[test]
+fn a_task_taken_back_after_its_wall_is_past_is_stopped_at_its_wall() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let mut spec = TaskSpec::new("add a --verbose flag to main.rs", "claude");
+    spec.thread = Some("main".into());
+    spec.limits.wall_ms = Some(H / 2);
+    let id = l.f.rig.tasks.spawn(spec, Actor::Operator).unwrap();
+    l.cooled(&id);
+    l.f.rig.clock.set(T0 + H);
+    let again = l.restart(vec![("", vec![works("")])]);
+    let row = again.f.rig.until(&id, "stopped at its wall", |r| r.state.is_terminal());
+    assert_eq!(row.state, State::Stopped { why: j4n_core::task::Why::Wall }, "{}", again.f.rig.dump());
+    assert!(again.claude.starts().is_empty());
+}
+
+/// What the run had read that is not the operator's holds it after the restart as before: `task.cooling` says it, and the start that takes
+/// the task back marks it so in the Gate.
+#[test]
+fn a_task_taken_back_is_held_to_what_its_run_had_read() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let gate = |f: &crate::front_cases::Fx| f.front.asks().gate.clone().expect("a gate");
+    gate(&l.f).taint("t1", "example.com");
+    let id = l.start("add a --verbose flag to main.rs");
+    assert_eq!(id, "t1");
+    l.cooled(&id);
+    assert_eq!(l.f.rig.of_kind("task.cooling")[0].data["tainted"], "example.com");
+    let again = l.restart(vec![("", vec![works("")])]);
+    assert_eq!(gate(&again.f).tainted(&id).as_deref(), Some("example.com"));
 }

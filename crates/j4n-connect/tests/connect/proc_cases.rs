@@ -375,3 +375,107 @@ fn a_child_is_given_none_of_the_hosts_session_and_all_that_j4n_sets() {
     let (out, _) = capture(&sh(&dir, "env | grep -c '^CLAUDE_CODE_MESSAGING_' || true"), Duration::from_secs(10)).unwrap();
     assert_eq!(out.trim(), "0");
 }
+
+/// Not a case on its own: the J4n of the case below, run as a process of its own. It writes its children down in the folder it is
+/// given, starts a doer whose tool runs on in the doer's group, says it is ready, and waits to be killed.
+#[test]
+fn a_j4n_to_be_killed() {
+    let Some(dir) = std::env::var_os("J4N_GROUPS_OF").map(std::path::PathBuf::from) else { return };
+    j4n_connect::groups::install(&dir.join("groups"));
+    let pids = dir.join("pids");
+    let body = format!("sleep 60 & echo $! > {p}.part; echo $$ >> {p}.part; mv {p}.part {p}; wait", p = pids.display());
+    let launch = Launch::new(vec!["/bin/sh".into(), "-c".into(), body], dir.clone(), BTreeMap::new());
+    let _doer = spawn(&launch, false, |_| {}, |_| {}).expect("starts");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !pids.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(dir.join("ready"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// A program of this process in a group of its own, asleep for a while.
+fn own_group() -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new("sleep").arg("60").process_group(0).stdin(std::process::Stdio::null()).spawn().expect("sleep starts")
+}
+
+fn running(pid: u32) -> bool {
+    j4n_connect::groups::stat(pid).is_some_and(|s| !s.zombie)
+}
+
+#[test]
+fn a_doer_group_left_by_a_j4n_killed_by_sigkill_is_stopped_by_the_next_start_and_no_other_group_is() {
+    let dir = Scratch::new("reap");
+    let book = dir.join("groups");
+    // groups of this process's own, each written down wrongly or not at all: none of them may be touched
+    let (unrecorded, mismatched, other_boot, live_owner) = (own_group(), own_group(), own_group(), own_group());
+    let mut j4n = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "proc_cases::a_j4n_to_be_killed", "--nocapture", "--test-threads", "1"])
+        .env("J4N_GROUPS_OF", dir.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the J4n starts");
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while !dir.join("ready").exists() {
+        assert!(std::time::Instant::now() < end, "the J4n is ready");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pids: Vec<u32> = std::fs::read_to_string(dir.join("pids")).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+    let (tool, doer) = (pids[0], pids[1]);
+    // the J4n is killed: nothing of it runs to stop its children, and they run on
+    j4n.kill().unwrap();
+    j4n.wait().unwrap();
+    assert!(running(doer) && running(tool), "before the next start the doer and its tool run on");
+    let dead: Vec<_> = std::fs::read_dir(&book).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(dead.len(), 1, "one folder, the killed J4n's: {dead:?}");
+    let (dead, boot) = (dead[0].clone(), j4n_connect::groups::boot());
+    let start = |c: &std::process::Child| j4n_connect::groups::stat(c.id()).unwrap().start;
+    // in the killed J4n's folder: a group whose start time is not its own, one of another boot, and a file that is no record
+    std::fs::write(dead.join(format!("{}.{}", mismatched.id(), start(&mismatched) + 1)), format!("boot {boot}\nprogram sleep\n")).unwrap();
+    std::fs::write(dead.join(format!("{}.{}", other_boot.id(), start(&other_boot))), "boot 00000000-0000-0000-0000-000000000000\nprogram sleep\n").unwrap();
+    std::fs::write(dead.join("notes.txt"), "not a record").unwrap();
+    // a link in the book named as a J4n that is gone, to a folder of records that matches in every way: it is not followed
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let linked = own_group();
+    std::fs::write(elsewhere.join(format!("{}.{}", linked.id(), start(&linked))), format!("boot {boot}\nprogram sleep\n")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, book.join("1.1")).unwrap();
+    // in the folder of a J4n that runs (this process): a group that matches in every way but its owner's death
+    let me = std::process::id();
+    let mine = book.join(format!("{me}.{}", j4n_connect::groups::stat(me).unwrap().start));
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::write(mine.join(format!("{}.{}", live_owner.id(), start(&live_owner))), format!("boot {boot}\nprogram sleep\n")).unwrap();
+
+    let reaped = j4n_connect::groups::reap(&book);
+    assert_eq!(reaped.groups, vec![(doer, "sh".to_string())], "only the doer's group is stopped");
+    assert_eq!(reaped.note().unwrap(), "a run of J4n that did not end by `:q` left 1 program running (sh): it was stopped now");
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while running(doer) || running(tool) {
+        assert!(std::time::Instant::now() < end, "the doer and its tool are gone");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for (what, c) in [("not written down", &unrecorded), ("of another start time", &mismatched), ("of another boot", &other_boot), ("of a J4n that runs", &live_owner), ("behind a link", &linked)] {
+        assert!(running(c.id()), "a group {what} is not touched");
+    }
+    assert!(!dead.exists(), "the killed J4n's records are gone");
+    assert!(mine.read_dir().unwrap().count() == 1, "the records of a J4n that runs are kept");
+    assert_eq!(j4n_connect::groups::reap(&book), Default::default(), "a second start stops nothing");
+    assert!(elsewhere.read_dir().unwrap().count() == 1, "nothing behind a link is removed");
+    for mut c in [unrecorded, mismatched, other_boot, live_owner, linked] {
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_project_of_a_j4n_before_the_book_of_groups_stops_nothing_and_says_nothing() {
+    let dir = Scratch::new("reap-old");
+    std::fs::create_dir_all(dir.join(".j4n/folds")).unwrap();
+    std::fs::write(dir.join(".j4n/log"), "").unwrap();
+    let reaped = j4n_connect::groups::reap(&dir.join(".j4n/groups"));
+    assert_eq!((reaped.groups.len(), reaped.note()), (0, None));
+    assert!(!dir.join(".j4n/groups").exists(), "the start makes nothing");
+}

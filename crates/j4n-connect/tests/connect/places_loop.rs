@@ -75,6 +75,30 @@ impl Doer for Hanger {
     }
 }
 
+/// Carries on in the session it is given: writes `b.txt` in its folder, says which session it went on in, and ends.
+struct Resumer;
+
+impl Doer for Resumer {
+    fn id(&self) -> &str {
+        "resumer"
+    }
+
+    fn probe(&self) -> Probe {
+        Probe { installed: true, version: None, authed: true, detail: String::new() }
+    }
+
+    fn caps(&self) -> Caps {
+        Caps { resume: true, ..Caps::default() }
+    }
+
+    fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
+        std::fs::write(cx.site.dir.join("b.txt"), "b\n").unwrap();
+        let session = cx.resume.map(|s| s.id).unwrap_or_default();
+        cx.out.send(RunEv::End { answer: Some(format!("went on in {session}")), todo_left: 0 });
+        Ok(Box::new(Idle))
+    }
+}
+
 fn git(root: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new("git").arg("-C").arg(root).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -87,6 +111,7 @@ struct World {
     log: Log,
     folds: Folds,
     timers: Arc<Timers>,
+    clock: Arc<ManualClock>,
 }
 
 impl World {
@@ -97,13 +122,14 @@ impl World {
         project.put(".gitignore", "ledger/\n.j4n/\n");
         git(project.path(), &["add", "-A"]);
         git(project.path(), &["commit", "-qm", "base"]);
-        let opts = Opts { segment_bytes: 8 << 20, max_line: 1 << 20, checkpoint_every: 1000, clock: Arc::new(ManualClock::at(1_000)) };
+        let clock = Arc::new(ManualClock::at(1_000));
+        let opts = Opts { segment_bytes: 8 << 20, max_line: 1 << 20, checkpoint_every: 1000, clock: clock.clone() };
         let (log, problems) = Log::open(&project.join(".j4n"), Scope::Project, opts, Redactor::new()).expect("opens");
         assert!(problems.is_empty(), "{problems:?}");
         let folds = Folds::new(&project.join(".j4n/folds"));
         folds.attach(&log).expect("attaches");
         let timers = Arc::new(Timers::start(&log));
-        World { project, home, log, folds, timers }
+        World { project, home, log, folds, timers, clock }
     }
 
     fn worktree(&self, apply: Apply) -> Arc<Worktree> {
@@ -112,7 +138,7 @@ impl World {
 
     fn start(&self, place: &Arc<Worktree>) -> (Tasks, Vec<Problem>) {
         let mut lp = Loop::new(&self.log, &self.folds, &self.timers, self.project.path(), self.home.path());
-        lp.doers = vec![Arc::new(Writer) as Arc<dyn Doer>, Arc::new(Hanger) as Arc<dyn Doer>];
+        lp.doers = vec![Arc::new(Writer) as Arc<dyn Doer>, Arc::new(Hanger) as Arc<dyn Doer>, Arc::new(Resumer) as Arc<dyn Doer>];
         lp.places.push(place.clone());
         Tasks::start(lp).expect("starts")
     }
@@ -247,4 +273,39 @@ fn work_a_restart_finds_in_a_worktree_is_said_on_the_row_of_the_task_that_made_i
     tasks.book().wait(&id, |r| r.state == State::Running, Duration::from_secs(10)).unwrap();
     assert!(!tasks.keep(&id, some), "still going");
     tasks.ctl(&id, j4n_core::task::Ctl::Abort, Actor::Operator).unwrap();
+}
+
+/// J4n stopped while t1 waited out a limit in a worktree, with a change made there. The start takes it back: the worktree is not cut again,
+/// so the change is still there, nothing is stopped, and when the wait ends the task goes on in its session and settles with both changes.
+#[test]
+fn a_task_that_waits_out_a_limit_in_a_worktree_is_taken_back_by_a_restart_with_its_work() {
+    let w = World::new("cooling");
+    let place = w.worktree(Apply::Off);
+    let spec = {
+        let mut s = TaskSpec::new("go on", "resumer");
+        s.place = "worktree".into();
+        s
+    };
+    w.log.append(New::of("task.queued", Actor::Operator, serde_json::json!({ "spec": spec })).task("t1")).unwrap();
+    w.log.append(New::of("task.started", Actor::Core, serde_json::json!({ "doer": "resumer", "place": "worktree" })).task("t1")).unwrap();
+    w.log.append(New::of("run.session", Actor::Doer("resumer".into()), serde_json::json!({ "doer": "resumer", "id": "s1" })).task("t1")).unwrap();
+    w.log.append(New::of("task.cooling", Actor::Core, serde_json::json!({ "until_ms": 61_000, "ms": 60_000, "why": "a limit", "tainted": "" })).task("t1")).unwrap();
+    let site = {
+        use j4n_core::place::{Place, Prepare};
+        place.prepare(&Prepare { task: "t1", spec: &spec, root: w.project.path() }).unwrap()
+    };
+    std::fs::write(site.dir.join("a.txt"), "two\n").unwrap();
+    let after = w.worktree(Apply::Off);
+    let (tasks, problems) = w.start(&after);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(tasks.book().get("t1").unwrap().state, State::Cooling { until_ms: 61_000 });
+    assert_eq!(std::fs::read_to_string(site.dir.join("a.txt")).unwrap(), "two\n", "the worktree is not cut again");
+    assert!(!tasks.keep("t1", j4n_core::place::Kept { dir: "x".into(), work: Default::default(), why: "x".into() }), "a task that waits leaves nothing to take");
+    w.clock.set(61_000);
+    w.timers.poke();
+    let row = tasks.book().wait("t1", |r| r.state.is_terminal(), Duration::from_secs(20)).expect("it goes on and ends");
+    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("went on in s1")));
+    let mut files = row.kept.expect("its work is kept in the worktree").work.files;
+    files.sort();
+    assert_eq!(files, ["a.txt", "b.txt"]);
 }

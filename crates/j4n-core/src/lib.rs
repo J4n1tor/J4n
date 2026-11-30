@@ -40,6 +40,7 @@ pub mod rank;
 pub mod redact;
 pub mod report;
 pub mod retired;
+pub mod runs;
 pub mod rule;
 pub mod schema;
 pub mod setting;

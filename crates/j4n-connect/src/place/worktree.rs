@@ -546,6 +546,17 @@ impl Place for Worktree {
         found
     }
 
+    /// The worktree the task's start cut, as it is: nothing is cut again, so what the task wrote before the restart is still there.
+    fn reopen(&self, cx: &Prepare) -> Result<Site, Problem> {
+        let lane = self.lane(cx.task).ok_or_else(|| Problem::refused(ID, format!("the worktree of {} is gone", cx.task)))?;
+        lock(&self.open).insert(cx.task.to_string(), lane.clone());
+        let mut site = Site::new(cx.task, &lane.dir);
+        site.read_only = cx.spec.tune.mode == Mode::Read;
+        site.also = lane.git_dir.into_iter().collect();
+        site.notes.push(format!("works in its copy of its own, cut from {}, as it was left", lane.base.chars().take(8).collect::<String>()));
+        Ok(site)
+    }
+
     fn site_of(&self, task: &str) -> Option<Site> {
         let lane = self.lane(task)?;
         let mut site = Site::new(task, &lane.dir);

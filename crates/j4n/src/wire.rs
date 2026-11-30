@@ -68,15 +68,32 @@ pub struct World {
     _timers: Arc<Timers>,
     /// What finds what is wrong with J4n, when the pack is on: it has its last look when the world closes, before the doers are shut down.
     finder: Option<Arc<j4n_contribute::Finder>>,
+    /// The run's end is written: a second close writes none.
+    ended: std::sync::atomic::AtomicBool,
 }
 
 impl World {
-    /// Let go of what outlives the process if it is not told: the children, and the end of the Log.
+    /// Let go of what outlives the process if it is not told: the children, and the end of the Log. The run ends the way the operator
+    /// ends it (`:q`, or a run with no screen that finished).
     pub fn close(&self) {
+        self.close_as(j4n_core::runs::QUIT);
+    }
+
+    /// [`World::close`], with `how` the run ended as its `j4n.ended` says it: `quit` and `restart` are the operator's; `term`, `hup` and
+    /// `gone` the next start tells, with the tasks this way out stopped.
+    pub fn close_as(&self, how: &str) {
         // the turns still going stop as interrupted while their doers are there to be told: a doer shut down first ends its run, and
         // the task would stop as a failure of the doer, with "try again" where "carry on" belongs; a loop held up in a doer is waited for
         // a second, then the shutdown frees it
+        let mut open: Vec<String> = self.front.tasks().book().open().into_iter().map(|r| r.id).collect();
         let _ = self.front.tasks().close(std::time::Duration::from_secs(1));
+        // the end names only what the way out stopped: one let go to wait out a limit, or not reached in a second, is the next start's
+        let book = self.front.tasks().book();
+        open.retain(|id| book.get(id).is_some_and(|r| r.state == j4n_core::task::State::Stopped { why: j4n_core::task::Why::Interrupted }));
+        // the end comes after the stop rows and before the folds are saved, so the next start finds it at the head and reads nothing
+        if !self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let _ = j4n_core::runs::Runs::end(self.front.log(), how, &open);
+        }
         if let Some(f) = &self.finder {
             f.finish();
         }
@@ -163,6 +180,10 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     notices.extend(keys.register_all(&red));
     let (log, found) = Log::open(&root.join(".j4n"), Scope::Project, LogOpts::default(), red.clone()).map_err(|p| p.to_string())?;
     notices.extend(found.iter().map(ToString::to_string));
+    // what a run that was killed or crashed left running is stopped before any task is, and the children of this run are written down
+    let groups = root.join(".j4n/groups");
+    notices.extend(j4n_connect::groups::reap(&groups).note());
+    j4n_connect::groups::install(&groups);
     let folds = Folds::new(&root.join(".j4n/folds"));
     let binds = Binds::new();
     let keeper = Keeper::new();
@@ -183,6 +204,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     // where each turn of a chat begins: a screen that comes reads its last turns, not the Log
     let turns = j4n_core::front::turns::Turns::new();
     notices.extend(folds.add(Box::new(turns.clone()), log.head()).iter().map(ToString::to_string));
+    // the runs before this one: a start that finds the last with no end, or ended by a signal, says so once (read after the tasks' catch-up)
+    let runs = j4n_core::runs::Runs::new();
+    notices.extend(folds.add(Box::new(runs.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::new(keeper.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::new(lanes.clone()), log.head()).iter().map(ToString::to_string));
     notices.extend(folds.add(Box::<j4n_core::cost::PlanRate>::default(), log.head()).iter().map(ToString::to_string));
@@ -535,7 +559,12 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     cfg.live = Some(live.clone());
     cfg.live_plans = Some(live_plans.clone());
     cfg.proposals = Some(proposals.clone());
-    let (tasks, found) = Tasks::start(cfg).map_err(|p| p.to_string())?;
+    let (tasks, mut found) = Tasks::start(cfg).map_err(|p| p.to_string())?;
+    // an end the operator did not choose is one note, first of the start's, naming the tasks stopped; the start's own line for each goes in it
+    let left = runs.left().map(|l| l.note(tasks.stopped_at_start()));
+    if left.is_some() {
+        found.retain(|p| !tasks.stopped_at_start().iter().any(|t| p.at == format!("task {t}")));
+    }
     notices.extend(found.iter().map(ToString::to_string));
     standing.set(tasks.book().clone());
     // work a task left in a worktree when J4n stopped, and nobody took: its row says so, and it can be taken
@@ -565,10 +594,10 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     front.setup = Some({
         let (rows, doers, plans, red) = (Arc::new(connectors.all().to_vec()), doers.clone(), plans.clone(), red.clone());
         let (full, on, gone) = (full_packs, pack::why_on(&harness, &kept, &packs_on_rows, full_packs), pack::gone(&harness, &tables));
-        let (accounts, live) = (harness.info.iter().any(|i| i.id == "accounts" && i.on), live.clone());
+        let (accounts, live, runs) = (harness.info.iter().any(|i| i.id == "accounts" && i.on), live.clone(), runs.clone());
         let (probe_rows, probe_doers) = (rows.clone(), doers.clone());
         j4n_core::doctor::Check::new(
-            move || j4n_core::doctor::Facts { kept: on.clone(), gone: gone.clone(), full, orchestrating: live.word("lanes", "single") == "orchestrate", ..crate::doctor::frame(&rows, &doers, &plans, &|name, reference| secret(&red, name, reference), accounts) },
+            move || j4n_core::doctor::Facts { kept: on.clone(), gone: gone.clone(), full, orchestrating: live.word("lanes", "single") == "orchestrate", ends: runs.ends(), ..crate::doctor::frame(&rows, &doers, &plans, &|name, reference| secret(&red, name, reference), accounts) },
             move |id| crate::doctor::probe(&probe_rows, &probe_doers, accounts, id),
         )
     });
@@ -752,7 +781,15 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     }
     bench.set_brief(front.brief_hook());
     front.follow_edits();
-    Ok(World { front, doers: everyone, notices, _timers: timers, finder })
+    // the run's start comes once every fold is in, so none of them is behind it; the note goes first, where the chat shows it
+    notices.extend(j4n_core::runs::Runs::start(front.log(), std::process::id(), &crate::version::line()).err().map(|p| p.to_string()));
+    notices.splice(0..0, left);
+    // a chat's turn whose wait out a limit was over before this start is asked about on a card, and nothing of it goes on by itself;
+    // a run with no screen has nobody to ask, and leaves it waiting
+    if interactive {
+        front.cool_start();
+    }
+    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false) })
 }
 
 /// The tools that reach out, and the memory among them: `memory` is the model's `recall`, anything else is the outside's.

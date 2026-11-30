@@ -399,6 +399,24 @@ pub fn begin_with(home: &Path, root: &Path, task: &str, cfg: &Cfg, also: &[Strin
     Ok(Checkpoint { dir, root: root.to_path_buf(), home: home.to_path_buf(), manifest, _held: held })
 }
 
+/// The checkpoint [`begin`] made for `task` in an earlier process and that no end closed: a task taken back after a restart is
+/// rewound to the folder as it was before its work began, not as it was at the restart. A refusal says why; a closed or missing one is
+/// refused.
+pub fn adopt(home: &Path, root: &Path, task: &str) -> Result<Checkpoint, String> {
+    let dir = store(home, root).join(task);
+    if dir.join("footprint.json").exists() {
+        return Err("its checkpoint was closed".into());
+    }
+    let text = fs::read_to_string(dir.join("manifest.json")).map_err(|_| "no checkpoint of it is left".to_string())?;
+    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("its checkpoint cannot be read: {e}"))?;
+    if manifest.task != task {
+        return Err(format!("the checkpoint there is {}'s", manifest.task));
+    }
+    open_set().insert(dir.clone());
+    let held = Held(dir.clone());
+    Ok(Checkpoint { dir, root: root.to_path_buf(), home: home.to_path_buf(), manifest, _held: held })
+}
+
 /// A hold on an open checkpoint's folder ([`OPEN`]), let go with the checkpoint (or with one that is not made).
 struct Held(PathBuf);
 

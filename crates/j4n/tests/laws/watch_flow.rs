@@ -147,6 +147,7 @@ fn plan_it_proposes_a_note_on_the_list_from_the_upstream_tab_and_the_note_is_a_r
     assert!(written.contains("id = \"claude-code-2-1-312\"") && written.contains("Look at claude 2.1.312"), "{written}");
     // J4n is started again: the note is a row of a kind the Table has
     drop(op);
+    world.close();
     drop(world);
     let world = open(&d);
     assert!(world.notices.is_empty(), "the row it wrote is a row the Table reads: {:?}", world.notices);

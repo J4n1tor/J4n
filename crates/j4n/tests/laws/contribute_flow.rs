@@ -131,6 +131,7 @@ fn a_fix_of_your_own_to_a_pack_row_is_carried_seen_once_and_still_there_after_a_
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!((got[0]["key"].as_str(), got[0]["state"].as_str(), got[0]["title"].as_str()), (Some("fix:hot"), Some("carried"), Some("look at the hot tier every 31 minutes")));
     assert_eq!(rows(&world, "contribute-fixes"), [["⚑", "look at the hot tier every 31 minutes", "carried", "—"]]);
+    world.close();
     drop(world);
     // the next start: the pack still says 30, so the fix is carried, and nothing more is written
     let world = open(&d);

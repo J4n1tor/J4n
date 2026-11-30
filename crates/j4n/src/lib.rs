@@ -292,7 +292,7 @@ fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
         let _ = writeln!(std::io::stderr(), "j4n: {n}");
     }
     let restart = world.front.restart_asked();
-    world.close();
+    world.close_as(if restart { j4n_core::runs::RESTART } else { j4n_tui::term::left_by() });
     j4n_connect::proc::end_captures(); // a question in flight ends with the process (not in `close`: tests hold many worlds)
     match done {
         Ok(Ok(())) if restart => guard::RESTART_CODE,

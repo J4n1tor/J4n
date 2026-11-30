@@ -125,6 +125,8 @@ pub fn run(setup: &Setup) -> i32 {
     let settings = j4n_core::setting::Settings::load(&tables).0;
     found.pick = Some(settings.word("lane.doer", "").to_string()).filter(|d| !d.is_empty());
     found.needs = needs(&tables, &settings, &found, connectors.all(), &setup.root);
+    // the runs on this project's Log as its last saved folds count them: the Log is not opened, as a J4n may have it open
+    found.ends = j4n_core::runs::Runs::saved(&setup.root.join(".j4n/folds")).unwrap_or_default();
     let report = j4n_core::doctor::report(&found);
     print!("{}", report.text());
     doers.iter().for_each(|d| d.shutdown());

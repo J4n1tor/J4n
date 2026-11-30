@@ -87,6 +87,7 @@ fn the_same_yes_three_times_becomes_a_proposal_that_writes_nothing_until_it_is_a
 
     // J4n is started again, and the change can still be taken back
     drop(op);
+    world.close();
     drop(world);
     let world = open(&d);
     assert!(world.notices.is_empty(), "the row it wrote is a row the Table reads: {:?}", world.notices);
@@ -168,6 +169,7 @@ fn a_min_conf_proposal_appears_when_the_barely_sure_answers_are_wrong_more_and_u
 
     // the point asks for more now, when J4n is started again; and undo puts the old value back
     drop(op);
+    world.close();
     drop(world);
     let world = open(&d);
     assert!(world.notices.is_empty(), "{:?}", world.notices);
@@ -229,6 +231,7 @@ fn a_pack_is_turned_on_and_off_by_a_proposal_and_one_that_adds_a_rule_asks_twice
         assert!(fs::read_to_string(&harness).unwrap().contains("noisy"));
         op.type_line(":pack on noisy");
         op.until("already", |s| s.contains("noisy is on already") || s.contains("proposed already"));
+        world.close();
     }
     // started again, both are on; the page of the first is there
     {
@@ -245,6 +248,7 @@ fn a_pack_is_turned_on_and_off_by_a_proposal_and_one_that_adds_a_rule_asks_twice
         op.type_line(":undo");
         op.until("taken back", |s| s.contains("took back 1 change(s)"));
         assert!(fs::read_to_string(&harness).unwrap().contains("widgets"), "the undo of the off is the row it was");
+        world.close();
     }
     let world = open(&d);
     let mut op = Operator::sit(&world);
@@ -265,8 +269,8 @@ fn file_has(d: &Dirs, file: &str, word: &str, yes: bool) {
 #[test]
 fn the_proposals_page_accepts_through_the_card_and_takes_back_with_a_key() {
     use j4n_tui::headless::{KeyCode, press};
-    // the page has its column titles, so the columns are as wide as the titles: the state of p5 is the second word of its row
-    let state = |s: &str, is: &str| s.lines().any(|l| l.split_whitespace().take(3).collect::<Vec<_>>().windows(2).any(|w| w == ["p5", is]));
+    // the page has its column titles, so the columns are as wide as the titles: the state of p6 is the second word of its row
+    let state = |s: &str, is: &str| s.lines().any(|l| l.split_whitespace().take(3).collect::<Vec<_>>().windows(2).any(|w| w == ["p6", is]));
     let d = Dirs::new("grow-page");
     let world = open(&d);
     let mut op = Operator::sit(&world);
@@ -277,10 +281,10 @@ fn the_proposals_page_accepts_through_the_card_and_takes_back_with_a_key() {
     assert!(state(&s, "open") && !state(&s, "accepted"), "{s}");
     // enter does the first thing the row offers: accept; it is risky, so a card asks first, and nothing is written until `y`
     op.press(vec![press(KeyCode::Enter)]);
-    op.until("the card", |s| s.contains("accept p5?") && s.contains("y yes · n no"));
+    op.until("the card", |s| s.contains("accept p6?") && s.contains("y yes · n no"));
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(held(&d, "gate.toml"), "", "the card is only asking");
-    // this one widens: the core arms it on a first `:accept` and applies it on a second, and the command of the key (`:accept p5 yes`) is both
+    // this one widens: the core arms it on a first `:accept` and applies it on a second, and the command of the key (`:accept p6 yes`) is both
     op.press(vec![press(KeyCode::Char('y'))]);
     file_has(&d, "gate.toml", "here-5ca1ab1e", true);
     let s = op.until("accepted", |s| state(s, "accepted"));

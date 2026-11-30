@@ -178,6 +178,13 @@ pub trait Place: Send + Sync {
         None
     }
 
+    /// The site of a task an earlier process prepared and never settled (it waited out a limit when that process left), taken back as
+    /// it is, behind the same walls: nothing it holds is made again or removed. An error, as by default, means the place cannot take
+    /// a task back, and the task is stopped as interrupted.
+    fn reopen(&self, _cx: &Prepare) -> Result<Site, Problem> {
+        Err(Problem::refused(self.id(), "this place cannot take a task back after a restart"))
+    }
+
     /// Look at the work a settled task left here, or bring it to the project's folder.
     fn take(&self, _task: &str, _how: Take) -> Result<Taken, Problem> {
         Err(Problem::refused(self.id(), "this place keeps no work"))
@@ -212,6 +219,11 @@ impl Place for Via {
 
     fn prepare(&self, cx: &Prepare) -> Result<Site, Problem> {
         Ok(Site { task: cx.task.to_string(), notes: Vec::new(), hold: None, reads: Vec::new(), ..self.site.clone() })
+    }
+
+    /// Nothing is made for a task that works where another did, so taking it back is preparing it again.
+    fn reopen(&self, cx: &Prepare) -> Result<Site, Problem> {
+        self.prepare(cx)
     }
 
     fn wrap(&self, _site: &Site, launch: Launch) -> Launch {
@@ -265,6 +277,25 @@ impl Place for Here {
 
     fn site_of(&self, task: &str) -> Option<Site> {
         Some(Site::new(task, &self.root))
+    }
+
+    /// The project's folder, with the checkpoint the task's start made when one is left; when none is, a new one notes the folder as it
+    /// is now, and the site says so (no question: the task was let go on already).
+    fn reopen(&self, cx: &Prepare) -> Result<Site, Problem> {
+        let mut site = Site::new(cx.task, cx.root);
+        if cx.spec.tune.mode == Mode::Write {
+            let cp = checkpoint::adopt(&self.home, &self.root, cx.task).or_else(|why| {
+                site.notes.push(format!("{why}: a rewind puts the folder back as it was at the restart"));
+                checkpoint::begin(&self.home, &self.root, cx.task, &self.cfg)
+            });
+            match cp {
+                Ok(cp) => {
+                    self.open.lock().unwrap_or_else(|e| e.into_inner()).insert(cx.task.to_string(), cp);
+                }
+                Err(why) => site.notes.push(format!("no checkpoint, so this task cannot be rewound: {why}")),
+            }
+        }
+        Ok(site)
     }
 
     fn settle(&self, site: &Site) -> Settled {

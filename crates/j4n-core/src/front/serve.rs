@@ -258,6 +258,30 @@ impl Serve {
         }
     }
 
+    /// Whether `up` leaves: the screen's own quit, or a line that is the `quit` command.
+    fn leaves(&self, up: &Up) -> bool {
+        match up {
+            Up::Quit => true,
+            Up::Intent { intent: Intent::Say { text, .. } } => self.front.phrases().parse(text.trim()).is_some_and(|c| c.name == "quit"),
+            _ => false,
+        }
+    }
+
+    /// The lines the screen sent while a line was being taken, when the way out passes them: none is taken, and each typed line is kept as
+    /// a row of the chat it was typed in, which the next start shows, so that no line is lost and none starts work by itself. A `:key`
+    /// line keeps its word only, as when it is taken.
+    fn unsaid(&self, held: std::collections::VecDeque<Up>) {
+        let chat = if self.branch.is_some() { &self.here } else { &self.thread };
+        for up in held {
+            let Up::Intent { intent: Intent::Say { text, .. } } = up else { continue };
+            let text = text.trim();
+            if !text.is_empty() {
+                let shown = if self.front.key_masked(text) { ":key …" } else { text };
+                self.front.note(chat, &format!("{shown} · not taken, as J4n was left before its turn; say it again to send it"), "warn");
+            }
+        }
+    }
+
     /// A plain line of the chat in hand, taken on a thread of its own: the core writes the line to the Log first and then spends what time it
     /// takes (Jev weighs or routes it, a task is made), and the server thread, which would else stand in that call, sends the row of the line
     /// at once. `None`: the line is not one of those (a lane's word, a branch chat's line, anything but a line), and is taken here.
@@ -1360,6 +1384,8 @@ impl Front {
                 match msg {
                     // the key of a pick row is what the line being taken waits for: it does not queue behind it
                     Msg::Up(Up::Intent { intent: Intent::Answer { ask, reply } }) if Front::is_hand_row(&ask) => out.push(serve.up(Up::Intent { intent: Intent::Answer { ask, reply } })),
+                    // nor does the way out: a line whose task's start never comes back would keep `:q` from being read for good
+                    Msg::Up(up) if taking && serve.leaves(&up) => return serve.unsaid(held),
                     Msg::Up(up) => held.push_back(up),
                     Msg::Said(said) => {
                         taking = false;
@@ -1371,7 +1397,7 @@ impl Front {
                         ticking.store(false, std::sync::atomic::Ordering::SeqCst);
                         out.push((serve.tick(), false));
                     }
-                    Msg::Closed => return,
+                    Msg::Closed => return serve.unsaid(held),
                 }
                 while !taking && let Some(up) = held.pop_front() {
                     match serve.say_job(&up) {
@@ -1393,7 +1419,7 @@ impl Front {
                         }
                     }
                     if quit {
-                        return;
+                        return serve.unsaid(held);
                     }
                 }
             }

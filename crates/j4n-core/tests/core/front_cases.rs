@@ -221,6 +221,17 @@ pub fn fx_trusting(doers: Vec<Arc<Scripted>>, pick: Option<&'static str>, cfg: i
     build(project, home, log, clock, doers, pick, &[], true, None, Vec::new(), false, j4n_core::cost::Plans::default(), cfg)
 }
 
+/// [`fx_trusting`] again, over the Log and the clock of `old`: the process was stopped and started, and nothing of the front's or the loop's memory is left.
+pub fn fx_trusting_again(old: &Fx, doers: Vec<Arc<Scripted>>, cfg: impl FnOnce(&mut Cfg)) -> Fx {
+    build(Scratch::new("proj"), Scratch::new("home"), old.rig.log.clone(), old.rig.clock.clone(), doers, None, &[], true, None, Vec::new(), false, j4n_core::cost::Plans::default(), cfg)
+}
+
+/// [`fx_trusting_again`] over the project and the home of `old`, as a restart of J4n has them: what the first run left there (a checkpoint)
+/// is there for the second.
+pub fn fx_trusting_again_in_place(old: &Fx, doers: Vec<Arc<Scripted>>, cfg: impl FnOnce(&mut Cfg)) -> Fx {
+    build(old.rig.project.again(), old.rig.home.again(), old.rig.log.clone(), old.rig.clock.clone(), doers, None, &[], true, None, Vec::new(), false, j4n_core::cost::Plans::default(), cfg)
+}
+
 /// [`fx_trusting_on`] in a run (`headless`): nobody is at the keyboard, the screen is only the settings.
 pub fn fx_trusting_headless(doers: Vec<Arc<Scripted>>, pick: Option<&'static str>, screen: j4n_core::front::screen::Screen, cfg: impl FnOnce(&mut Cfg)) -> Fx {
     let (project, home) = (Scratch::new("proj"), Scratch::new("home"));

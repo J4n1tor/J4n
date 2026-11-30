@@ -83,6 +83,8 @@ pub struct Facts {
     pub needs: Vec<NeedFact>,
     /// The rows of the operator's folders that name a pack, setting or kind this version removed: each is ignored, and said.
     pub gone: Vec<crate::retired::Said>,
+    /// The runs of J4n on this project's Log, and the ends the operator did not choose: said only when there was one.
+    pub ends: crate::runs::Ends,
 }
 
 /// One feature that is on and lacks what it needs.
@@ -193,6 +195,12 @@ pub fn report(f: &Facts) -> Report {
             row("default", "default doer", "bad", "none works".into(), &fix)
         }
     });
+    // a run with no end (killed, crashed) or ended by a signal: each was told once at the next start, and the doctor keeps the count
+    let e = f.ends;
+    if e.unclean + e.signal > 0 {
+        let what = format!("{} runs · {} ended without `:q` · {} by a signal or a closed terminal", e.runs, e.unclean, e.signal);
+        rows.push(row("ends", "runs", "warn", what, "the start after each said how it ended and which tasks it stopped; the Log has j4n.started and j4n.ended"));
+    }
     for n in &f.needs {
         rows.push(row("need", &format!("need {}", n.id), "warn", n.what.clone(), &n.fix));
     }

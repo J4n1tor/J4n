@@ -240,6 +240,13 @@ fn snapshot_path(dir: &Path, id: &str, version: u64) -> PathBuf {
     dir.join(format!("{}.v{version}.json", file_id(id)))
 }
 
+/// The state of fold `id` at `version` as its last snapshot under `dir` holds it, read without a host (another J4n may have the Log open):
+/// none when there is no snapshot of that fold and version, or it cannot be read.
+pub fn saved_state(dir: &Path, id: &str, version: u64) -> Option<Json> {
+    let snap: Snapshot = serde_json::from_slice(&fs::read(snapshot_path(dir, id, version)).ok()?).ok()?;
+    (snap.fold == id && snap.version == version).then_some(snap.state)
+}
+
 impl Host {
     fn note(&mut self, p: Problem) {
         if self.problems.len() < 100 {

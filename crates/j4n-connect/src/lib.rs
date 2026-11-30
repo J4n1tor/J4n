@@ -1,6 +1,6 @@
 //! Everything outside the core: the process runner, places, dialects, the session pool, builtin tools.
 //!
-//! - [`proc`]: a program as a child in a process group of its own.
+//! - [`proc`]: a program as a child in a process group of its own; [`groups`] writes the groups down, and stops those a killed J4n left.
 //! - [`pool`]: live children kept between turns, found by their session.
 //! - [`claude`]: Claude Code as a doer, dialect `claude-stream`.
 //! - [`manifest`]: the `[[connector]]` rows, and a doer made of each; [`template`] fills in their arguments.
@@ -23,6 +23,7 @@ pub mod connect;
 pub mod credits;
 pub mod effects;
 pub mod found;
+pub mod groups;
 pub mod hosts;
 pub mod httpjson;
 pub mod jsonmap;

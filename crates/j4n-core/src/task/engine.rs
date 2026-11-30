@@ -11,7 +11,7 @@
 //! Do not call [`Tasks`] from a doer's `start` or from a sink: both run where the answer would have to come from.
 
 use super::asks::{Asks, FULL, GATE, grant_in};
-use super::book::{Book, queued};
+use super::book::{Book, Row, queued};
 use super::context;
 use super::{Act, Changed, Ctl, HARD_FACTOR, HUMAN, Item, Limits, Mode, SessionRef, State, TaskSpec, Tune, Why, menu, micros};
 use crate::answer::chain::{Ledger, Note, Outcome, Spent, Walk, fallback, pair_json, walk};
@@ -154,7 +154,7 @@ enum Msg {
     /// A run said it failed, and the rules have had their say (they come first in the inbox): the task, the run, the words and
     /// the kind of failure. A task still running then fails.
     Failed(String, u32, String, Class),
-    /// The process is leaving: every open task stops as interrupted, and nothing new is begun after.
+    /// The process is leaving: every open task stops as interrupted (one that waits out a limit is let go of), and nothing new is begun after.
     Close(Sender<Result<(), Problem>>),
     Stop,
 }
@@ -195,6 +195,11 @@ struct Shared {
     settings: crate::setting::Live,
     /// The doers that run code and no model (`Doer::code`), by id.
     code: HashSet<String>,
+    /// The tasks the start found still open, left by a process that is gone, and stopped as interrupted.
+    stopped: Vec<String>,
+    /// The tasks the start found waiting out a limit and took back, with the end of the wait each had then: one whose wait was over
+    /// by then (`late`) waits for the operator's word, and nothing of it goes on by itself.
+    kept: Vec<(String, u64, bool)>,
 }
 
 impl Drop for Shared {
@@ -202,7 +207,7 @@ impl Drop for Shared {
         self.down.store(true, Ordering::SeqCst);
         let _ = self.tx.send(Msg::Stop);
         if let Some(handle) = self.join.lock().ok().and_then(|mut j| j.take()) {
-            let _ = handle.join();
+            crate::log::join_within(handle, crate::log::JOIN_WAIT);
         }
     }
 }
@@ -295,15 +300,45 @@ impl Tasks {
             missing: HashSet::new(),
             closing: false,
         };
+        let (mut stopped, mut kept) = (Vec::new(), Vec::new());
+        let now = engine.clock.now_ms();
+        // the rows go by their numbers, so a task comes before its parts: a part is taken back only with the task it is part of
         for row in book.open() {
+            if let State::Cooling { until_ms } = row.state {
+                let whole = row.spec.parent.as_ref().is_none_or(|p| kept.iter().any(|(k, _, _)| k == p));
+                // a wait that is over is asked about on its chat's card: only a chat's own turn has one
+                let late = until_ms <= now;
+                let asked = !late || (row.spec.parent.is_none() && row.spec.thread.is_some());
+                let why = if !whole {
+                    "the task it is part of was not waiting".to_string()
+                } else if !asked {
+                    "its wait is over, and no chat asks about it".to_string()
+                } else {
+                    match engine.take_back(&row, until_ms, late) {
+                        Ok(()) => {
+                            kept.push((row.id.clone(), until_ms, late));
+                            continue;
+                        }
+                        Err(why) => why,
+                    }
+                };
+                engine.put(&row.id, "task.stopped", Actor::Core, json!({ "why": Why::Interrupted }));
+                problems.push(Problem::warn(format!("task {}", row.id), format!("was waiting out a limit when J4n stopped, and cannot wait on ({why}); it is stopped as interrupted")));
+                stopped.push(row.id);
+                continue;
+            }
             engine.put(&row.id, "task.stopped", Actor::Core, json!({ "why": Why::Interrupted }));
             problems.push(Problem::warn(format!("task {}", row.id), "was running when J4n stopped; it is stopped as interrupted"));
+            stopped.push(row.id);
         }
         if let Some(p) = engine.failed.take() {
             return Err(p);
         }
         // the folds' attach read the Log and checked its chain: the loop follows from the head, with nothing read again
         cfg.log.follow(Box::new(Relay { to: tx.clone(), rules: cfg.rules.clone() }), cfg.log.head())?;
+        for (id, until_ms, late) in &kept {
+            engine.arm(id, *until_ms, *late);
+        }
         let down = Arc::new(AtomicBool::new(false));
         if cfg.rules.wants_flash() {
             listen_for_flashes(&cfg.log, &cfg.rules, tx.clone(), down.clone());
@@ -312,7 +347,7 @@ impl Tasks {
             .name("j4n-tasks".into())
             .spawn(move || engine.run(rx))
             .map_err(|e| refused("tasks", format!("cannot start the loop: {e}")))?;
-        let shared = Shared { tx, book, log: cfg.log, root: cfg.root, home: cfg.home, places, join: Mutex::new(Some(join)), down, plans, folds: cfg.folds, settings: live, code };
+        let shared = Shared { tx, book, log: cfg.log, root: cfg.root, home: cfg.home, places, join: Mutex::new(Some(join)), down, plans, folds: cfg.folds, settings: live, code, stopped, kept };
         Ok((Tasks(Arc::new(shared)), problems))
     }
 
@@ -385,7 +420,7 @@ impl Tasks {
     }
 
     /// The process is leaving: every task still open stops as interrupted, its streamed words kept and its run told to stop, while its
-    /// doer is still there to be told; after it, no task is started, carried on or answered by a rule. Called before the doers are shut
+    /// doer is still there to be told; one that waits out a limit is let go of as it is, for the next start to take back; after it, no task is started, carried on or answered by a rule. Called before the doers are shut
     /// down: a run its doer ends first stops as a failure of the doer, and its menu offers to try again instead of to carry on. A loop
     /// held up in a doer is waited for `wait` at most: then the doers are shut down as before, which frees it.
     pub fn close(&self, wait: Duration) -> Result<(), Problem> {
@@ -488,6 +523,24 @@ impl Tasks {
         &self.0.book
     }
 
+    /// The tasks the start stopped as interrupted: open in the Log, their process gone. Each also has its problem from [`Tasks::start`].
+    pub fn stopped_at_start(&self) -> &[String] {
+        &self.0.stopped
+    }
+
+    /// The tasks the start found waiting out a limit and took back: each goes on by itself when its wait ends, or, when it was over by
+    /// then, on the operator's word ([`Tasks::late`]).
+    pub fn kept_at_start(&self) -> Vec<String> {
+        self.0.kept.iter().map(|(id, _, _)| id.clone()).collect()
+    }
+
+    /// Whether `task` is one the start took back with its wait over, and it still waits for the operator's word: nothing makes a paid
+    /// turn of it hours late by itself. Once it went on, or waits out a limit again, it is not.
+    pub fn late(&self, task: &str) -> bool {
+        let row = self.0.book.get(task);
+        self.0.kept.iter().any(|(id, until, late)| *late && id == task && row.as_ref().is_some_and(|r| r.state == State::Cooling { until_ms: *until }))
+    }
+
     /// What the operator may do about the stop `task` is in.
     pub fn menu(&self, task: &str) -> Vec<Item> {
         let Some(row) = self.0.book.get(task) else { return Vec::new() };
@@ -580,6 +633,42 @@ struct Live {
     estimate: i64,
     /// Which of its shell lines are failed attempts.
     ran: super::ran::Ran,
+}
+
+impl Live {
+    /// A task's live part as it starts, or as a start takes it back: no run yet, its timers (`[wall, warn, cool]`) and its scratch folder.
+    #[allow(clippy::too_many_arguments)]
+    fn new(doer: Arc<dyn Doer>, doer_id: &str, caps: Caps, place: Arc<dyn Place>, site: crate::place::Site, session: Option<SessionRef>, [wall, warn, cool]: [Option<u64>; 3], tmp: Option<PathBuf>) -> Live {
+        Live {
+            epoch: 0,
+            run: None,
+            doer,
+            doer_id: doer_id.to_string(),
+            caps,
+            place,
+            site,
+            session,
+            tail: String::new(),
+            report: None,
+            not_run: None,
+            work: false,
+            wall,
+            warn,
+            ask: None,
+            window: None,
+            cool,
+            compacting: false,
+            then: None,
+            queued: Vec::new(),
+            windows: false,
+            active: String::new(),
+            model: String::new(),
+            held: false,
+            tmp,
+            estimate: 0,
+            ran: Default::default(),
+        }
+    }
 }
 
 struct Engine {
@@ -679,8 +768,34 @@ impl Engine {
                 }
             }
         }
-        for row in self.book.open() {
+        self.leave();
+    }
+
+    /// The process is leaving: every open task stops as interrupted, but one that waits out a limit, which is let go of as it is (with
+    /// a part of it that waits too), for the next start to take back. A part of a task that stops is stopped with it.
+    fn leave(&mut self) {
+        for row in self.book.open().into_iter().filter(|r| !matches!(r.state, State::Cooling { .. })) {
             self.stop(&row.id, Why::Interrupted, Actor::Core);
+        }
+        for row in self.book.open() {
+            self.let_go(&row.id);
+        }
+    }
+
+    /// Let go of a task that waits out a limit, and write nothing: its timers are cancelled and its scratch folder removed, and its place
+    /// keeps its site, unsettled, for the start that takes it back.
+    fn let_go(&mut self, id: &str) {
+        let Some(live) = self.live.remove(id) else { return };
+        self.ledgers.remove(id);
+        for t in live.wall.into_iter().chain(live.warn).chain(live.cool).chain(self.rstate.forget(id)) {
+            self.timers.cancel(t);
+        }
+        if let Some(t) = &live.tmp {
+            let _ = std::fs::remove_dir_all(t);
+            let _ = t.parent().map(std::fs::remove_dir);
+        }
+        if let Some(g) = self.asks.as_ref().and_then(|a| a.gate.as_ref()) {
+            g.forget_tmp(id);
         }
     }
 
@@ -712,9 +827,7 @@ impl Engine {
             Msg::Failed(id, epoch, message, class) => self.on_failed(&id, epoch, message, class),
             Msg::Close(reply) => {
                 self.closing = true;
-                for row in self.book.open() {
-                    self.stop(&row.id, Why::Interrupted, Actor::Core);
-                }
+                self.leave();
                 let _ = reply.send(Ok(()));
             }
             Msg::Stop => {}
@@ -892,38 +1005,7 @@ impl Engine {
         let resume = spec.resume.clone();
         let caps = catch_unwind(AssertUnwindSafe(|| doer.caps())).unwrap_or_default();
         let tmp = self.task_tmp(id, &site);
-        self.live.insert(
-            id.to_string(),
-            Live {
-                epoch: 0,
-                run: None,
-                doer: doer.clone(),
-                doer_id: spec.doer.clone(),
-                caps,
-                place,
-                site,
-                session: resume.clone(),
-                tail: String::new(),
-                report: None,
-                not_run: None,
-                work: false,
-                wall,
-                warn,
-                ask: None,
-                window: None,
-                cool: None,
-                compacting: false,
-                then: None,
-                queued: Vec::new(),
-                windows: false,
-                active: String::new(),
-                model: String::new(),
-                held: false,
-                tmp,
-                estimate: 0,
-                ran: Default::default(),
-            },
-        );
+        self.live.insert(id.to_string(), Live::new(doer.clone(), &spec.doer, caps, place, site, resume.clone(), [wall, warn, None], tmp));
         // a task started for what a held thread read from outside is tainted from its first action
         if let (Some(from), Some(gate)) = (spec.input.get("taint_from").and_then(Json::as_str), self.asks.as_ref().and_then(|a| a.gate.as_ref())) {
             gate.taint(id, from);
@@ -936,6 +1018,73 @@ impl Engine {
         match hold {
             Some(question) => self.hold(id, question),
             None => self.go(id),
+        }
+    }
+
+    /// Take back a task an earlier process left waiting out a limit (`row`, its wait ending at `until_ms`): its doer, its session and its
+    /// site as they were, behind the same walls, with what its run had read that is not the operator's. Its timers are set by
+    /// [`Engine::arm`], once the loop follows the Log. Why it cannot be taken back, when it cannot (the start then stops it as
+    /// interrupted, as before).
+    fn take_back(&mut self, row: &Row, until_ms: u64, late: bool) -> Result<(), String> {
+        let (id, spec) = (row.id.as_str(), &row.spec);
+        let doer = self.doers.get(&spec.doer).cloned().ok_or_else(|| format!("no doer called `{}`", spec.doer))?;
+        let caps = catch_unwind(AssertUnwindSafe(|| doer.caps())).unwrap_or_default();
+        let session = row.session.clone().filter(|_| caps.resume).ok_or("it has no session its doer can carry on in")?;
+        let place = self.place_for(&spec.place)?;
+        let site = match catch_unwind(AssertUnwindSafe(|| place.reopen(&Prepare { task: id, spec, root: &self.root }))) {
+            Ok(Ok(site)) => site,
+            Ok(Err(p)) => return Err(p.msg),
+            Err(_) => return Err("the place failed while taking it back".into()),
+        };
+        // what the run had read from outside holds it after the restart as before; a row that does not say is held as having read it
+        if let Some(gate) = self.asks.as_ref().and_then(|a| a.gate.clone()) {
+            let from = spec.input.get("taint_from").and_then(Json::as_str).map(str::to_string);
+            let read = match (row.cool_taint.as_deref(), from) {
+                (Some(t), _) if !t.is_empty() => Some(t.to_string()),
+                (Some(_), from) => from,
+                (None, from) => Some(from.unwrap_or_else(|| "a run of an earlier J4n that did not say what it read".into())),
+            };
+            if let Some(read) = read {
+                gate.taint(id, &read);
+            }
+        }
+        let tmp = self.task_tmp(id, &site);
+        let notes = site.notes.clone();
+        self.live.insert(id.to_string(), Live::new(doer, &spec.doer, caps, place, site, Some(session), [None, None, None], tmp));
+        for n in notes {
+            self.put(id, "run.notice", Actor::Core, json!({ "text": n }));
+        }
+        let now = self.clock.now_ms();
+        let text = if late {
+            format!("J4n started again after its wait was over ({} ago): it does not go on by itself", crate::fmt::duration(now.saturating_sub(until_ms)))
+        } else {
+            format!("J4n started again: it waits on, and goes on by itself in {}", crate::fmt::duration(until_ms.saturating_sub(now)))
+        };
+        self.put(id, "run.notice", Actor::Core, json!({ "text": text }));
+        Ok(())
+    }
+
+    /// The timers of a task the start took back, set once the loop follows the Log (one that fires at once is not written below where
+    /// it follows from): its wall, counted from its first start, and the end of its wait, unless the wait was over (`late`): then nothing
+    /// of it goes on until the operator says so. A timer that cannot be set stops it, saying why.
+    fn arm(&mut self, id: &str, until_ms: u64, late: bool) {
+        let Some(row) = self.book.get(id) else { return };
+        let now = self.clock.now_ms();
+        let wall = row.spec.limits.wall_ms.map(|ms| self.timers.after(ms.saturating_sub(now.saturating_sub(row.started_ms.unwrap_or(now))), Timer::new(WALL).task(id)));
+        let cool = (!late).then(|| self.timers.after(until_ms.saturating_sub(now), Timer::new(COOL).task(id)));
+        match (wall.transpose(), cool.transpose()) {
+            (Ok(wall), Ok(cool)) => {
+                if let Some(live) = self.live.get_mut(id) {
+                    (live.wall, live.cool) = (wall, cool);
+                }
+            }
+            (w, c) => {
+                for t in [w.as_ref().ok().copied().flatten(), c.as_ref().ok().copied().flatten()].into_iter().flatten() {
+                    self.timers.cancel(t);
+                }
+                let why = w.err().or(c.err()).map(|p| p.msg).unwrap_or_default();
+                self.stop(id, Why::Failed { message: format!("it could not wait on after the restart: {why}") }, Actor::Core);
+            }
         }
     }
 
@@ -1134,6 +1283,11 @@ impl Engine {
                 let live = self.live.get_mut(id).ok_or_else(|| refused(id, "it is not running"))?;
                 if let Some(t) = live.cool.take() {
                     self.timers.cancel(t);
+                }
+                // the login it waits for is open again: it goes on now in its own session, as when its wait ends
+                if account == row.spec.account {
+                    self.restart(id, Some(CONTINUE.into()), by, "task.resumed", json!({ "cooled": true, "why": why }))?;
+                    return self.guard();
                 }
                 let from = row.spec.account.clone();
                 live.session = None;
@@ -1896,7 +2050,9 @@ impl Engine {
         live.cool = Some(timer);
         self.boundary(id);
         let until_ms = self.clock.now_ms().saturating_add(ms);
-        self.put(id, "task.cooling", by, json!({ "until_ms": until_ms, "ms": ms, "why": why }));
+        // what the run had read that is not the operator's is written, so a start that takes the task back holds it as this one did
+        let tainted = self.asks.as_ref().and_then(|a| a.gate.as_ref()).and_then(|g| g.tainted(id)).unwrap_or_default();
+        self.put(id, "task.cooling", by, json!({ "until_ms": until_ms, "ms": ms, "why": why, "tainted": tainted }));
         self.guard()
     }
 

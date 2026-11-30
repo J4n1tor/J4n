@@ -54,7 +54,7 @@ fn a_piped_run_whose_own_login_is_limited_goes_on_as_the_account() {
 }
 
 /// The only task of a chat on a screen waits out a limit, and no other login is open. A line is held on a card, not refused; `:restart`
-/// runs and says it stops the task that waits, and `:account use` runs; no row tells the operator the task is still going.
+/// runs and says it keeps the task that waits, and `:account use` runs; no row tells the operator the task is still going.
 #[test]
 fn a_chat_that_cools_takes_its_lines_its_account_commands_and_the_restart() {
     use j4n::cli::{Approval, Opts};
@@ -77,7 +77,7 @@ fn a_chat_that_cools_takes_its_lines_its_account_commands_and_the_restart() {
     let events = log_events(&d);
     let busy: Vec<&serde_json::Value> = events.iter().filter(|e| e["kind"] == "chat.note" && e["data"]["text"].as_str().is_some_and(|t| t.contains("still going"))).collect();
     assert!(busy.is_empty(), "{busy:?}");
-    let stops = format!("the restart stops {task}, which waits out a limit");
+    let stops = format!("the restart keeps {task}, which waits out a limit");
     assert!(events.iter().any(|e| e["kind"] == "chat.note" && e["data"]["text"].as_str().is_some_and(|t| t.contains(&stops))), "{:?}", kinds(&events));
     world.close();
 }

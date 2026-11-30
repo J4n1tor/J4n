@@ -217,6 +217,24 @@ struct Shared {
     _lock: File,
 }
 
+/// How long the last handle of the Log, or of the loop, waits for its thread as the process leaves: a thread held for good (a sink, a
+/// doer's start that never comes back) does not hold the exit with it.
+pub(crate) const JOIN_WAIT: Duration = Duration::from_secs(3);
+
+/// Join `handle` if it ends within `wait`, else let it go on as it is. Never waits for the thread it is called on.
+pub(crate) fn join_within(handle: JoinHandle<()>, wait: Duration) {
+    if handle.thread().id() == std::thread::current().id() {
+        return;
+    }
+    let end = Instant::now() + wait;
+    while !handle.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
 impl Drop for Shared {
     fn drop(&mut self) {
         if !ON_WRITER.get() {
@@ -226,7 +244,7 @@ impl Drop for Shared {
         if let Some(handle) = self.join.lock().ok().and_then(|mut j| j.take())
             && !ON_WRITER.get()
         {
-            let _ = handle.join();
+            join_within(handle, JOIN_WAIT);
         }
     }
 }

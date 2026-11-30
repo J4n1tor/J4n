@@ -130,6 +130,17 @@ fn ended_by(sig: i32) {
     }
 }
 
+/// How the screen was left, in the word of the Log's `j4n.ended`: `term` for a SIGTERM, `hup` for a SIGHUP, `gone` for a terminal that went
+/// away with no signal (one ignored at the start), else `quit`, the operator's own way out.
+pub fn left_by() -> &'static str {
+    match LEAVE.load(Ordering::SeqCst) {
+        SIGTERM => "term",
+        SIGHUP => "hup",
+        _ if hung_up() => "gone",
+        _ => "quit",
+    }
+}
+
 /// Whether the screen is to end because its terminal is gone or a signal asked: a write that failed then is the way out, not a fault.
 fn leaving() -> bool {
     LEAVE.load(Ordering::SeqCst) != 0 || hung_up()

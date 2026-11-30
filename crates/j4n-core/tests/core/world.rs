@@ -6,8 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A directory under the run's temporary directory, removed when dropped.
-pub struct Scratch(PathBuf);
+/// A directory under the run's temporary directory, removed when dropped by the one that made it.
+pub struct Scratch(PathBuf, bool);
 
 impl Scratch {
     pub fn new(tag: &str) -> Scratch {
@@ -19,7 +19,12 @@ impl Scratch {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
+        Scratch(dir, true)
+    }
+
+    /// The same directory, which this one does not remove: a second run over the folders of a first, as a restart has them.
+    pub fn again(&self) -> Scratch {
+        Scratch(self.0.clone(), false)
     }
 
     pub fn path(&self) -> &Path {
@@ -47,7 +52,9 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if self.1 {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 }
 

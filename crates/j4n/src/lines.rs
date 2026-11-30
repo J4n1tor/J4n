@@ -259,7 +259,7 @@ fn follow(world: &World, sub: &Sub, chat: &mut Chat, thread: &str, mut task: Str
                 return Followed::Wall(status);
             }
             // what a rule started beside it (a check run where the work was done) is part of the run: it is waited for
-            while front.tasks().book().open().iter().any(|r| matches!(r.state, State::Queued | State::Running | State::Cooling { .. })) {
+            while busy(front) {
                 std::thread::sleep(Duration::from_millis(100));
                 progress(sub, chat, thread, err);
             }
@@ -289,12 +289,29 @@ fn chats_at_work(world: &World, sub: &Sub, chat: &mut Chat, thread: &str, err: &
     if !front.main_works() {
         return None;
     }
-    let busy = || front.tasks().book().open().iter().any(|r| matches!(r.state, State::Queued | State::Running | State::Cooling { .. }));
-    while busy() && !out_of_time(world) {
+    while busy(front) && !out_of_time(world) {
         std::thread::sleep(Duration::from_millis(100));
         progress(sub, chat, thread, err);
     }
     plan_next(front, thread)
+}
+
+/// Whether a task of this run is still at work: one that waits out a limit an earlier process left, and the start took back, is not this
+/// run's to wait for while it waits (for hours, or for the operator's word); once it went on, it is waited for, so the end of the run does
+/// not stop a paid turn half way.
+fn busy(front: &j4n_core::front::Front) -> bool {
+    let kept = front.tasks().kept_at_start();
+    front.tasks().book().open().iter().any(|r| match r.state {
+        State::Cooling { .. } => !kept.contains(&r.id),
+        State::Queued | State::Running => true,
+        _ => false,
+    })
+}
+
+/// The next open task of this run: none of those the start took back waiting out a limit.
+fn open_of_run(front: &j4n_core::front::Front) -> Option<String> {
+    let kept = front.tasks().kept_at_start();
+    front.tasks().book().open().into_iter().map(|r| r.id).find(|id| !kept.contains(id))
 }
 
 /// The task the plan of the thread started next, if it started one: the plan takes what its turns came to and starts what is ready,
@@ -309,8 +326,8 @@ fn plan_next(front: &j4n_core::front::Front, thread: &str) -> Option<String> {
         if front.log().head() != head {
             let _ = front.tasks().answered();
         }
-        if let Some(r) = front.tasks().book().open().into_iter().next() {
-            return Some(r.id);
+        if let Some(id) = open_of_run(front) {
+            return Some(id);
         }
         if front.log().head() == head {
             break;
@@ -318,7 +335,7 @@ fn plan_next(front: &j4n_core::front::Front, thread: &str) -> Option<String> {
     }
     // a judge or a decider asked off the thread answers before the run ends (or the hold is out), and what a reflex started goes on
     front.judges_wait();
-    front.tasks().book().open().into_iter().next().map(|r| r.id)
+    open_of_run(front)
 }
 
 /// A run whose goal was never worked on is no success. 1 (with the reason on stderr) when a planning turn gave no plan, or the

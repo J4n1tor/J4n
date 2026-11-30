@@ -115,6 +115,7 @@ fn a_script_agent_that_nobody_wrote_a_manifest_for_is_connected_through_the_flow
 
     // J4n is started again: the program is a doer, and it answers
     drop(op);
+    world.close();
     drop(world);
     let world = open(&d);
     assert!(world.notices.is_empty(), "the row it wrote is a row the Table reads: {:?}", world.notices);
@@ -170,6 +171,7 @@ fn a_terminal_command_is_connected_through_the_same_flow_as_a_tool_and_is_asked_
     let file = held(&d, "connectors/lister.toml");
     assert!(file.contains("is = \"tool\"") && file.contains("found: plum") && file.contains("risk = \"read\""), "{file}");
     drop(op);
+    world.close();
     drop(world);
     let world = open(&d);
     assert!(world.notices.is_empty(), "{:?}", world.notices);
@@ -265,6 +267,7 @@ fn an_mcp_server_is_connected_through_the_flow_with_its_tools_pinned_by_the_same
     let file = held(&d, "connectors/notes.toml");
     assert!(file.contains("dialect = \"mcp\"") && file.contains("pins = ") && file.contains("get_note") && file.contains("add_note"), "the server and the hash of each tool it offered are written together: {file}");
     drop(op);
+    world.close();
     drop(world);
 
     // a model that is given the server calls one of its tools; the unpinned world would have offered none

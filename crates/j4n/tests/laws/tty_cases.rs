@@ -374,6 +374,23 @@ enum Leave {
     Quit,
     /// J4n started with SIGHUP ignored (a `nohup` before it): a SIGHUP is sent, and the screen goes on until `:q`.
     IgnoredHup,
+    /// A SIGKILL, as the OOM daemon or `kill -9` ends a process: nothing runs, no way out is taken.
+    Kill,
+    /// The operator types `:q` while the start of a task never comes back: the `test` doer's turn ends with work left, the loop carries
+    /// it on by itself, and the checkpoint's `git` before that work does not answer, so the loop of the tasks is held in it and nothing
+    /// the doers' shutdown does frees it. The screen is not held: the start is the loop's own, not a line's.
+    QuitHeld,
+    /// The operator types `:q` while the start of the task of the line typed just before never comes back: the checkpoint's `git` before
+    /// its first turn does not answer, so the line is still being taken when `:q` comes.
+    QuitHeldLine,
+    /// As [`Leave::QuitHeldLine`], with one more line typed after the held one and before `:q`: [`BEHIND`].
+    QuitHeldLines,
+    /// The operator types `:q` while the line typed just before is still being taken, its task's start slow but not held: the
+    /// checkpoint's `git` answers after half a second.
+    QuitSlowLine,
+    /// A SIGTERM while the loop of the tasks is held in the start of a carry-on it made by itself, as [`Leave::QuitHeld`]: the way out
+    /// waits its second for the loop and no longer, so the held task is not stopped by it.
+    TermHeld,
 }
 
 /// What a screen left mid-turn came to.
@@ -408,8 +425,36 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
     }
     let (recording, pids, wrapper) = (d.dir.join("bin/half.jsonl"), d.dir.join("bin/pids"), d.dir.join("bin/claude-here"));
     fs::write(&recording, frames).unwrap();
-    fs::write(&wrapper, format!("#!/bin/sh\necho $$ >> '{}'\nFAKE_FIXTURE='{}' exec '{}' \"$@\"\n", pids.display(), recording.display(), player.display())).unwrap();
+    // a doer that outlives the end of its input, with a tool of its own in its group, as a CLI with a command still running is
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho $$ >> '{p}'\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! >> '{p}'\nFAKE_FIXTURE='{}' '{}' \"$@\"\nwait\n", recording.display(), player.display(), p = pids.display()),
+    )
+    .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    let held = d.dir.join("bin/held");
+    let held_up = matches!(how, Leave::QuitHeld | Leave::QuitHeldLine | Leave::QuitHeldLines | Leave::QuitSlowLine | Leave::TermHeld);
+    if held_up {
+        // the project is a repository, and the `git` J4n finds first is a stand-in that runs the real one, but for one `stash` (the
+        // checkpoint of the line's task, or the second: that of the carry-on), which it never answers, its pid written down so the test
+        // ends it if it outlives the screen
+        let (nth, hold) = match how {
+            Leave::QuitHeld | Leave::TermHeld => (2, "exec sleep 60"),
+            Leave::QuitSlowLine => (1, "sleep 0.5"),
+            _ => (1, "exec sleep 60"),
+        };
+        let real = std::env::split_paths(&path).map(|p| p.join("git")).find(|p| p.is_file()).expect("git is on the PATH");
+        assert!(Command::new(&real).args(["init", "-q"]).current_dir(d.project()).status().unwrap().success(), "git init");
+        let stand_in = d.dir.join("held-git");
+        fs::create_dir_all(&stand_in).unwrap();
+        let (seen, real) = (stand_in.join("stashes"), real.display());
+        let script = format!("#!/bin/sh\ncase \" $* \" in *\" stash \"*) echo >> '{s}'; [ $(wc -l < '{s}') -ge {nth} ] && echo $$ >> '{h}' && {hold} ;; esac\nexec '{real}' \"$@\"\n", s = seen.display(), h = held.display());
+        fs::write(stand_in.join("git"), script).unwrap();
+        fs::set_permissions(stand_in.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+        path = std::env::join_paths(std::iter::once(stand_in).chain(std::env::split_paths(&path))).unwrap();
+    }
+    let held_pids = || fs::read_to_string(&held).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect::<Vec<i32>>();
     // the job the shell runs: a script that keeps J4n's exit status, with J4n under it, its own pid written down; the script only
     // catches SIGHUP (an ignore would pass on to J4n), so that it lives to write the status
     let (job, job_pid, job_status) = (d.dir.join("bin/run-j4n"), d.dir.join("bin/j4n-pid"), d.dir.join("bin/j4n-status"));
@@ -441,12 +486,12 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
         c
     } else {
         let mut c = Command::new(env!("CARGO_BIN_EXE_j4n"));
-        c.args(["--doer", "claude", "--model", "haiku"]);
+        c.args(if held_up { &["--doer", "test"][..] } else { &["--doer", "claude", "--model", "haiku"] });
         c
     };
     cmd.current_dir(d.project())
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PATH", &path)
         .env("HOME", d.home())
         .env("J4N_HOME", d.j4n_home())
         .env("J4N_CLAUDE", &wrapper)
@@ -498,8 +543,19 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
         master.write_all(format!("'{}'\r", job.display()).as_bytes()).unwrap();
     }
     read_until(&mut master, "the first frame", &|s, _| String::from_utf8_lossy(s).contains("Chat"));
-    master.write_all(b"say it\r").unwrap();
-    read_until(&mut master, "the streamed words", &|_, vt| vt.text().contains(HALF[1].trim_end_matches('.')));
+    master.write_all(match how {
+        Leave::QuitHeld | Leave::TermHeld => b"say the first part; todo 1\r",
+        Leave::QuitHeldLine | Leave::QuitHeldLines | Leave::QuitSlowLine => b"say hi\r",
+        _ => b"say it\r",
+    })
+    .unwrap();
+    if held_up {
+        read_until(&mut master, "the start held up in the checkpoint's git", &|_, _| !held_pids().is_empty());
+    } else {
+        read_until(&mut master, "the streamed words", &|_, vt| vt.text().contains(HALF[1].trim_end_matches('.')));
+    }
+    // the stand-in git is this test's to end, whatever the case finds
+    let _held: Vec<Ended> = held_pids().into_iter().filter(|_| how != Leave::QuitSlowLine).map(Ended).collect();
     let pid = if shell { fs::read_to_string(&job_pid).ok().and_then(|t| t.trim().parse().ok()).expect("the job wrote J4n's pid") } else { child.0.id() as i32 };
     let _j4n = Ended(pid);
     let mut at = Instant::now();
@@ -512,10 +568,10 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
             // SAFETY: one syscall that takes two integers, to a child of this test.
             unsafe { kill(pid, 1) };
         }
-        Leave::Term | Leave::TermTwice | Leave::Quit | Leave::IgnoredHup => {
-            if how != Leave::Quit && how != Leave::IgnoredHup {
+        Leave::Term | Leave::TermTwice | Leave::TermHeld | Leave::Quit | Leave::QuitHeld | Leave::QuitHeldLine | Leave::QuitHeldLines | Leave::QuitSlowLine | Leave::IgnoredHup | Leave::Kill => {
+            if !matches!(how, Leave::Quit | Leave::QuitHeld | Leave::QuitHeldLine | Leave::QuitHeldLines | Leave::QuitSlowLine | Leave::IgnoredHup) {
                 // SAFETY: one syscall that takes two integers, to a child of this test.
-                unsafe { kill(pid, 15) };
+                unsafe { kill(pid, if how == Leave::Kill { 9 } else { 15 }) };
                 if how == Leave::TermTwice {
                     // a moment after the first, so that the two are not taken as one
                     thread::sleep(Duration::from_millis(20));
@@ -529,6 +585,9 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
                     thread::sleep(Duration::from_millis(500));
                     assert!(child.0.try_wait().unwrap().is_none(), "a SIGHUP ignored when J4n started ended the screen");
                     at = Instant::now();
+                }
+                if how == Leave::QuitHeldLines {
+                    master.write_all(format!("{BEHIND}\r").as_bytes()).unwrap();
                 }
                 master.write_all(b":q\r").unwrap();
             }
@@ -544,12 +603,16 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
         let n: i32 = fs::read_to_string(&job_status).ok()?.trim().parse().ok()?;
         Some(if n > 128 { std::process::ExitStatus::from_raw(n - 128) } else { std::process::ExitStatus::from_raw(n << 8) })
     };
-    let end = Instant::now() + crate::support::PATIENCE;
+    // a screen held up is not waited for as long as a slow machine is
+    let end = Instant::now() + if held_up { Duration::from_secs(20) } else { crate::support::PATIENCE };
     let status = loop {
         if let Some(status) = if shell { by_job() } else { child.0.try_wait().unwrap() } {
             break status;
         }
-        assert!(Instant::now() < end, "the screen is still running {:?} after it was left", how);
+        if Instant::now() >= end {
+            let tail: Vec<String> = crate::run_cases::log_events(&d).iter().rev().take(6).map(|e| format!("{} {}", e["seq"], e["kind"])).collect();
+            panic!("the screen is still running {how:?} after it was left; the Log ends {tail:?}");
+        }
         thread::sleep(Duration::from_millis(5));
     };
     let ms = at.elapsed().as_millis();
@@ -633,11 +696,310 @@ fn a_quit_mid_turn_stops_the_turn_as_interrupted_not_failed() {
     ends_clean(Leave::Quit, &l);
 }
 
+/// `:q` while the start of a task holds up (the checkpoint's `git` never answers, and shutting the doers down does not free it), as `how`
+/// says: the way out waits its second for the loop to stop the tasks, and no longer, and the exit waits for nothing the start holds. It
+/// exits with 0; what was written before is in the Log, which the next start opens with nothing to repair; that start stops the held task
+/// as interrupted and, as after any `:q`, says nothing of the run before.
+fn quit_while_held(tag: &str, how: Leave) {
+    use std::os::unix::process::ExitStatusExt;
+    let (l, told, events) = told_after(tag, how);
+    eprintln!("{how:?}: exit {:?} {} ms after :q; told {told:?}", l.status, l.ms);
+    assert_eq!((l.status.signal(), l.status.code()), (None, Some(0)), "{how:?}: the screen must exit by itself, with 0");
+    assert!(l.ms < 4_000, "{how:?}: the exit took {} ms", l.ms);
+    assert!(l.events.iter().any(|e| e["kind"] == "chat.say"), "{how:?}: the line typed before the exit is in the Log");
+    assert!(l.events.iter().any(|e| e["kind"] == "j4n.ended"), "{how:?}: the way out wrote the end of the run");
+    assert!(told.is_empty(), "{how:?}: a :q is told by nothing, held up or not: {told:?}");
+    assert!(!events.iter().any(|e| e["kind"] == "log.repaired"), "{how:?}: the next start found nothing to repair");
+    let begun = |e: &serde_json::Value| l.events.iter().any(|o| o["seq"] == e["seq"]);
+    let stops: Vec<&serde_json::Value> = events.iter().filter(|e| e["kind"] == "task.stopped" && !begun(e)).collect();
+    assert_eq!(stops.len(), 1, "{how:?}: the next start stops the held task, and only it: {stops:?}");
+    assert_eq!(stops[0]["data"]["why"]["kind"], "interrupted", "{how:?}: {:?}", stops[0]);
+}
+
+/// `:q` while the loop of the tasks is held in the start of a carry-on it made by itself.
+#[test]
+fn a_quit_while_the_loop_is_held_in_the_start_of_a_task_still_exits_with_0() {
+    quit_while_held("tty-quit-held", Leave::QuitHeld);
+}
+
+/// `:q` while the line typed before it is still being taken, its task's start held up: the screen does not wait for the line to be
+/// taken before it reads the way out.
+#[test]
+fn a_quit_while_the_start_of_the_line_before_it_holds_up_still_exits_with_0() {
+    quit_while_held("tty-quit-held-line", Leave::QuitHeldLine);
+}
+
+/// `:q` while the line typed before it is still being taken, its task's start only slow: the way out does not wait for it, and the line
+/// that goes on being taken beside the way out writes nothing after the end of the run. No task fails, the next start finds nothing to
+/// repair and says nothing, and nothing it stops was left running.
+#[test]
+fn a_quit_while_the_line_before_it_is_still_being_taken_ends_the_run_clean() {
+    use std::os::unix::process::ExitStatusExt;
+    let how = Leave::QuitSlowLine;
+    let (l, told, events) = told_after("tty-quit-slow-line", how);
+    let kinds: Vec<String> = l.events.iter().map(|e| format!("{} {}", e["seq"], e["kind"])).collect();
+    eprintln!("{how:?}: exit {:?} {} ms after :q; told {told:?}; the run wrote {kinds:?}", l.status, l.ms);
+    assert_eq!((l.status.signal(), l.status.code()), (None, Some(0)), "the screen must exit by itself, with 0");
+    assert!(l.ms < 4_000, "the exit took {} ms", l.ms);
+    assert_eq!(l.events.last().map(|e| e["kind"].clone()), Some(serde_json::json!("j4n.ended")), "the end of the run is its last event: {kinds:?}");
+    assert!(l.events.iter().all(|e| !(e["kind"] == "task.stopped" && e["data"]["why"]["kind"] == "failed")), "no task fails: {kinds:?}");
+    assert!(told.is_empty(), "a :q is told by nothing: {told:?}");
+    assert!(!events.iter().any(|e| e["kind"] == "log.repaired"), "the next start found nothing to repair");
+}
+
+/// The line typed behind a line still being taken, and before `:q`.
+const BEHIND: &str = "say the words behind";
+
+/// A line typed after a line still being taken and before `:q` is not taken by the way out that passes it, and it is not lost: the
+/// next start shows it in its chat, and it starts no work by itself.
+#[test]
+fn a_line_typed_behind_a_line_being_taken_and_before_a_quit_is_shown_by_the_next_start() {
+    use std::os::unix::process::ExitStatusExt;
+    let (d, l) = left_mid_turn("tty-quit-held-lines", Leave::QuitHeldLines);
+    assert_eq!((l.status.signal(), l.status.code()), (None, Some(0)), "the screen must exit by itself, with 0");
+    let count = |events: &[serde_json::Value], kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    let (queued, started) = (count(&l.events, "task.queued"), count(&l.events, "task.started"));
+    let _ = (fs::remove_file(d.dir.join("resize")), fs::remove_file(d.dir.join("pid")));
+    let mut t = Tty::start(&d);
+    t.until_screen("the line typed behind the held one", |s| s.contains(BEHIND));
+    t.send(b":q\r");
+    let end = Instant::now() + crate::support::PATIENCE;
+    while t.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the screen did not leave on :q; it is\n{}", t.screen());
+        thread::sleep(Duration::from_millis(10));
+    }
+    let events = crate::run_cases::log_events(&d);
+    let kept: Vec<&str> = events.iter().filter(|e| e["kind"] == "chat.note").filter_map(|e| e["data"]["text"].as_str()).filter(|t| t.contains(BEHIND)).collect();
+    eprintln!("the line behind is kept as {kept:?}");
+    assert_eq!(kept.len(), 1, "one row keeps the line: {kept:?}");
+    assert!(!events.iter().any(|e| e["kind"] == "chat.say" && e["data"]["text"] == BEHIND), "the line behind was never taken, and the start does not take it");
+    assert_eq!((count(&events, "task.queued"), count(&events, "task.started")), (queued, started), "the next start began no work of its own");
+}
+
 /// A SIGHUP that was ignored when J4n started (`nohup j4n`) stays ignored: the screen goes on, and its own `:q` ends it as always.
 #[test]
 fn a_sighup_ignored_at_start_stays_ignored() {
     let (_d, l) = left_mid_turn("tty-nohup", Leave::IgnoredHup);
     ends_clean(Leave::IgnoredHup, &l);
+}
+
+/// The rows of the chat that tell how the run before a start ended.
+fn last_run_notes(d: &Dirs) -> Vec<String> {
+    let events = crate::run_cases::log_events(d);
+    events.iter().filter(|e| e["kind"] == "chat.note").filter_map(|e| e["data"]["text"].as_str()).filter(|t| t.contains("the last run of J4n")).map(String::from).collect()
+}
+
+/// The screen started again on the project of `d` and left with `:q` once its first frame is drawn (the line typed before the core comes
+/// is kept and read when it does): the start has written all it writes before the screen ends.
+fn start_and_quit(d: &Dirs) {
+    // the start before left its fifo and the pid it wrote
+    let _ = (fs::remove_file(d.dir.join("resize")), fs::remove_file(d.dir.join("pid")));
+    let mut t = Tty::start(d);
+    t.until_screen("the first frame", |s| s.contains("Chat"));
+    t.send(b":q\r");
+    let end = Instant::now() + crate::support::PATIENCE;
+    while t.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the screen did not leave on :q; it is\n{}", t.screen());
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A run left mid-turn as `how` says, then two starts, each left with `:q`: what the chat was told of the last run after the first start,
+/// and the Log after the second (which must have said nothing more).
+fn told_after(tag: &str, how: Leave) -> (Left, Vec<String>, Vec<serde_json::Value>) {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let (d, l) = left_mid_turn(tag, how);
+    assert!(how != Leave::Kill || !l.doers_left.is_empty(), "the stand-in doer outlives a J4n that is killed, so the next start has a group to stop");
+    start_and_quit(&d);
+    // a doer program a killed J4n could not end is stopped by the next start, which says so in one row
+    let reaped: Vec<String> = crate::run_cases::log_events(&d).iter().filter(|e| e["kind"] == "chat.note").filter_map(|e| e["data"]["text"].as_str()).filter(|t| t.contains("did not end by `:q` left")).map(String::from).collect();
+    eprintln!("{how:?}: doers left {:?}, the start said {reaped:?}", l.doers_left);
+    let end = Instant::now() + Duration::from_secs(5);
+    while l.doers_left.iter().any(|p| Tty::alive(*p)) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let running: Vec<i32> = l.doers_left.iter().copied().filter(|p| Tty::alive(*p)).collect();
+    for p in &running {
+        // SAFETY: one syscall that takes two integers, to a program this test started through J4n.
+        unsafe { kill(*p, 9) };
+    }
+    assert!(running.is_empty(), "{how:?}: the next start left the doer programs of the run before running: {running:?}");
+    assert_eq!(reaped.len(), usize::from(!l.doers_left.is_empty()), "{how:?}: one row when a doer was left: {reaped:?}");
+    let told = last_run_notes(&d);
+    start_and_quit(&d);
+    assert_eq!(last_run_notes(&d), told, "{how:?}: a start after a start that ended with :q says nothing of the run before");
+    (l, told, crate::run_cases::log_events(&d))
+}
+
+/// The task the run left mid-turn was working: the newest one started.
+fn mid_turn_task(l: &Left) -> String {
+    l.events.iter().rev().find(|e| e["kind"] == "task.started").and_then(|e| e["task"].as_str()).expect("a task was started").to_string()
+}
+
+/// A SIGKILL mid-turn takes no way out: the next start says once that the last run ended without `:q` and names the turn it stopped, in
+/// one row and not a row for the run and one for each task; the start after says nothing.
+#[test]
+fn a_kill_mid_turn_is_told_once_by_the_next_start_with_the_turn_it_stopped() {
+    let (l, told, events) = told_after("tty-kill-told", Leave::Kill);
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(l.status.signal(), Some(9), "the run was killed");
+    let task = mid_turn_task(&l);
+    eprintln!("told after a kill: {told:?}");
+    assert_eq!(told.len(), 1, "one row: {told:?}");
+    assert!(told[0].contains("ended without `:q`") && told[0].contains(&task), "{told:?}");
+    let alone = events.iter().filter(|e| e["kind"] == "chat.note").filter_map(|e| e["data"]["text"].as_str()).filter(|t| t.contains("was running when J4n stopped")).count();
+    assert_eq!(alone, 0, "the stopped turn is named in the row of the run, not in one of its own");
+    let count = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    assert_eq!((count("j4n.started"), count("j4n.ended")), (3, 2), "three runs, the killed one with no end");
+}
+
+/// A SIGTERM mid-turn takes the clean way out, and its turn stops as interrupted at the exit; the next start still says once that the
+/// last run was ended by the signal and not by `:q`, with the turn its way out stopped.
+#[test]
+fn a_sigterm_mid_turn_is_told_once_by_the_next_start_with_the_turn_it_stopped() {
+    let (l, told, events) = told_after("tty-term-told", Leave::Term);
+    ends_clean(Leave::Term, &l);
+    let task = mid_turn_task(&l);
+    eprintln!("told after a SIGTERM: {told:?}");
+    assert_eq!(told.len(), 1, "one row: {told:?}");
+    assert!(told[0].contains("SIGTERM") && told[0].contains(&task), "{told:?}");
+    let count = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    assert_eq!((count("j4n.started"), count("j4n.ended")), (3, 3));
+}
+
+/// `:q` mid-turn is the operator's own way out: the next start says nothing of it (the turn's own row offers to carry on).
+#[test]
+fn a_quit_mid_turn_is_not_told_by_the_next_start() {
+    let (l, told, events) = told_after("tty-quit-told", Leave::Quit);
+    ends_clean(Leave::Quit, &l);
+    assert!(told.is_empty(), "{told:?}");
+    let count = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    assert_eq!((count("j4n.started"), count("j4n.ended")), (3, 3));
+}
+
+/// A window closed mid-turn (the kernel's SIGHUP) takes the clean way out, and the next start says once that the last run ended when its
+/// terminal hung up, with the turn its way out stopped.
+#[test]
+fn a_window_closed_mid_turn_is_told_once_by_the_next_start_with_the_turn_it_stopped() {
+    let (l, told, events) = told_after("tty-hup-told", Leave::HangUp);
+    ends_clean(Leave::HangUp, &l);
+    let task = mid_turn_task(&l);
+    eprintln!("told after a hang-up: {told:?}");
+    assert_eq!(l.events.iter().rev().find(|e| e["kind"] == "j4n.ended").map(|e| e["data"]["how"].clone()), Some(serde_json::json!("hup")));
+    assert_eq!(told.len(), 1, "one row: {told:?}");
+    assert!(told[0].contains("terminal hung up") && told[0].contains(&task), "{told:?}");
+    let count = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    assert_eq!((count("j4n.started"), count("j4n.ended")), (3, 3));
+}
+
+/// A SIGTERM while the loop is held in the start of a task: the way out does not wait for the loop past its second, so the held task is
+/// not among those its end names; the next start stops it, and its note names it once.
+#[test]
+fn a_task_the_way_out_could_not_stop_is_named_once_by_the_next_start() {
+    use std::os::unix::process::ExitStatusExt;
+    let how = Leave::TermHeld;
+    let (l, told, events) = told_after("tty-term-held", how);
+    eprintln!("{how:?}: exit {:?} {} ms after the signal; told {told:?}", l.status, l.ms);
+    assert_eq!((l.status.signal(), l.status.code()), (None, Some(0)), "the screen must exit by itself, with 0");
+    let end = l.events.iter().rev().find(|e| e["kind"] == "j4n.ended").expect("the way out wrote the end of the run");
+    assert_eq!(end["data"]["how"], "term");
+    let stopped_at_exit: Vec<&serde_json::Value> = l.events.iter().filter(|e| e["kind"] == "task.stopped").collect();
+    let named: Vec<String> = end["data"]["stopped"].as_array().expect("a list").iter().filter_map(|t| t.as_str()).map(String::from).collect();
+    assert!(named.iter().all(|t| stopped_at_exit.iter().any(|e| e["task"] == t.as_str())), "the end names only tasks its way out stopped: {named:?}, stops {stopped_at_exit:?}");
+    let begun = |e: &serde_json::Value| l.events.iter().any(|o| o["seq"] == e["seq"]);
+    let held: Vec<String> = events.iter().filter(|e| e["kind"] == "task.stopped" && !begun(e)).filter_map(|e| e["task"].as_str()).map(String::from).collect();
+    assert_eq!(held.len(), 1, "the next start stops the held task: {held:?}");
+    assert_eq!(told.len(), 1, "one row: {told:?}");
+    assert_eq!(told[0].matches(held[0].as_str()).count(), 1, "the held task is named once: {told:?}");
+}
+
+/// A terminal that went away with its SIGHUP ignored (the screen of `script`, killed): the way out says `gone`, and the next start says
+/// once that the last run ended when its terminal went away.
+#[test]
+fn a_terminal_that_went_away_is_told_once_by_the_next_start() {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-gone-told");
+    let mut t = Tty::start(&d);
+    t.until_screen("the first frame", |s| s.contains("Chat"));
+    let pid = t.screen_pid().expect("the shell wrote its pid");
+    let _ = t.child.kill();
+    let _ = t.child.wait();
+    let end = Instant::now() + crate::support::PATIENCE;
+    while Tty::alive(pid) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!Tty::alive(pid), "the screen is still running {pid} after its terminal went away");
+    drop(t);
+    let ended: Vec<serde_json::Value> = crate::run_cases::log_events(&d).iter().filter(|e| e["kind"] == "j4n.ended").map(|e| e["data"]["how"].clone()).collect();
+    assert_eq!(ended, vec![serde_json::json!("gone")], "the way out says the terminal went away");
+    start_and_quit(&d);
+    let told = last_run_notes(&d);
+    assert_eq!(told.len(), 1, "one row: {told:?}");
+    assert!(told[0].contains("terminal went away"), "{told:?}");
+    start_and_quit(&d);
+    assert_eq!(last_run_notes(&d), told, "a start after a start that ended with :q says nothing of the run before");
+}
+
+/// `:restart` is the operator's own way out: its end says `restart`, and the start it makes, and the one after, say nothing of it.
+#[test]
+fn a_restart_is_not_told_by_the_next_start() {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-restart-told");
+    let mut t = Tty::start(&d);
+    t.until_screen("the first frame", |s| s.contains("Chat"));
+    t.send(b":restart\r");
+    let count = |kind: &str| crate::run_cases::log_events(&d).iter().filter(|e| e["kind"] == kind).count();
+    let end = Instant::now() + crate::support::PATIENCE;
+    while count("j4n.started") < 2 {
+        assert!(Instant::now() < end, "the restart never started again; the screen is\n{}", t.screen());
+        thread::sleep(Duration::from_millis(20));
+    }
+    t.send(b":q\r");
+    while t.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the screen did not leave on :q; it is\n{}", t.screen());
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(t);
+    let ended: Vec<serde_json::Value> = crate::run_cases::log_events(&d).iter().filter(|e| e["kind"] == "j4n.ended").map(|e| e["data"]["how"].clone()).collect();
+    assert_eq!(ended, vec![serde_json::json!("restart"), serde_json::json!("quit")], "the restart's end, then the :q of the run it made");
+    assert!(last_run_notes(&d).is_empty(), "a restart is told by nothing: {:?}", last_run_notes(&d));
+    start_and_quit(&d);
+    assert!(last_run_notes(&d).is_empty(), "{:?}", last_run_notes(&d));
+}
+
+/// A Log written before the runs were marked (by 0.1.x) has no start and no end: the first start of this build says nothing of the run
+/// before, and a task that Log left open is stopped and said as it was before, in its own row.
+#[test]
+fn a_log_with_no_marks_of_its_runs_starts_with_no_note_of_the_last_run() {
+    use j4n_core::change::Actor;
+    use j4n_core::log::{Log, New, Opts, Scope};
+    use serde_json::json;
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-unmarked");
+    {
+        let (log, problems) = Log::open(&d.project().join(".j4n"), Scope::Project, Opts::default(), j4n_core::redact::Redactor::new()).expect("a Log opens");
+        assert!(problems.is_empty(), "{problems:?}");
+        let put = |n: New| log.append(n.thread("main")).expect("written");
+        put(New::of("chat.say", Actor::Operator, json!({ "text": "look at the readme" })));
+        let spec = json!({ "doer": "test", "goal": "look at the readme", "input": { "cli_text": "look at the readme" }, "limits": {}, "place": "here", "role": "work", "thread": "main", "tune": { "mode": "write" } });
+        put(New::of("task.queued", Actor::Core, json!({ "spec": spec })).task("t1"));
+        put(New::of("task.started", Actor::Core, json!({ "doer": "test", "parent": null, "place": "here", "resumed": false, "session": null })).task("t1"));
+        // as an install of 0.1.x leaves it: the folds it had saved at the Log's head, none of the runs
+        let folds = j4n_core::fold::Folds::new(&d.project().join(".j4n/folds"));
+        assert!(folds.add(Box::new(j4n_core::lanes::Lanes::new()), log.head()).is_empty());
+        folds.attach(&log).expect("attached");
+        log.sync();
+        folds.settle();
+    }
+    assert!(d.project().join(".j4n/folds/lanes.v4.json").exists() && !d.project().join(".j4n/folds/runs.v1.json").exists());
+    start_and_quit(&d);
+    assert!(last_run_notes(&d).is_empty(), "{:?}", last_run_notes(&d));
+    let events = crate::run_cases::log_events(&d);
+    let said = events.iter().filter(|e| e["kind"] == "chat.note").filter_map(|e| e["data"]["text"].as_str()).filter(|t| t.contains("t1: was running when J4n stopped")).count();
+    assert_eq!(said, 1, "the task the old Log left open is said as before");
+    assert!(events.iter().any(|e| e["kind"] == "task.stopped" && e["task"] == "t1" && e["data"]["why"]["kind"] == "interrupted"));
+    start_and_quit(&d);
+    assert!(last_run_notes(&d).is_empty(), "{:?}", last_run_notes(&d));
 }
 
 /// What a test starts goes with its handle: dropped, none of its processes is left (the screen, and the shell that waits on the fifo).
@@ -1046,9 +1408,34 @@ fn a_row_of_the_real_screen_ages_by_itself() {
     t.send(&[0x03]);
 }
 
+/// The row of a run's start in the Log (`j4n.started`) with its build and pid worn down to `#`: the pid is the run's own, and the build
+/// names the commit and the day it was built. All that follows `build ` on the row, the word `pid` with it, wears to one `#`.
+pub(crate) fn worn_start(screen: &str) -> String {
+    let line = |l: &str| {
+        let Some(at) = l.find("j4n.started").and_then(|a| l[a..].find("build ").map(|b| a + b + "build ".len())) else { return l.to_string() };
+        let (head, tail) = l.split_at(at);
+        // what is after `build ` up to the row's mark at the edge becomes one `#`, padded to the same width: a pid or a build of any length
+        let end = tail.rfind('▸').unwrap_or(tail.len());
+        let (words, edge) = tail.split_at(end);
+        format!("{head}{:<w$}{edge}", "#", w = words.chars().count())
+    };
+    screen.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// A pid of any length and a build with or without its commit wear to the same row.
+#[test]
+fn the_row_of_a_runs_start_wears_to_one_row_whatever_its_pid_and_build() {
+    let row = |words: &str| format!("  ##:##:## j4n.started  {words:<60}▸");
+    let worn: Vec<String> = ["build 0.1.1 (0123abcd 2026-01-01)  pid 4242", "build 0.1.1 (0123abcd 2026-01-01)  pid 1793764", "build 0.1.1  pid 7"].iter().map(|w| worn_start(&row(w))).collect();
+    assert!(worn.iter().all(|w| *w == worn[0]), "{worn:#?}");
+    assert_eq!(worn[0].chars().count(), row("").chars().count(), "the row keeps its width");
+    assert_eq!(worn_start("  ##:##:## chat.note  build 0.1.1 pid 4"), "  ##:##:## chat.note  build 0.1.1 pid 4", "another row is as it was");
+}
+
 /// A screen without what changes from one run to the next: a clock or a length of time has its digits worn down to `#`, so the line keeps
-/// its width.
+/// its width; so has the build and the pid of a run's start.
 fn steady(screen: &str) -> String {
+    let screen = &worn_start(screen);
     let mut out = String::new();
     let chars: Vec<char> = screen.chars().collect();
     let mut i = 0;

@@ -125,7 +125,7 @@ const SIGKILL: i32 = 9;
 const PR_SET_PDEATHSIG: i32 = 1;
 
 /// Kill the group of `pid`. Only while the leader is not yet reaped: its zombie keeps the group id reserved.
-fn kill_group(pid: u32) {
+pub(crate) fn kill_group(pid: u32) {
     // SAFETY: `kill` takes two integers; a group that is already empty answers ESRCH, which is nothing.
     unsafe { kill(-(pid as i32), SIGKILL) };
 }
@@ -237,9 +237,12 @@ fn spawn_with(
     let _ = bound;
     let mut child = start(&mut cmd)?;
     let pid = child.id();
+    // written down while it runs, so a start after a J4n that was killed stops what it left running
+    let mark = crate::groups::record(pid, program);
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         kill_group(pid);
         let _ = child.wait();
+        crate::groups::forget(mark);
         return Err(io::Error::other("the child has no output"));
     };
     let stdin = child.stdin.take();
@@ -289,6 +292,7 @@ fn spawn_with(
             };
             kill_group(pid);
             now.gone = true;
+            crate::groups::forget(mark);
             (status, now.killed)
         };
         let _ = errs.join();

@@ -93,6 +93,10 @@ pub struct Row {
     /// How full the doer's context was when it finished, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<f64>,
+    /// What the run had read that is not the operator's when it began to wait out a limit, as `task.cooling` said it: empty when nothing.
+    /// None when the row does not say (a `task.cooling` of 0.1.x, or no wait), so a restart that takes the task back holds it as tainted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cool_taint: Option<String>,
     /// The operator's last steers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompts: Vec<String>,
@@ -438,6 +442,7 @@ impl Fold for Book {
                     origin,
                     class: None,
                     window: None,
+                    cool_taint: None,
                     prompts: Vec::new(),
                     decisions: Vec::new(),
                     kept: None,
@@ -492,6 +497,7 @@ impl Fold for Book {
                 }
                 "task.cooling" if open => {
                     row.state = State::Cooling { until_ms: d.get("until_ms").and_then(Json::as_u64).unwrap_or(ev.at_ms) };
+                    row.cool_taint = text(d, "tainted");
                 }
                 "task.steered" if matches!(ev.by, crate::change::Actor::Operator) => {
                     if let Some(t) = text(d, "text") {

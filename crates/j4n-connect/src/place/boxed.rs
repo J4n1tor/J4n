@@ -365,20 +365,17 @@ impl Boxed {
     }
 }
 
-impl Place for Boxed {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn prepare(&self, cx: &Prepare) -> Result<Site, Problem> {
+impl Boxed {
+    /// The site the inner place gives (`inner`: its prepare, or its reopen), with the walls put up around it.
+    fn walled(&self, cx: &Prepare, inner: &dyn Fn(&Prepare) -> Result<Site, Problem>) -> Result<Site, Problem> {
         let mut site = match (self.wall(), self.unavailable) {
             (Ok(row), _) => {
-                let mut site = self.inner.prepare(cx)?;
+                let mut site = inner(cx)?;
                 site.notes.push(format!("{BEHIND}{}: {} is {}; the host is read-only, credentials and J4n's own folder are hidden", row.id, site.dir.display(), if site.read_only { "read-only" } else { "writable" }));
                 site
             }
             (Err(why), Unavailable::Here) => {
-                let mut site = self.inner.prepare(cx)?;
+                let mut site = inner(cx)?;
                 site.notes.push(format!("no box can run here ({why}), so this task runs unboxed{}", if self.guard.is_some() { " and its secret files are not covered" } else { "" }));
                 site
             }
@@ -396,6 +393,21 @@ impl Place for Boxed {
             site.notes.extend(self.cover(&site, &row, !site.read_only).map_err(|why| Problem::refused("box", why))?);
         }
         Ok(site)
+    }
+}
+
+impl Place for Boxed {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn prepare(&self, cx: &Prepare) -> Result<Site, Problem> {
+        self.walled(cx, &|cx| self.inner.prepare(cx))
+    }
+
+    /// The inner place takes the task back, and the walls are put up again as at its start.
+    fn reopen(&self, cx: &Prepare) -> Result<Site, Problem> {
+        self.walled(cx, &|cx| self.inner.reopen(cx))
     }
 
     fn wrap(&self, site: &Site, launch: Launch) -> Launch {
