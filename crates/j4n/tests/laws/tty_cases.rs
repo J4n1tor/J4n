@@ -254,10 +254,22 @@ struct PollFd {
 unsafe extern "C" {
     fn openpty(master: *mut i32, slave: *mut i32, name: *mut u8, termios: *const u8, size: *const Winsize) -> i32;
     fn poll(fds: *mut PollFd, count: usize, millis: i32) -> i32;
-    fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
 
 /// A child that is killed when its handle goes, so a failed assertion leaves no screen behind.
+/// A process this test started that is not its child (J4n as a shell's job): ended with the test if it still runs.
+struct Ended(i32);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if Tty::alive(self.0) {
+            // SAFETY: one syscall that takes two integers, to a process this test started.
+            unsafe { kill(self.0, 9) };
+        }
+    }
+}
+
 struct Reaped(Child);
 
 impl Drop for Reaped {
@@ -330,6 +342,302 @@ fn a_screen_whose_terminal_went_away_exits_and_does_not_abort() {
         thread::sleep(Duration::from_millis(10));
     };
     assert!(status.signal().is_none(), "the screen was ended by signal {:?} after its terminal went away; it must exit by itself", status.signal());
+}
+
+unsafe extern "C" {
+    fn setsid() -> i32;
+    fn ioctl(fd: i32, request: u64, ...) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
+}
+
+/// The request that makes a tty the caller's controlling terminal: each system numbers it its own way.
+#[cfg(target_os = "linux")]
+const TIOCSCTTY: u64 = 0x540E;
+#[cfg(not(target_os = "linux"))]
+const TIOCSCTTY: u64 = 0x2000_7461;
+
+/// How a screen in the middle of a turn is left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leave {
+    /// The window is closed: the master of its controlling terminal goes, and the kernel hangs the session up (SIGHUP).
+    HangUp,
+    /// The window is closed, and a second SIGHUP follows the kernel's, as a shell sends its jobs one when it is hung up.
+    HangUpTwice,
+    /// The window of an interactive shell that started J4n as its job is closed: the kernel hangs the shell up, the shell passes the
+    /// SIGHUP on to its jobs, and the kernel sends the job another as the shell exits.
+    ShellHangUp,
+    /// A `kill`, a logout or a service stop (SIGTERM).
+    Term,
+    /// A SIGTERM that comes twice: one sent to the process group reaches J4n, and again through a guard that passes it on.
+    TermTwice,
+    /// The operator types `:q`.
+    Quit,
+    /// J4n started with SIGHUP ignored (a `nohup` before it): a SIGHUP is sent, and the screen goes on until `:q`.
+    IgnoredHup,
+}
+
+/// What a screen left mid-turn came to.
+struct Left {
+    status: std::process::ExitStatus,
+    /// From the leaving to the exit.
+    ms: u128,
+    events: Vec<serde_json::Value>,
+    /// The newest event a fold's saved snapshot has taken in (none saved: `None`).
+    folds_seq: Option<u64>,
+    /// The doer programs still running after the exit.
+    doers_left: Vec<i32>,
+}
+
+/// The words the doer streams and never settles: the turn is still going when the screen is left.
+const HALF: [&str; 2] = ["Half of the answer ", "is said."];
+
+/// `j4n --doer claude` on a pty that is its controlling terminal, as a terminal window starts a shell: its own session (setsid), the
+/// slave its controlling tty (TIOCSCTTY), SIGHUP and SIGTERM at their defaults whatever the gate inherited (`nohup`; SIGHUP ignored for
+/// [`Leave::IgnoredHup`]). For [`Leave::ShellHangUp`] that process is an interactive shell, and J4n is the job typed into it. The
+/// recorded claude streams [`HALF`] and then waits; once the words are on the screen, the screen is left as `how` says.
+fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let d = Dirs::new(tag);
+    let (player, _, _) = crate::run_cases::fake_claude(&d, "narration-report.jsonl");
+    let id = "00000000-0000-4000-8000-0000000000d1";
+    let mut frames = format!("{{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"/work\",\"session_id\":\"{id}\",\"model\":\"claude-haiku-5-5\",\"permissionMode\":\"default\",\"tools\":[\"Read\"]}}\n");
+    for w in HALF {
+        frames.push_str(&format!("{{\"type\":\"stream_event\",\"event\":{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{w}\"}}}},\"session_id\":\"{id}\"}}\n"));
+    }
+    let (recording, pids, wrapper) = (d.dir.join("bin/half.jsonl"), d.dir.join("bin/pids"), d.dir.join("bin/claude-here"));
+    fs::write(&recording, frames).unwrap();
+    fs::write(&wrapper, format!("#!/bin/sh\necho $$ >> '{}'\nFAKE_FIXTURE='{}' exec '{}' \"$@\"\n", pids.display(), recording.display(), player.display())).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    // the job the shell runs: a script that keeps J4n's exit status, with J4n under it, its own pid written down; the script only
+    // catches SIGHUP (an ignore would pass on to J4n), so that it lives to write the status
+    let (job, job_pid, job_status) = (d.dir.join("bin/run-j4n"), d.dir.join("bin/j4n-pid"), d.dir.join("bin/j4n-status"));
+    let shell = how == Leave::ShellHangUp;
+    if shell {
+        let run = format!(
+            "#!/bin/sh\ntrap : HUP\nsh -c 'echo $$ > \"$1\"; shift; exec \"$@\"' sh '{}' '{}' --doer claude --model haiku\necho $? > '{}'\n",
+            job_pid.display(),
+            env!("CARGO_BIN_EXE_j4n"),
+            job_status.display()
+        );
+        fs::write(&job, run).unwrap();
+        fs::set_permissions(&job, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (mut master, mut slave) = (-1, -1);
+    let size = Winsize { rows: 36, cols: 120, x: 0, y: 0 };
+    // SAFETY: two integers to write into, no name or termios wanted, and a size that lives through the call.
+    assert_eq!(unsafe { openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) }, 0, "a pty");
+    for fd in [master, slave] {
+        // SAFETY: a descriptor `openpty` just made, and two integers (F_SETFD, FD_CLOEXEC).
+        assert_eq!(unsafe { fcntl(fd, 2, 1) }, 0, "close-on-exec");
+    }
+    // SAFETY: both are descriptors `openpty` just made, and nothing else owns them.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let tty = |fd: &OwnedFd| Stdio::from(fd.try_clone().expect("the slave is cloned"));
+    let mut cmd = if shell {
+        let mut c = Command::new("bash");
+        c.args(["--norc", "--noprofile", "-i"]);
+        c
+    } else {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_j4n"));
+        c.args(["--doer", "claude", "--model", "haiku"]);
+        c
+    };
+    cmd.current_dir(d.project())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", d.home())
+        .env("J4N_HOME", d.j4n_home())
+        .env("J4N_CLAUDE", &wrapper)
+        .env("TMPDIR", d.dir.join("tmp"))
+        .env("TERM", "xterm-256color")
+        .env("J4N_FONTS", "icons")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .stdin(tty(&slave))
+        .stdout(tty(&slave))
+        .stderr(tty(&slave));
+    if shell {
+        cmd.env("PS1", "shell-ready$ ").env("HISTFILE", d.dir.join("history"));
+    }
+    // SAFETY: between fork and exec only async-signal-safe calls that take integers: a session of its own, the slave on fd 0 its
+    // controlling terminal (TIOCSCTTY), and the two signals at their defaults (SIGHUP ignored where the case says so). A session or a
+    // controlling terminal not had is an error, so that no case passes without the signals it is about.
+    let hup = usize::from(how == Leave::IgnoredHup);
+    unsafe {
+        cmd.pre_exec(move || {
+            if setsid() < 0 || ioctl(0, TIOCSCTTY, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            signal(1, hup);
+            signal(15, 0);
+            Ok(())
+        });
+    }
+    fs::create_dir_all(d.dir.join("tmp")).unwrap();
+    let mut child = Reaped(cmd.spawn().expect("j4n starts"));
+    drop(slave);
+    let mut master = fs::File::from(master);
+    let (mut seen, mut vt) = (Vec::new(), Vt::new(120, 36));
+    let mut read_until = |master: &mut fs::File, what: &str, ready: &dyn Fn(&[u8], &Vt) -> bool| {
+        let end = Instant::now() + crate::support::PATIENCE;
+        while !ready(&seen, &vt) {
+            assert!(Instant::now() < end, "never saw {what}; the screen is\n{}", vt.text());
+            let mut fd = PollFd { fd: master.as_raw_fd(), events: 1, revents: 0 };
+            // SAFETY: one `pollfd` that lives through the call, and a count of one.
+            if unsafe { poll(&mut fd, 1, 100) } > 0 {
+                let mut buf = [0u8; 8192];
+                let n = master.read(&mut buf).expect("the master is read");
+                seen.extend_from_slice(&buf[..n]);
+                vt.feed(&buf[..n]);
+            }
+        }
+    };
+    if shell {
+        read_until(&mut master, "the shell's prompt", &|s, _| String::from_utf8_lossy(s).contains("shell-ready$ "));
+        master.write_all(format!("'{}'\r", job.display()).as_bytes()).unwrap();
+    }
+    read_until(&mut master, "the first frame", &|s, _| String::from_utf8_lossy(s).contains("Chat"));
+    master.write_all(b"say it\r").unwrap();
+    read_until(&mut master, "the streamed words", &|_, vt| vt.text().contains(HALF[1].trim_end_matches('.')));
+    let pid = if shell { fs::read_to_string(&job_pid).ok().and_then(|t| t.trim().parse().ok()).expect("the job wrote J4n's pid") } else { child.0.id() as i32 };
+    let _j4n = Ended(pid);
+    let mut at = Instant::now();
+    match how {
+        Leave::HangUp | Leave::ShellHangUp => drop(master),
+        Leave::HangUpTwice => {
+            drop(master);
+            // a moment after the kernel's, so that the two are not taken as one
+            thread::sleep(Duration::from_millis(20));
+            // SAFETY: one syscall that takes two integers, to a child of this test.
+            unsafe { kill(pid, 1) };
+        }
+        Leave::Term | Leave::TermTwice | Leave::Quit | Leave::IgnoredHup => {
+            if how != Leave::Quit && how != Leave::IgnoredHup {
+                // SAFETY: one syscall that takes two integers, to a child of this test.
+                unsafe { kill(pid, 15) };
+                if how == Leave::TermTwice {
+                    // a moment after the first, so that the two are not taken as one
+                    thread::sleep(Duration::from_millis(20));
+                    // SAFETY: as above.
+                    unsafe { kill(pid, 15) };
+                }
+            } else {
+                if how == Leave::IgnoredHup {
+                    // SAFETY: one syscall that takes two integers, to a child of this test.
+                    unsafe { kill(pid, 1) };
+                    thread::sleep(Duration::from_millis(500));
+                    assert!(child.0.try_wait().unwrap().is_none(), "a SIGHUP ignored when J4n started ended the screen");
+                    at = Instant::now();
+                }
+                master.write_all(b":q\r").unwrap();
+            }
+            // what the screen writes as it leaves is read, so that no write of its waits on a full pty
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                while master.read(&mut buf).is_ok_and(|n| n > 0) {}
+            });
+        }
+    }
+    // the job's script writes J4n's status as a shell gives it: a number, above 128 for a signal
+    let by_job = || {
+        let n: i32 = fs::read_to_string(&job_status).ok()?.trim().parse().ok()?;
+        Some(if n > 128 { std::process::ExitStatus::from_raw(n - 128) } else { std::process::ExitStatus::from_raw(n << 8) })
+    };
+    let end = Instant::now() + crate::support::PATIENCE;
+    let status = loop {
+        if let Some(status) = if shell { by_job() } else { child.0.try_wait().unwrap() } {
+            break status;
+        }
+        assert!(Instant::now() < end, "the screen is still running {:?} after it was left", how);
+        thread::sleep(Duration::from_millis(5));
+    };
+    let ms = at.elapsed().as_millis();
+    let folds_seq = fs::read_dir(d.project().join(".j4n/folds"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| serde_json::from_str::<serde_json::Value>(&read_text(&e.path())?).ok()?["seq"].as_u64())
+        .max();
+    let doers_left = read_text(&pids).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).filter(|p| Tty::alive(*p)).collect();
+    let events = crate::run_cases::log_events(&d);
+    (d, Left { status, ms, events, folds_seq, doers_left })
+}
+
+/// A turn left mid-way ends as the operator's `:q` ends it: exit 0, the streamed words kept as a partial `run.message`, the task
+/// stopped as interrupted (so its menu offers to carry on) and not as failed, no task started after it, the folds saved as of the stop,
+/// and no doer program left running.
+fn ends_clean(how: Leave, l: &Left) {
+    use std::os::unix::process::ExitStatusExt;
+    let (head, stops) = (l.events.iter().filter_map(|e| e["seq"].as_u64()).max(), l.events.iter().filter(|e| e["kind"] == "task.stopped").map(|e| e["data"]["why"]["kind"].clone()).collect::<Vec<_>>());
+    eprintln!("{how:?}: exit {:?} {} ms after the screen was left; stops {stops:?}; Log head {head:?}, folds saved at {:?}; doers left {:?}", l.status, l.ms, l.folds_seq, l.doers_left);
+    assert_eq!((l.status.signal(), l.status.code()), (None, Some(0)), "{how:?}: the screen must exit by itself, with 0");
+    let of = |kind: &'static str| l.events.iter().filter(move |e| e["kind"] == kind);
+    let partial = of("run.message").find(|e| e["data"]["partial"] == true).unwrap_or_else(|| panic!("{how:?}: the streamed words are not in the Log"));
+    assert_eq!(partial["data"]["text"], HALF.concat(), "{how:?}: the streamed words are kept as they stood");
+    let task = partial["task"].as_str().expect("the words belong to a task");
+    let stops: Vec<&serde_json::Value> = of("task.stopped").collect();
+    let stop = stops.iter().find(|e| e["task"] == task).unwrap_or_else(|| panic!("{how:?}: {task} was never stopped"));
+    assert_eq!(stop["data"]["why"]["kind"], "interrupted", "{how:?}: {task} must stop as interrupted: {stop}");
+    assert!(stops.iter().all(|e| e["data"]["why"]["kind"] != "failed"), "{how:?}: no task fails because J4n left: {stops:?}");
+    let at = stop["seq"].as_u64().expect("a seq");
+    assert!(of("task.started").all(|e| e["seq"].as_u64() < Some(at)), "{how:?}: nothing is started after the stop");
+    assert!(l.folds_seq.is_some_and(|s| s >= at), "{how:?}: the folds are saved as of the stop (seq {at}); the newest snapshot is {:?}", l.folds_seq);
+    assert!(l.doers_left.is_empty(), "{how:?}: doer programs left running: {:?}", l.doers_left);
+    assert!(l.ms < 2_000, "{how:?}: the exit took {} ms", l.ms);
+}
+
+/// A window closed on a turn: the kernel hangs the session up, and the screen takes the way out `:q` takes instead of dying by the
+/// signal. The harness of the other screens cannot show this, as its screen has no controlling terminal and so never gets a SIGHUP.
+#[test]
+fn a_window_closed_mid_turn_exits_clean_and_stops_the_turn_as_interrupted() {
+    let (_d, l) = left_mid_turn("tty-sighup", Leave::HangUp);
+    ends_clean(Leave::HangUp, &l);
+}
+
+/// A `kill` mid-turn (SIGTERM: a logout, a service stop) takes the same clean way out.
+#[test]
+fn a_sigterm_mid_turn_exits_clean_and_stops_the_turn_as_interrupted() {
+    let (_d, l) = left_mid_turn("tty-sigterm", Leave::Term);
+    ends_clean(Leave::Term, &l);
+}
+
+/// A window closed on a shell that started J4n, the usual way J4n is run: the kernel hangs the shell up, the shell passes the SIGHUP on
+/// to its job, and the kernel sends the job another as the shell exits. The second is the same close, not a reason to die by the signal.
+#[test]
+fn a_window_closed_on_the_shell_that_started_j4n_exits_clean_and_stops_the_turn_as_interrupted() {
+    let (_d, l) = left_mid_turn("tty-shell-hup", Leave::ShellHangUp);
+    ends_clean(Leave::ShellHangUp, &l);
+}
+
+/// A closed window whose hang-up comes twice still takes the clean way out.
+#[test]
+fn a_hang_up_that_comes_twice_still_exits_clean() {
+    let (_d, l) = left_mid_turn("tty-sighup-twice", Leave::HangUpTwice);
+    ends_clean(Leave::HangUpTwice, &l);
+}
+
+/// A SIGTERM that comes twice (one sent to the process group, which also reaches J4n through a guard that passes it on) still takes the
+/// clean way out.
+#[test]
+fn a_sigterm_that_comes_twice_still_exits_clean() {
+    let (_d, l) = left_mid_turn("tty-sigterm-twice", Leave::TermTwice);
+    ends_clean(Leave::TermTwice, &l);
+}
+
+/// `:q` mid-turn stops the turn as interrupted, with "carry on", not as a failure of the doer: the doers are shut down only after.
+#[test]
+fn a_quit_mid_turn_stops_the_turn_as_interrupted_not_failed() {
+    let (_d, l) = left_mid_turn("tty-quit", Leave::Quit);
+    ends_clean(Leave::Quit, &l);
+}
+
+/// A SIGHUP that was ignored when J4n started (`nohup j4n`) stays ignored: the screen goes on, and its own `:q` ends it as always.
+#[test]
+fn a_sighup_ignored_at_start_stays_ignored() {
+    let (_d, l) = left_mid_turn("tty-nohup", Leave::IgnoredHup);
+    ends_clean(Leave::IgnoredHup, &l);
 }
 
 /// What a test starts goes with its handle: dropped, none of its processes is left (the screen, and the shell that waits on the fifo).

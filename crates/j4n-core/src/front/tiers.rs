@@ -115,7 +115,18 @@ impl Front {
 
     /// The ready doers for a read with the models each has, the thread's doer first.
     pub(super) fn ready_models(&self, prefer: Option<&str>) -> Vec<(String, Vec<String>)> {
-        let mut ready: Vec<String> = self.0.who.ready("scout", &[]).into_iter().map(|o| o.id).collect();
+        self.models_of(self.0.who.ready("scout", &[]), prefer)
+    }
+
+    /// [`Front::ready_models`] as a page reads it, waiting for no probe; `true` with it: a doer has not been probed yet, so the list may lack it.
+    pub(super) fn ready_models_now(&self, prefer: Option<&str>) -> (Vec<(String, Vec<String>)>, bool) {
+        let (ready, pending) = self.0.who.ready_now("scout", &[]);
+        (self.models_of(ready, prefer), pending)
+    }
+
+    /// `ready` with the models each has, `prefer` first.
+    fn models_of(&self, ready: Vec<crate::ask::Opt>, prefer: Option<&str>) -> Vec<(String, Vec<String>)> {
+        let mut ready: Vec<String> = ready.into_iter().map(|o| o.id).collect();
         if let Some(i) = prefer.and_then(|p| ready.iter().position(|r| r == p)) {
             let first = ready.remove(i);
             ready.insert(0, first);

@@ -103,9 +103,13 @@ pub fn build(packs: &[Info], roster: &[Roster], skills: &[String], cap: usize) -
 impl Front {
     /// The catalogue as the roster and the packs stand now.
     pub fn catalogue(&self) -> Catalogue {
-        let roster = self.roster();
+        self.catalogue_of(&self.roster())
+    }
+
+    /// The catalogue of `roster` and the packs as they stand now.
+    fn catalogue_of(&self, roster: &[Roster]) -> Catalogue {
         let skills: Vec<String> = self.0.cfg().skills.as_ref().map(|l| l.all().iter().filter(|s| l.is_on(&s.id)).map(|s| s.id.clone()).collect()).unwrap_or_default();
-        build(&self.screen().packs, &roster, &skills, self.0.cfg().orchestrate.catalogue)
+        build(&self.screen().packs, roster, &skills, self.0.cfg().orchestrate.catalogue)
     }
 }
 
@@ -133,13 +137,21 @@ pub fn rows(packs: &[Info], roster: &[Roster], told: &Catalogue, look: bool) -> 
 impl Front {
     /// The roster as the doers stand now.
     fn roster(&self) -> Vec<Roster> {
-        self.0.who.ready("scout", &[]).into_iter().map(|o| Roster { models: self.0.cfg().models.models(&o.id).unwrap_or_default(), doer: o.id }).collect()
+        self.roster_of(self.0.who.ready("scout", &[]))
+    }
+
+    /// The roster of `ready`, with the models each serves.
+    fn roster_of(&self, ready: Vec<crate::ask::Opt>) -> Vec<Roster> {
+        ready.into_iter().map(|o| Roster { models: self.0.cfg().models.models(&o.id).unwrap_or_default(), doer: o.id }).collect()
     }
 
     /// `catalogue:main`, read only: the first row says whether the quick look reads it (`⏎` turns that on or off, `u` takes it back), then one row for each feature the
     /// catalogue may name, with when to use it and whether Main is told of it (a cap leaves some out), then the doers a chat can be given. It is made from the data the
-    /// catalogue's text is made from, so the page and what Main reads cannot differ.
+    /// catalogue's text is made from, so the page and what Main reads differ only in the doers' probes.
+    /// The page waits for no probe: its roster is what the probes found, and it is drawn again as they land. What Main is told waits for them, so while a
+    /// doer is not probed yet, or one not found ready is probed again, the page may name fewer doers than Main is told of.
     pub fn catalogue_rows(&self) -> Vec<Row> {
-        rows(&self.screen().packs, &self.roster(), &self.catalogue(), self.0.cfg().orchestrate.look)
+        let roster = self.roster_of(self.0.who.ready_now("scout", &[]).0);
+        rows(&self.screen().packs, &roster, &self.catalogue_of(&roster), self.0.cfg().orchestrate.look)
     }
 }

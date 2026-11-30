@@ -194,8 +194,12 @@ impl Front {
         let mut doers: Vec<crate::doctor::Row> = report.map(|r| r.rows.iter().filter(|r| r.kind == "doer" && r.id != "light").cloned().collect()).unwrap_or_default();
         // a pinned doer the doctor does not name (the scripted one, a connector of the operator's own) has a row from its own probe
         if let Some(p) = pin.as_ref().filter(|p| !doers.iter().any(|r| r.id == **p)) {
-            let ready = self.0.who.probe_of(p).is_some_and(|x| x.installed && x.authed);
-            doers.push(crate::doctor::Row { kind: "doer", id: p.clone(), tone: if ready { "good" } else { "warn" }, what: if ready { "ready" } else { "not ready" }.into(), fix: String::new(), account: false, ms: None });
+            let (tone, what) = match self.0.who.probe_now(p) {
+                Some(None) => ("dim", crate::doctor::CHECKING),
+                Some(Some(x)) if x.installed && x.authed => ("good", "ready"),
+                _ => ("warn", "not ready"),
+            };
+            doers.push(crate::doctor::Row { kind: "doer", id: p.clone(), tone, what: what.into(), fix: String::new(), account: false, ms: None });
         }
         let default = match &pin {
             Some(p) => doers.iter().find(|r| r.id == *p && r.tone == "good").map(|r| r.id.clone()),

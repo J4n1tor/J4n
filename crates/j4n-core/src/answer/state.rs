@@ -6,7 +6,7 @@
 //!
 //! | event | data | effect |
 //! |---|---|---|
-//! | `ask.step` | `answerer`, `outcome`, `breaker`? | `failed` adds one to the streak; the third opens the breaker until the event's time + 24 h; `answer` and `pass` end the streak; `skipped` is not read; a step with `breaker` = `false` (a point that keeps its failures to itself) is not read at all |
+//! | `ask.step` | `answerer`, `outcome`, `breaker`? | `failed` adds one to the streak; the third opens the breaker until the event's time + 24 h; `answer` and `pass` end the streak; a `timeout` (a point's deadline passed) adds one to the streak for each run of timeouts, the first, and never opens the breaker: a run ends at the next `answer`, `pass` or `failed`, so asks put at once, or one line after another while the service is slow, count once; `skipped` is not read; a step with `breaker` = `false` (a point that keeps its failures to itself) is not read at all |
 //! | `answerer.shadow` | `answerer`, `why` | the answerer is skipped on the live path |
 //! | `answerer.active` | `answerer` | ends a shadow (it does not touch the breaker: only time closes that) |
 //! | `answerer.off` | `answerer` | the notice of an opening has been written: [`Answerers::just_opened`] is empty again |
@@ -96,6 +96,9 @@ struct Entry {
     /// Shadowed by its wrong rate, by point, and why.
     #[serde(default)]
     rate: BTreeMap<String, String>,
+    /// Its last steps were timeouts, and the streak has the one count they make.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    timing_out: bool,
 }
 
 impl Entry {
@@ -331,13 +334,19 @@ impl Fold for Answerers {
             "ask.step" if ev.data.get("breaker").and_then(Json::as_bool) == Some(false) => {}
             "ask.step" => match ev.data.get("outcome").and_then(Json::as_str) {
                 Some("failed") => {
+                    e.timing_out = false;
                     e.failures = e.failures.saturating_add(1);
                     if e.failures >= BREAKER_AFTER && e.off_until <= ev.at_ms {
                         e.off_until = ev.at_ms.saturating_add(OFF_MS);
                         e.pending = true;
                     }
                 }
+                Some("timeout") if !e.timing_out => {
+                    e.timing_out = true;
+                    e.failures = e.failures.saturating_add(1);
+                }
                 Some("answer" | "pass") => {
+                    e.timing_out = false;
                     e.failures = 0;
                     if e.off_until <= ev.at_ms {
                         e.off_until = 0;

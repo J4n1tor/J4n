@@ -390,7 +390,7 @@ fn flag(r: &Row, key: &str) -> Option<j4n_proto::Json> {
 
 #[test]
 fn three_failed_asks_rest_the_completion_and_leave_the_deciders_breaker_closed() {
-    let f = crate::front_cases::fx_deciding(vec![chatty("claude", &["Blue light scatters most."])], Some("complete=fail;intake=answer"), |_| {});
+    let f = crate::front_cases::fx_deciding(vec![chatty("claude", &["Blue light scatters most."])], Some("complete=fail;intake=answer"), |c| c.lanes = j4n_core::branch::Switch::Auto);
     let (f, mut s) = deciding_over(f);
     for (i, find) in ["line dep", "line deploy", "line deploy the d"].into_iter().enumerate() {
         ask(&mut s, find);

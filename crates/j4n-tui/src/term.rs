@@ -14,7 +14,7 @@ use j4n_proto::{Down, Up};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,6 +38,8 @@ unsafe extern "C" {
     fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
     fn signal(sig: i32, handler: usize) -> usize;
     fn raise(sig: i32) -> i32;
+    fn pipe(fds: *mut i32) -> i32;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
 
 /// What the terminal can draw, asked once before the keys are read (the terminal's reply would be taken for keys).
@@ -91,14 +93,43 @@ fn ground_back() {
 const SIGHUP: i32 = 1;
 const SIGTERM: i32 = 15;
 const SIG_DFL: usize = 0;
+const SIG_IGN: usize = 1;
 
+/// The signal (SIGTERM or SIGHUP) that asked J4n to leave, or 0. The watcher of the terminal takes it: the screen leaves the way `:q`
+/// leaves, so the turns are stopped as interrupted and the folds are saved.
+static LEAVE: AtomicI32 = AtomicI32::new(0);
+
+/// The end of a pipe the handler writes a byte to, so that the watcher wakes at once and not at its next look (-1: no pipe).
+static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+/// How long the way out may take once a signal asked for it: after that the signal ends J4n by its default action.
+pub const GRACE: Duration = Duration::from_secs(2);
+
+/// The first SIGTERM or SIGHUP asks J4n to leave, and one after it is the same ask: a closed window sends a shell's job two SIGHUPs (the
+/// shell's and the kernel's), and a group's signal comes again through a guard that passes it on. [`GRACE`] bounds the way out.
 extern "C" fn stopped(sig: i32) {
+    if LEAVE.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        let fd = WAKE.load(Ordering::SeqCst);
+        if fd >= 0 {
+            // SAFETY: one write of one byte to a pipe J4n made; a full or closed pipe is nothing to act on (the watcher looks again).
+            unsafe { write(fd, b"!".as_ptr(), 1) };
+        }
+    }
+}
+
+/// Give the terminal its background back and end by `sig`'s default action: a way out that took too long.
+fn ended_by(sig: i32) {
     ground_back();
     // SAFETY: `signal` and `raise` are async-signal-safe and take only integers; the default action is put back and re-sent.
     unsafe {
         signal(sig, SIG_DFL);
         raise(sig);
     }
+}
+
+/// Whether the screen is to end because its terminal is gone or a signal asked: a write that failed then is the way out, not a fault.
+fn leaving() -> bool {
+    LEAVE.load(Ordering::SeqCst) != 0 || hung_up()
 }
 
 const HUNG_UP: i16 = 0x10 | 0x08 | 0x20; // POLLHUP, POLLERR, POLLNVAL
@@ -175,10 +206,19 @@ pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl 
         ground_back();
         before(info);
     }));
-    // SAFETY: `stopped` makes only async-signal-safe calls (`write`, `signal`, `raise`).
+    let mut wake = [-1i32; 2];
+    // SAFETY: an array of two integers that lives through the call, then calls that take integers; both ends are closed on exec
+    // (F_SETFD 2, FD_CLOEXEC 1, the same on every Unix J4n ships for), so no child holds them, and they stay open while J4n runs
+    if unsafe { pipe(wake.as_mut_ptr()) == 0 && wake.iter().all(|&fd| fcntl(fd, 2, 1) == 0) } {
+        WAKE.store(wake[1], Ordering::SeqCst);
+    }
+    // SAFETY: `stopped` makes only async-signal-safe calls (an atomic and one `write`).
     unsafe {
         signal(SIGTERM, stopped as *const () as usize);
-        signal(SIGHUP, stopped as *const () as usize);
+        // a SIGHUP that was ignored when J4n started (a `nohup` before it) stays ignored; the screen still ends with its terminal (`hung_up`)
+        if signal(SIGHUP, stopped as *const () as usize) == SIG_IGN {
+            signal(SIGHUP, SIG_IGN);
+        }
     }
     // a paste arrives as one piece of text, not as keys (a line break in it is not Enter)
     let _ = crossterm::execute!(io::stdout(), EnableBracketedPaste);
@@ -197,15 +237,33 @@ pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl 
         }
         let _ = carry.send(Msg::Closed);
     });
-    // a SIGHUP that was ignored when J4n started (a `nohup` before it) does not end it with its terminal: the screen ends itself
-    let (gone, watch) = (tx.clone(), left.clone());
+    // the screen ends itself when its terminal is gone (a SIGHUP that was ignored when J4n started does not end it), and when a signal
+    // asks it to: then it leaves as on `:q`, and if J4n has not ended within GRACE the signal ends it. That watch outlives the screen,
+    // as the way out goes on after it (the turns stopped, the folds saved).
+    let (mut gone, watch) = (Some(tx.clone()), left.clone());
     std::thread::spawn(move || {
-        while !watch.load(Ordering::Relaxed) {
-            if hung_up() {
-                let _ = gone.send(Msg::Closed);
+        let mut fds = [PollFd { fd: 0, events: 0, revents: 0 }, PollFd { fd: if WAKE.load(Ordering::SeqCst) >= 0 { wake[0] } else { -1 }, events: 1, revents: 0 }];
+        loop {
+            let sig = LEAVE.load(Ordering::SeqCst);
+            if sig != 0 {
+                if let Some(g) = gone.take() {
+                    let _ = g.send(Msg::Closed);
+                }
+                std::thread::sleep(GRACE);
+                ended_by(sig);
                 return;
             }
-            std::thread::sleep(LOOK / 5);
+            if watch.load(Ordering::Relaxed) {
+                (gone, fds[0].fd) = (None, -1);
+            } else if fds[0].fd >= 0 && hung_up() {
+                if let Some(g) = gone.take() {
+                    let _ = g.send(Msg::Closed);
+                }
+                fds[0].fd = -1;
+            }
+            // asleep until the terminal hangs up, the handler writes its byte, or the next look
+            // SAFETY: two `pollfd`s that live through the call; a negative descriptor is skipped.
+            unsafe { poll(fds.as_mut_ptr(), fds.len(), (LOOK / 5).as_millis() as i32) };
         }
     });
     let stop = left.clone();
@@ -237,7 +295,11 @@ pub fn run(down: Receiver<Down>, up: &Sender<Up>, hold: bool, first_frame: impl 
     // restores again, panics again, and the process aborts with a core dump: the failure is not worth a word, and the hook is no use now
     let _ = ratatui::try_restore();
     drop(std::panic::take_hook());
-    done
+    // a frame that could not be written to a terminal that is gone ended the loop: that is how this screen was left, not a failure
+    match done {
+        Err(_) if leaving() => Ok(()),
+        done => done,
+    }
 }
 
 /// `cell` with its symbol put by kitty's text sizing (OSC 66, `s=2` twice as large, `w=0` as wide as the words need): drawn where the cell is,

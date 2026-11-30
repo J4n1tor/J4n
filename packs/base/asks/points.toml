@@ -8,16 +8,19 @@ api = 1
 #   fallback  what stands when no one answers (rank · safe · pick:<id> · text:<line>); every point has one, so a run with no
 #             model and no key still answers every question
 #   options   the fixed option ids of a closed vocabulary; the other choices are offered by the asker
+#   deadline  for a question that holds a line (intake, chats, who:*, read:*): the most the walk waits on deciders and models; a call
+#             still out then is a `timeout` and the walk goes on without it
 
 [[ask_point]]
 id = "intake"
-doc = "What a first line is: an answer to give, a command, a setting to change, a task for a doer, or a flow. A bound thread never asks."
+doc = "What a first line is: an answer to give, a command, a setting to change, a task for a doer, or a flow. A bound thread never asks, and where no plan begins from a line (lanes `single` or `orchestrate`) code takes the line for a task and nobody is asked."
 shape = "choice"
 impact = "mid"
 data = "project"
 options = ["answer", "command", "setting", "task", "flow"]
 says = { answer = "the line asks to be told something, and no work is done", command = "the line is a command of the tool itself", setting = "the line asks to change a setting of the tool", task = "the line asks for one piece of work, which a doer does in one go", flow = "the line asks for a plan first and then the work in several steps, or lists the steps" }
 chain = ["rule:intake", "decider:jev?min_conf=0.6", "human"]
+deadline = "6s"
 fallback = "pick:task"
 
 [[ask_point]]
@@ -49,6 +52,7 @@ data = "project"
 options = ["new"]
 says = { new = "the line is not about any of the chats listed: it opens a chat of its own" }
 chain = ["decider:jev?min_conf=0.6"]
+deadline = "6s"
 fallback = "pick:new"
 
 [[ask_point]]
@@ -78,6 +82,7 @@ shape = "choice"
 impact = "low"
 data = "project"
 chain = ["rule:named", "decider:jev?min_conf=0.6", "rank", "human?after=60s"]
+deadline = "6s"
 fallback = "rank"
 
 [[ask_point]]
@@ -87,6 +92,7 @@ shape = "choice"
 impact = "low"
 data = "project"
 chain = ["rule:named", "decider:jev?min_conf=0.6", "rank", "human?after=60s"]
+deadline = "6s"
 fallback = "rank"
 
 [[ask_point]]
@@ -96,6 +102,7 @@ shape = "choice"
 impact = "low"
 data = "project"
 chain = ["rule:named", "decider:jev?min_conf=0.6", "rank", "human?after=60s"]
+deadline = "6s"
 fallback = "rank"
 
 [[ask_point]]
@@ -105,6 +112,7 @@ shape = "choice"
 impact = "low"
 data = "project"
 chain = ["rule:named", "decider:jev?min_conf=0.6", "rank", "human?after=60s"]
+deadline = "6s"
 fallback = "rank"
 
 [[ask_point]]
@@ -217,6 +225,7 @@ data = "project"
 options = ["answer", "one", "split"]
 says = { answer = "the line needs no work in the project: a reply, a thanks, a question about J4n or the session", one = "one piece of work, or steps of one change, an investigation and its fix: one lane", split = "two or more parts, each real work of its own, that separate chats could each do in their own files, faster or with a smaller context; a part may use what another makes when a brief can say it" }
 chain = ["decider:jev?min_conf=0.7"]
+deadline = "6s"
 fallback = "pick:one"
 
 [[ask_point]]
@@ -239,6 +248,7 @@ data = "project"
 options = ["yes", "no"]
 says = { yes = "the line goes on from what was just said: it answers it, confirms it, or asks for more of it", no = "the line stands alone: a new thing to do or to ask" }
 chain = ["decider:jev?min_conf=0.7"]
+deadline = "6s"
 fallback = "pick:no"
 
 [[ask_point]]
@@ -250,6 +260,7 @@ data = "project"
 options = ["none"]
 says = { none = "the line is not about any of the chats listed: Main works it" }
 chain = ["decider:jev?min_conf=0.7"]
+deadline = "6s"
 fallback = "pick:none"
 
 [[ask_point]]
@@ -261,6 +272,7 @@ data = "project"
 options = ["none"]
 says = { none = "the line does not ask for a doer: it is about something else, or the name is part of what is being said" }
 chain = ["decider:jev?min_conf=0.7"]
+deadline = "6s"
 fallback = "pick:none"
 
 # The access of a chat of a split (`orchestrate.access`): whether a chat is given a read-only copy of a file it does not write. Code asks the plan first

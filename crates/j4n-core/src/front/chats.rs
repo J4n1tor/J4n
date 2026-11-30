@@ -301,7 +301,17 @@ impl Front {
         let all: Vec<ChatRow> = self.0.binds.chats().into_iter().filter(|c| c.parent.is_none() && c.archived_ms.is_none()).collect();
         // Main works its own line: only what the read found for it takes it to a chat, and nothing here matches a word
         if self.main_works() {
-            return self.route_read(thread, text, &all, read?);
+            let read = read?;
+            let (to, why, by) = self.read_to(thread, read)?;
+            if let Some(skipped) = read.model.get("skipped") {
+                self.write(thread, "orchestrate.looked", Actor::Core, json!({ "line": crate::text::clip(text, CHAT_LINE), "read": read.json(), "ms": read.ms, "skipped": skipped }));
+            }
+            let line = Typed { thread, text, keys: &[] };
+            if let Some(problem) = self.chat_problem(&to) {
+                let hit = Hit { chat: to.clone(), why: "the read", detail: by };
+                return Some(self.route_ask(&line, &format!("{problem}: send the line there anyway, or open a new chat?"), std::slice::from_ref(&hit), None, "the chat the line is about has a problem"));
+            }
+            return Some(self.send_to(&line, &to, &Reason { why: &why, by: &by, detail: "" }));
         }
         let hits = self.hits(text, &all);
         let (to, why, by, detail) = match hits.as_slice() {
@@ -339,39 +349,24 @@ impl Front {
         })
     }
 
-    /// A line Main would work, read: about a chat (the read's `read:chat`) it goes there; going on from what a chat said it goes to the chat whose doer spoke last.
-    fn route_read(&self, thread: &str, text: &str, all: &[ChatRow], read: &super::read::Read) -> Option<Said> {
-        let (to, why, by) = match (&read.chat, &read.goes_on) {
-            (Some(c), _) if c.value.as_ref().is_some_and(|id| all.iter().any(|x| &x.id == id)) => {
-                let id = c.value.clone().unwrap_or_default();
-                (id, "the read: about this chat".to_string(), c.by.clone())
-            }
-            (_, Some(g)) if g.value => {
-                let id = self.spoke_last(all)?;
-                (id.clone(), format!("goes on from {id}'s last answer"), g.by.clone())
-            }
-            _ => return None,
-        };
-        let line = Typed { thread, text, keys: &[] };
-        if let Some(problem) = self.chat_problem(&to) {
-            let hit = Hit { chat: to.clone(), why: "the read", detail: by };
-            return Some(self.route_ask(&line, &format!("{problem}: send the line there anyway, or open a new chat?"), std::slice::from_ref(&hit), None, "the chat the line is about has a problem"));
+    /// Where the read sends a line Main would work, as (chat, why, by): the chat it is about, else, going on, the chat whose doer spoke after Main ([`Front::spoke_last`]).
+    pub(super) fn read_to(&self, thread: &str, read: &super::read::Read) -> Option<(String, String, String)> {
+        let all: Vec<ChatRow> = self.0.binds.chats().into_iter().filter(|c| c.parent.is_none() && c.archived_ms.is_none()).collect();
+        match (&read.chat, &read.goes_on) {
+            (Some(c), _) if c.value.as_ref().is_some_and(|id| all.iter().any(|x| &x.id == id)) => Some((c.value.clone().unwrap_or_default(), "the read: about this chat".to_string(), c.by.clone())),
+            (_, Some(g)) if g.value => self.spoke_last(thread, &all).map(|id| (id.clone(), format!("goes on from {id}'s last answer"), g.by.clone())),
+            _ => None,
         }
-        Some(self.send_to(&line, &to, &Reason { why: &why, by: &by, detail: "" }))
     }
 
     /// The chat whose doer spoke last (a turn of it ended or began), not the one you typed in last: an empty chat, or one you only typed to, has said
-    /// nothing a reply could go on from. The newer chat breaks a tie.
-    fn spoke_last(&self, chats: &[ChatRow]) -> Option<String> {
+    /// nothing a reply could go on from. The newer chat breaks a tie. `None` when Main (`main`) took a turn as late. On any thread a look (the read) and
+    /// J4n's own steps (a check, a review) are no turn of its doer, and a line typed while a step works on Main's thread ends it now.
+    fn spoke_last(&self, main: &str, chats: &[ChatRow]) -> Option<String> {
         let rows = self.0.tasks.book().rows();
-        chats
-            .iter()
-            .filter_map(|c| {
-                let at = rows.iter().filter(|r| r.spec.thread.as_deref() == Some(c.id.as_str()) && r.spec.doer != HUMAN).map(|r| r.ended_ms.or(r.started_ms).unwrap_or(r.queued_ms)).max()?;
-                Some((at, c.id.trim_start_matches('c').parse::<u64>().unwrap_or(0), c.id.clone()))
-            })
-            .max()
-            .map(|(_, _, id)| id)
+        let at = |t: &str| rows.iter().filter(|r| r.spec.thread.as_deref() == Some(t) && r.spec.doer != HUMAN && r.spec.role.as_deref() != Some("look") && !self.own_step(r)).map(|r| r.ended_ms.or(r.started_ms).unwrap_or(r.queued_ms)).max();
+        let (when, _, id) = chats.iter().filter_map(|c| Some((at(&c.id)?, c.id.trim_start_matches('c').parse::<u64>().unwrap_or(0), c.id.clone()))).max()?;
+        at(main).is_none_or(|m| m < when).then_some(id)
     }
 
     /// The line goes into the chat `chat`; the route row follows the send.

@@ -7,7 +7,7 @@ use crate::front_cases::{Fx, chatty, fx};
 use crate::scripted::{Beat, Scripted, end, say};
 use crate::world::Scratch;
 use j4n_core::branch::Switch;
-use j4n_core::front::Cfg;
+use j4n_core::front::{Cfg, Said};
 use j4n_core::front::catalogue::{Roster, build};
 use j4n_core::front::look::{Decision, Looked, changes_files, named_bytes, parse, scouted, standing_rule, taken};
 use j4n_core::pack::{Info, Origin};
@@ -307,4 +307,90 @@ fn a_look_waits_for_its_first_reply_apart_from_its_answer() {
     assert!(mute.contains("no reply came in 400ms"), "{mute}");
     let rambles = look_error(vec![Beat::Session("c".into()), Beat::Delta("{".into()), Beat::Pause(3_000), end(&one)], 5_000, 300).unwrap_or_default();
     assert!(rambles.contains("did not answer in time"), "the answer's wait counts from the first reply: {rambles}");
+}
+
+// ---- a line the Decider already sent to a chat ----
+
+/// Main took a turn, then chat c1 (and `c2`, when asked) answered "ping": a line that goes on, goes on from the newest chat.
+fn chats_spoke_after_main(decider: &'static str, look: &[&str], two: bool, read_model: &[&str]) -> Fx {
+    let doers = vec![chatty("claude", &["done"; 6]), chatty("cheap", look)];
+    let f = crate::front_cases::fx_deciding(doers, Some(decider), |c| {
+        looking(c);
+        c.orchestrate.read_model = read_model.iter().map(|w| w.to_string()).collect();
+    });
+    f.turn("plan the move of the proxy settings to the new file");
+    f.rig.clock.advance(1_000);
+    for chat in if two { &["c1", "c2"][..] } else { &["c1"][..] } {
+        f.say(":new ping");
+        let t = f.tasks().into_iter().find(|r| r.spec.thread.as_deref() == Some(chat) && r.spec.doer != "human").unwrap_or_else(|| panic!("{chat} took the words: {}", f.rig.dump()));
+        f.rig.finished(&t.id);
+        f.rig.clock.advance(1_000);
+    }
+    f
+}
+
+fn looks(f: &Fx) -> usize {
+    f.tasks().iter().filter(|r| r.spec.role.as_deref() == Some("look")).count()
+}
+
+/// The line is said and its task waited for: the thread it was worked in, and the route row the line got.
+fn routed_line(f: &Fx, line: &str) -> (Option<String>, Value) {
+    let Said::Started { task } = f.say(line) else { panic!("{line:?} started nothing: {}", f.rig.dump()) };
+    let thread = f.rig.finished(&task).spec.thread;
+    (thread, kinds(f, "chat.routed").pop().unwrap_or_default())
+}
+
+#[test]
+fn a_line_the_decider_already_sent_to_a_chat_makes_no_model_step_and_its_row_says_why() {
+    let kind = r#"{"kind": "one", "why": "one change"}"#;
+    // the Decider: it goes on, and no chat is named; c1 spoke after Main, so the line is c1's whatever its kind
+    let f = chats_spoke_after_main("read:goes_on=yes;read:chat=none;read:asked=none", &[kind, kind], false, &["kind"]);
+    let before = (looks(&f), kinds(&f, "orchestrate.looked").len());
+    assert_eq!(before.0, 1, "Main's own first line was read by the model: {}", f.rig.dump());
+    let (thread, r) = routed_line(&f, "yes do it");
+    assert_eq!((thread.as_deref(), r["why"].as_str(), r["by"].as_str()), (Some("c1"), Some("goes on from c1's last answer"), Some("decider:jev")), "{r}");
+    assert_eq!(looks(&f), before.0, "no look task was started for the routed line: {}", f.rig.dump());
+    let all = kinds(&f, "orchestrate.looked");
+    assert_eq!(all.len(), before.1 + 1, "the routed line has its row: {}", f.rig.dump());
+    let l = all.last().unwrap();
+    assert_eq!(l["skipped"], "routed by the Decider: the model step was not made", "{l}");
+    assert!(l["read"]["kind"].is_null() && l["read"]["goes_on"]["pick"] == true && l["usd"].is_null(), "the kind was never asked of the model: {l}");
+    // the Decider names the chat the line is about; the goes_on it left open is not asked of the model either
+    let g = chats_spoke_after_main("read:chat=c1;read:asked=none", &[kind, kind], false, &["kind", "goes_on"]);
+    let looked = looks(&g);
+    let (thread, r) = routed_line(&g, "and the lexer too");
+    assert_eq!((thread.as_deref(), r["why"].as_str()), (Some("c1"), Some("the read: about this chat")), "{r}");
+    assert_eq!(looks(&g), looked, "{}", g.rig.dump());
+    assert_eq!(kinds(&g, "orchestrate.looked").last().unwrap()["skipped"], "routed by the Decider: the model step was not made");
+    // the Decider settled every question: no model step was due, so none is said to be left out
+    let h = chats_spoke_after_main("read:kind=one;read:goes_on=yes;read:chat=none;read:asked=none", &[], false, &["kind"]);
+    let before = (looks(&h), kinds(&h, "orchestrate.looked").len());
+    assert_eq!(routed_line(&h, "yes do it").0.as_deref(), Some("c1"), "{}", h.rig.dump());
+    assert_eq!((looks(&h), kinds(&h, "orchestrate.looked").len()), before, "{}", h.rig.dump());
+}
+
+#[test]
+fn a_line_the_model_may_still_send_to_another_chat_or_that_stays_with_main_is_still_read_by_the_model() {
+    // the Decider: it goes on, the chat it is about is left open, and the model may name one: the model names c1 though c2 spoke last
+    let named = r#"{"kind": "one", "chat": "c1", "why": "it is about the first chat"}"#;
+    let f = chats_spoke_after_main("read:goes_on=yes;read:asked=none", &[named, named], true, &["kind", "chat"]);
+    let looked = looks(&f);
+    let (thread, r) = routed_line(&f, "yes do it");
+    assert_eq!(looks(&f), looked + 1, "the model read the line: {}", f.rig.dump());
+    assert_eq!((thread.as_deref(), r["why"].as_str()), (Some("c1"), Some("the read: about this chat")), "the model's chat, not the one that spoke last: {r}");
+    assert!(kinds(&f, "orchestrate.looked").iter().all(|l| l["skipped"].is_null()));
+    // Main spoke last: the line that goes on is Main's own, and is read as every line of Main's is
+    let kind = r#"{"kind": "one", "why": "one change"}"#;
+    let g = crate::front_cases::fx_deciding(vec![chatty("claude", &["done"; 4]), chatty("cheap", &[kind, kind])], Some("read:goes_on=yes;read:chat=none;read:asked=none"), looking);
+    g.say(":new ping");
+    let t = g.tasks().into_iter().find(|r| r.spec.thread.as_deref() == Some("c1") && r.spec.doer != "human").expect("c1 took the words");
+    g.rig.finished(&t.id);
+    g.rig.clock.advance(1_000);
+    g.turn("plan the move of the proxy settings to the new file");
+    g.rig.clock.advance(1_000);
+    let looked = looks(&g);
+    let Said::Started { task } = g.say("yes do it") else { panic!("{}", g.rig.dump()) };
+    assert_eq!(g.rig.finished(&task).spec.thread.as_deref(), Some("main"), "{}", g.rig.dump());
+    assert_eq!(looks(&g), looked + 1, "the line was read by the model: {}", g.rig.dump());
+    assert_eq!(kinds(&g, "orchestrate.looked").last().unwrap()["taken"], "goes_on");
 }

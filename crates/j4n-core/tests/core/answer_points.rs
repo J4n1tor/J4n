@@ -52,6 +52,7 @@ fn pt(shape: ShapeKind, impact: Impact, chain: &[&str], fallback: &str) -> AskPo
         fallback: parse_fallback(fallback).unwrap(),
         rank: None,
         breaker: true,
+        deadline_ms: None,
     }
 }
 
@@ -540,6 +541,31 @@ fn an_unknown_step_kind_or_a_bad_step_leaves_the_point_out_and_names_the_step() 
     assert!(text.contains("chain step 2") && text.contains("chain step 3") && !text.contains("chain step 1"), "{text}");
     assert!(found.iter().all(|p| p.level == Level::Refused && p.at == "[[ask_point]] odd"));
     assert_eq!(ps.len(), 25, "the others still load");
+}
+
+#[test]
+fn the_questions_that_hold_a_line_wait_six_seconds_on_machines_and_the_others_as_long_as_they_take() {
+    let holding = ["intake", "chats", "who:work", "who:main", "who:plan", "who:review", "read:kind", "read:goes_on", "read:chat", "read:asked"];
+    let (ps, _) = points(&base());
+    for p in &ps {
+        assert_eq!(p.deadline_ms, holding.contains(&p.id.as_str()).then_some(6_000), "{}", p.id);
+    }
+    assert!(holding.iter().all(|id| ps.iter().any(|p| p.id == *id)), "every one of them is a base point");
+}
+
+#[test]
+fn a_deadline_reads_as_a_duration_and_one_that_is_not_leaves_the_point_out() {
+    let fields = |d: &str| format!("shape = \"yesno\"\nimpact = \"low\"\nfallback = \"safe\"\nchain = [\"decider:jev\"]\ndeadline = \"{d}\"");
+    let (t, problems) = with_home(&entry("timed", &fields("1500ms")));
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(points(&t).0.iter().find(|p| p.id == "timed").map(|p| p.deadline_ms), Some(Some(1_500)));
+    for bad in ["soon", "0s"] {
+        let (t, problems) = with_home(&entry("timed", &fields(bad)));
+        let (ps, found) = points(&t);
+        assert!(ps.iter().all(|p| p.id != "timed"), "{bad}");
+        let text = format!("{}\n{}", texts(&problems), texts(&found));
+        assert!(text.contains("deadline"), "{bad}: {text}");
+    }
 }
 
 #[test]

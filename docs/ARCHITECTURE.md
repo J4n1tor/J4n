@@ -138,6 +138,7 @@ has a `kind` and, when it belongs to one, a task id. The kinds a reader needs mo
 | `run.tool_call`, `run.shell`, `run.message` | a doer acts or speaks |
 | `gate.verdict` | the gate judges an effect |
 | `ask.step`, `ask.answered` | an answerer in a chain is tried, and the ask is answered |
+| `ask.late` | a call that outlived its ask's deadline ends, and what it said is kept for the record only |
 | `decider` | a decider answers a question |
 | `rule` | a rule fires |
 | `edit.applied`, `change.recorded` | a file or a setting changes |

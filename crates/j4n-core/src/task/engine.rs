@@ -154,6 +154,8 @@ enum Msg {
     /// A run said it failed, and the rules have had their say (they come first in the inbox): the task, the run, the words and
     /// the kind of failure. A task still running then fails.
     Failed(String, u32, String, Class),
+    /// The process is leaving: every open task stops as interrupted, and nothing new is begun after.
+    Close(Sender<Result<(), Problem>>),
     Stop,
 }
 
@@ -291,6 +293,7 @@ impl Tasks {
             rstate: RuleState::default(),
             acting: None,
             missing: HashSet::new(),
+            closing: false,
         };
         for row in book.open() {
             engine.put(&row.id, "task.stopped", Actor::Core, json!({ "why": Why::Interrupted }));
@@ -378,6 +381,16 @@ impl Tasks {
         // what the Log has taken is on its way to the loop from the writer's thread: it is let get there before the barrier is set
         self.0.log.sync();
         self.ask(Msg::Sync)
+    }
+
+    /// The process is leaving: every task still open stops as interrupted, its streamed words kept and its run told to stop, while its
+    /// doer is still there to be told; after it, no task is started, carried on or answered by a rule. Called before the doers are shut
+    /// down: a run its doer ends first stops as a failure of the doer, and its menu offers to try again instead of to carry on. A loop
+    /// held up in a doer is waited for `wait` at most: then the doers are shut down as before, which frees it.
+    pub fn close(&self, wait: Duration) -> Result<(), Problem> {
+        let (reply, answer) = mpsc::channel();
+        self.0.tx.send(Msg::Close(reply)).map_err(|_| refused("tasks", "the loop has stopped"))?;
+        answer.recv_timeout(wait).map_err(|_| refused("tasks", "the loop did not stop its tasks in time"))?
     }
 
     /// [`Tasks::sync`] for what the caller's own thread wrote: the loop had each event when its write returned, so only the loop is waited for, with no sync to disk.
@@ -602,6 +615,8 @@ struct Engine {
     acting: Option<(u64, u8)>,
     /// The connectors whose windows were said to be missing: once each.
     missing: HashSet<String>,
+    /// The process is leaving ([`Tasks::close`]): what is open has been stopped, and nothing is begun.
+    closing: bool,
 }
 
 /// Tell a run something; a run that panics when told is a run that refused.
@@ -669,6 +684,10 @@ impl Engine {
     }
 
     fn handle(&mut self, msg: Msg) {
+        // once the process is leaving, what a timer, a rule or a finished walk would begin is not begun
+        if self.closing && matches!(msg, Msg::Timer(_) | Msg::Event(_) | Msg::Walked(..)) {
+            return;
+        }
         match msg {
             Msg::Spawn(spec, by, reply) => {
                 let r = self.guard().and_then(|()| self.spawn(*spec, by));
@@ -690,11 +709,21 @@ impl Engine {
                 let _ = reply.send(Ok(()));
             }
             Msg::Failed(id, epoch, message, class) => self.on_failed(&id, epoch, message, class),
+            Msg::Close(reply) => {
+                self.closing = true;
+                for row in self.book.open() {
+                    self.stop(&row.id, Why::Interrupted, Actor::Core);
+                }
+                let _ = reply.send(Ok(()));
+            }
             Msg::Stop => {}
         }
     }
 
     fn guard(&self) -> Result<(), Problem> {
+        if self.closing {
+            return Err(refused("tasks", "J4n is leaving: nothing new is started"));
+        }
         self.failed.clone().map_or(Ok(()), Err)
     }
 

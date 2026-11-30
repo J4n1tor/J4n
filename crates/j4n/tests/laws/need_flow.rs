@@ -61,6 +61,12 @@ fn card(d: &Dirs) -> (World, Serve) {
     let world = open(d);
     let mut serve = Serve::new(world.front.clone());
     serve.up(Up::Hello { api: j4n_proto::API });
+    // the start waits for no doer's probe: the card comes on the tick after claude's answer lands
+    let end = std::time::Instant::now() + crate::support::PATIENCE;
+    while world.front.need_asks().is_empty() && std::time::Instant::now() < end {
+        serve.tick();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     (world, serve)
 }
 
@@ -83,6 +89,27 @@ fn the_switch_on_with_no_model_named_shows_one_card_with_what_was_found_and_four
     world.front.need_check("main");
     assert_eq!(world.front.need_asks().len(), 1);
     assert!(!found.iter().any(|f| f.contains("opus")), "{found:?}");
+    world.close();
+}
+
+#[test]
+fn a_card_judged_on_the_tick_is_sent_to_a_screen_already_watching_the_questions() {
+    let d = Dirs::new("need-pushed");
+    claude(&d);
+    orchestrating(&d);
+    let world = open(&d);
+    let mut serve = Serve::new(world.front.clone());
+    serve.up(Up::Hello { api: j4n_proto::API });
+    // the screen watches the questions once, before claude's probe is in, and asks for them no more
+    assert!(asks(&mut serve).is_empty(), "no card before the probe lands");
+    let end = std::time::Instant::now() + crate::support::PATIENCE;
+    let mut sent = Vec::new();
+    while sent.is_empty() && std::time::Instant::now() < end {
+        sent = serve.tick().into_iter().filter_map(|d| if let Down::Asks { open } = d { Some(open) } else { None }).flatten().collect();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(sent.iter().map(|a| a.ask.as_str()).collect::<Vec<_>>(), ["need:1"], "the tick that opened the card sent it: {sent:?}");
+    assert!(serve.tick().into_iter().all(|d| !matches!(d, Down::Asks { .. })), "and sends it once");
     world.close();
 }
 

@@ -54,7 +54,7 @@ fn of(r: &Row) -> String {
 impl Front {
     /// Whether a task is a step of J4n's own: the check of a change (an envoy's watch has the role `check` and is no step), a review, or a branch of a
     /// turn whose doer cannot carry on in a session (a steer of it is refused). A chore and Main's own turn are not.
-    fn own_step(&self, r: &Row) -> bool {
+    pub(super) fn own_step(&self, r: &Row) -> bool {
         let role = r.spec.role.as_deref();
         (r.spec.doer == "check" && role.is_none())
             || role == Some("review")

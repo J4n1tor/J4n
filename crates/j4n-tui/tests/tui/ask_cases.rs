@@ -1344,3 +1344,24 @@ fn a_plain_digit_on_an_empty_line_still_does() {
     open(&mut a, vec![choice("plan", "a", &["x", "y", "z"])]);
     assert_eq!(hit(&mut a, &["2"]), [answer("plan", Reply::Pick { id: "y".into() })]);
 }
+
+/// The card J4n holds a line on while the chat's work waits out a limit: its options are numbered as any choice, `2` leaves the line
+/// unsent, and `esc` only puts the card off, sending nothing: the card offers no answer that only `esc` gives.
+#[test]
+fn the_card_of_a_held_line_is_answered_by_its_digits_and_esc_sends_nothing() {
+    let held = AskView {
+        ask: "cool:t1".into(),
+        asker: "j4n".into(),
+        question: "t1 waits out a limit of claude, back in 2:00. What becomes of this line?".into(),
+        shape: Shape::Choice,
+        options: vec![pick("stop", "stop t1 and start this line"), pick("leave", "leave the line unsent: t1 waits on")],
+        ..AskView::default()
+    };
+    let labels: Vec<String> = options(&held, "").iter().map(|o| o.label.clone()).collect();
+    assert_eq!(labels, ["stop t1 and start this line", "leave the line unsent: t1 waits on"], "no row of its own words under it");
+    let mut a = crate::world::app();
+    open(&mut a, vec![held.clone()]);
+    assert_eq!(hit(&mut a, &["2"]), [answer("cool:t1", Reply::Pick { id: "leave".into() })]);
+    assert_eq!(hit(&mut a, &["esc"]), Vec::<Up>::new());
+    assert!(a.asks_shown().is_empty(), "put off, still open in the core");
+}

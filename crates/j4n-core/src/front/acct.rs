@@ -2,7 +2,7 @@
 //! here. A turn goes to one that is not limited; a chat that waits out a limit goes on at once when another is open, and an account signed in
 //! meanwhile is one of them. What a login has said of its limit is the Log's (`Usage::limited_until`); the pick is pure ([`choose`]).
 
-use super::Front;
+use super::{Front, Said};
 use super::thread::Binding;
 use super::usage::hm;
 use crate::change::Actor;
@@ -129,6 +129,7 @@ impl Front {
     pub fn limits_step(&self, thread: &str) {
         let cooling: Vec<Row> = self.0.tasks.book().open().into_iter().filter(|r| r.spec.thread.as_deref() == Some(thread) && matches!(r.state, State::Cooling { .. })).collect();
         cooling.iter().for_each(|r| self.move_cooling(thread, r));
+        self.cool_stale(Some(thread));
     }
 
     /// Every chat that waits out a limit, as [`limits_step`](Front::limits_step) does one: a limit was said, or an account was signed in.
@@ -137,6 +138,7 @@ impl Front {
         threads.sort();
         threads.dedup();
         threads.iter().for_each(|t| self.limits_step(t));
+        self.cool_stale(None);
     }
 
     fn move_cooling(&self, thread: &str, row: &Row) {
@@ -157,5 +159,215 @@ impl Front {
             }
             Err(p) => self.note(thread, &format!("{} could not go on as {}: {}", row.id, name(&to), p.msg), "dim"),
         }
+    }
+}
+
+/// A line typed in a chat whose work waits out a limit: it is held on a card until the operator says what becomes of it. It is never sent
+/// to the task that waits, which would leave it waiting too, for as long as `cool.max`; nor is it started beside that task, in its session.
+#[derive(Debug, Clone)]
+pub(super) struct Cooled {
+    /// `cool:<task>`.
+    pub id: String,
+    pub task: String,
+    pub line: String,
+    pub keys: Vec<String>,
+    pub question: String,
+    /// `(id, label)`: `move`, when a login is open to go on as now, `stop` and `leave`.
+    pub options: Vec<(String, String)>,
+    /// The login `move` goes on as (empty: the doer's own).
+    pub to: Option<String>,
+}
+
+/// What a card's `move` is: the task goes on now as the open login, and takes the line.
+const MOVE: &str = "move";
+/// What a card's `stop` is: the task stops, and the line is the chat's next turn.
+const STOP: &str = "stop";
+/// What a card's `leave` is: the line is not sent, and the task waits on. It is an option of its own, as every screen numbers it: `esc`
+/// only puts a question off.
+const LEAVE: &str = "leave";
+
+impl Front {
+    /// The work of the thread that waits out a limit, the newest first: a command run since (a flow of `:account`) is newer, and does not hide it.
+    pub(super) fn cooling(&self, thread: &str) -> Option<Row> {
+        self.0.tasks.book().open().into_iter().rev().find(|r| r.spec.thread.as_deref() == Some(thread) && r.spec.doer != crate::task::HUMAN && r.spec.parent.is_none() && matches!(r.state, State::Cooling { .. }))
+    }
+
+    /// A login `row` could go on as now: one that is open, the one it waits for left out. A pin does not hide it: the card says so and the
+    /// operator picks.
+    fn open_login(&self, row: &Row) -> Option<String> {
+        let from = row.spec.account.clone().unwrap_or_default();
+        let model = row.spec.tune.model.clone().unwrap_or_default();
+        let logins = self.logins_of(&row.spec.doer);
+        match choose(&self.candidates(&row.spec.doer, &model, &logins, Some(&from)), None) {
+            Some(Chosen::Open(to)) => Some(to),
+            _ => None,
+        }
+    }
+
+    /// A line typed while `row` waits out a limit. A login that is open takes the task first, as at a limit; one it could not take (a pin)
+    /// is offered on a card, beside stopping the task for the line. The card says how long the wait is; the line is held on it.
+    pub(super) fn cool_line(&self, thread: &str, text: &str, keys: &[String], row: &Row) -> Said {
+        self.limits_step(thread);
+        // it went on, or ended, meanwhile: the line goes as a line does
+        let Some(State::Cooling { until_ms }) = self.0.tasks.book().get(&row.id).map(|r| r.state) else { return self.carry_on(thread, text, keys) };
+        let left = hm(until_ms.saturating_sub(self.log().clock().now_ms()));
+        let from = name(row.spec.account.as_deref().unwrap_or_default()).to_string();
+        let id = &row.id;
+        let to = self.open_login(row);
+        let mut options = Vec::new();
+        if let Some(to) = &to {
+            options.push((MOVE.to_string(), format!("go on now as {}: {id} carries on there, in a new session, and takes this line", name(to))));
+        }
+        options.push((STOP.to_string(), format!("stop {id} and start this line")));
+        options.push((LEAVE.to_string(), format!("leave the line unsent: {id} waits on")));
+        let question = format!("{id} waits out a limit of {from}, back in {left}. What becomes of this line?");
+        let card = Cooled { id: format!("cool:{id}"), task: id.clone(), line: text.to_string(), keys: keys.to_vec(), question: question.clone(), options, to };
+        let was = self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string(), card.clone());
+        if let Some(was) = was {
+            self.note(thread, &format!("the line \"{}\" was not sent: a newer line took its card", crate::text::line(&was.line, 60)), "dim");
+        }
+        let menu: Vec<String> = card.options.iter().enumerate().map(|(i, o)| format!("{} {}", i + 1, o.1)).collect();
+        self.note(thread, &format!("{question} · {}", menu.join(" · ")), "warn");
+        Said::Asking { ask: card.id }
+    }
+
+    /// Whether the task of card `c` still waits out its limit.
+    fn cool_open(&self, c: &Cooled) -> bool {
+        self.0.tasks.book().get(&c.task).is_some_and(|r| matches!(r.state, State::Cooling { .. }))
+    }
+
+    /// The cards whose task no longer waits (it was moved, its timer fired, it was stopped) are dropped, of `thread` or of every chat, and each
+    /// says its line was not sent: a line typed for a wait is not sent hours later, nor does a dead card take a number meant for another question.
+    /// The screen's event path runs it on each event that takes a task out of its wait, and `:stop` after its order, so the note comes then.
+    pub(super) fn cool_stale(&self, thread: Option<&str>) {
+        let held: Vec<(String, Cooled)> = self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(t, _)| thread.is_none_or(|x| x == t.as_str())).map(|(t, c)| (t.clone(), c.clone())).collect();
+        for (t, c) in held.into_iter().filter(|(_, c)| !self.cool_open(c)) {
+            let gone = {
+                let mut cools = self.0.cools.lock().unwrap_or_else(|e| e.into_inner());
+                cools.get(&t).is_some_and(|now| now.id == c.id) && cools.remove(&t).is_some()
+            };
+            if gone {
+                self.cool_gone(&t, &c);
+            }
+        }
+    }
+
+    /// What a card whose task no longer waits says of its line.
+    fn cool_gone(&self, thread: &str, c: &Cooled) {
+        let ended = self.0.tasks.book().get(&c.task).is_none_or(|r| r.state.is_terminal());
+        let went = if ended { "ended" } else { "went on" };
+        self.note(thread, &format!("the line \"{}\" was not sent: {} {went} before the card was answered · type it again if it still stands", crate::text::line(&c.line, 60), c.task), "dim");
+    }
+
+    /// What a restart ends, said before it: every task that waits out a limit is stopped by it and does not go on by itself after it, and a
+    /// line held on a card is not sent.
+    pub(super) fn cool_restart(&self, thread: &str) {
+        let now = self.log().clock().now_ms();
+        let cooling: Vec<String> = self.0.tasks.book().open().into_iter().filter(|r| r.spec.doer != crate::task::HUMAN).filter_map(|r| if let State::Cooling { until_ms } = r.state { Some(format!("{}, which waits out a limit (back in {})", r.id, hm(until_ms.saturating_sub(now)))) } else { None }).collect();
+        if cooling.is_empty() {
+            return;
+        }
+        let held = if self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).is_empty() { "" } else { " · the line held on its card is not sent" };
+        self.note(thread, &format!("the restart stops {}: nothing of it goes on by itself after the restart{held}", cooling.join(" and ")), "warn");
+    }
+
+    /// A line the inbox keeps while `row` waits out a limit: the receipt says how long that is, and the way to end it now.
+    pub(super) fn cool_kept(&self, thread: &str, row: &Row) {
+        if let State::Cooling { until_ms } = row.state {
+            let left = hm(until_ms.saturating_sub(self.log().clock().now_ms()));
+            self.note(thread, &format!("{} waits out a limit, back in {left}: the inbox keeps the line for when it ends · `:stop` ends it now", row.id), "dim");
+        }
+    }
+
+    /// The cards of lines held while a task waits out a limit, as the operator is shown them (`Down::Asks`); one whose task went on is not shown.
+    pub fn cool_asks(&self) -> Vec<j4n_proto::AskView> {
+        use j4n_proto::{AskView, By, Cell, Choice, Shape, Tone};
+        let held: Vec<Cooled> = self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        held.into_iter()
+            .filter(|c| self.cool_open(c))
+            .map(|c| AskView {
+                ask: c.id.clone(),
+                asker: "j4n".into(),
+                question: c.question.clone(),
+                shape: Shape::Choice,
+                options: c.options.iter().map(|(id, label)| Choice { id: id.clone(), label: label.clone(), by: By::Operator, ..Choice::default() }).collect(),
+                facts: vec![Cell::new(crate::text::line(&c.line, 60), Tone::Dim)],
+                why: format!("{} waits for its login to be let in again: a line is not left to wait behind it", c.task),
+                ..AskView::default()
+            })
+            .collect()
+    }
+
+    /// The answer to a card of this module (`cool:<task>`), from a button or a key: `None` when `ask` is not one.
+    pub(super) fn cool_reply(&self, ask: &str, reply: &j4n_proto::Reply) -> Option<Said> {
+        if !ask.starts_with("cool:") {
+            return None;
+        }
+        let thread = self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, c)| c.id == ask).map(|(t, _)| t.clone());
+        let Some(thread) = thread else { return Some(Said::Refused("that question is not open any more".into())) };
+        self.cool_stale(Some(&thread));
+        if !self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&thread) {
+            return Some(Said::Nothing);
+        }
+        Some(match reply {
+            j4n_proto::Reply::Pick { id } => self.cool_answer(&thread, id),
+            // a screen that answers a choice with a no means what `leave` does
+            j4n_proto::Reply::No => self.cool_answer(&thread, LEAVE),
+            _ => self.refuse(&thread, "answer with one of the options".into()),
+        })
+    }
+
+    /// A line that answers the card of `thread`: its number or an option's id. It is asked only while no question of a task is answered
+    /// from the chat (`say_with` reads them as the binder does, a sub-chat's from Main included): a number is then that question's. Any other
+    /// line is a new line, and takes the card.
+    pub(super) fn cool_picked(&self, thread: &str, text: &str) -> Option<Said> {
+        self.cool_stale(Some(thread));
+        let id = {
+            let cools = self.0.cools.lock().unwrap_or_else(|e| e.into_inner());
+            let c = cools.get(thread)?;
+            let text = text.trim();
+            match text.parse::<usize>() {
+                Ok(n) => c.options.get(n.wrapping_sub(1)).map(|o| o.0.clone()),
+                Err(_) => c.options.iter().find(|o| o.0.eq_ignore_ascii_case(text)).map(|o| o.0.clone()),
+            }?
+        };
+        Some(self.cool_answer(thread, &id))
+    }
+
+    /// The pick `id` on the card of `thread`. The task is read again first: one that went on or ended meanwhile is neither stopped nor moved,
+    /// and the line is said not sent.
+    fn cool_answer(&self, thread: &str, id: &str) -> Said {
+        let Some(c) = self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).remove(thread) else { return self.refuse(thread, "no question waits for an answer".into()) };
+        let Some(row) = self.0.tasks.book().get(&c.task).filter(|r| matches!(r.state, State::Cooling { .. })) else {
+            self.cool_gone(thread, &c);
+            return Said::Nothing;
+        };
+        match id {
+            MOVE => {
+                let to = c.to.clone().unwrap_or_default();
+                let from = row.spec.account.clone().unwrap_or_default();
+                let why = format!("{} is limited: you chose to go on as {}", name(&from), name(&to));
+                let order = Ctl::Move { account: Some(to.clone()).filter(|t| !t.is_empty()), why: why.clone() };
+                if let Err(p) = self.0.tasks.ctl(&c.task, order, Actor::Operator) {
+                    return self.refuse(thread, format!("{} could not go on as {}: {}", c.task, name(&to), p.msg));
+                }
+                self.write(thread, "account.routed", Actor::Operator, json!({ "doer": row.spec.doer, "task": c.task, "from": Some(from).filter(|f| !f.is_empty()), "to": Some(to.clone()).filter(|t| !t.is_empty()), "why": why, "moved": true }));
+                self.note(thread, &format!("{} · {}: {why} · a new session", row.spec.doer, name(&to)), "warn");
+            }
+            STOP => {
+                if let Err(p) = self.0.tasks.ctl(&c.task, Ctl::Abort, Actor::Operator) {
+                    return self.refuse(thread, p.msg);
+                }
+            }
+            LEAVE => {
+                self.note(thread, &format!("the line was not sent: {} waits on", c.task), "dim");
+                return Said::Nothing;
+            }
+            other => {
+                self.0.cools.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string(), c.clone());
+                return self.refuse(thread, format!("`{other}` is not an option of the card"));
+            }
+        }
+        self.carry_on(thread, &c.line, &c.keys)
     }
 }

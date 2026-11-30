@@ -12,11 +12,15 @@ use j4n_tui::App;
 use j4n_tui::headless::{Headless, KeyCode, press, ctrl, typed};
 use std::collections::BTreeMap;
 use std::hint::black_box;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[allow(dead_code)]
+#[path = "support/yardstick.rs"]
+mod yardstick;
+
 /// What the screen is held to, in microseconds; a ceiling above it is refused. `None` where it asks for "no visible delay".
-const SPEC_US: [(&str, u64); 14] = [
+const SPEC_US: [(&str, u64); 23] = [
     ("first_frame_main", 100_000),
     ("frame_main_160x48", 1_000),
     ("key_main_160x48", 16_000),
@@ -31,6 +35,28 @@ const SPEC_US: [(&str, u64); 14] = [
     ("log_1m_sort", 250_000),
     ("flood_frame", 50_000),
     ("resize_main", 16_000),
+    ("start_first_log4k", 70_000),
+    ("start_main_log4k", 150_000),
+    ("start_main_log4k_cold", 250_000),
+    ("line_started_code_log4k", 100_000),
+    ("line_started_decider_1s", 1_150_000),
+    ("line_started_decider_stall", 6_500_000),
+    ("turn_first_log4k", 100_000),
+    ("key_chat_log4k", 16_000),
+    ("frame_wait_chat_log4k", 1_500),
+];
+
+/// The cases whose spec is a goal not met yet: each ceiling is three times what was measured when the case came, it only goes down,
+/// and it may stand above the spec until the spec is met. A case leaves this list in the change that brings its ceiling under its spec.
+const UNMET: [&str; 8] = [
+    "start_first_log4k",
+    "start_main_log4k",
+    "start_main_log4k_cold",
+    "line_started_code_log4k",
+    "line_started_decider_1s",
+    "line_started_decider_stall",
+    "turn_first_log4k",
+    "frame_wait_chat_log4k",
 ];
 
 fn root() -> PathBuf {
@@ -287,6 +313,238 @@ fn measure() -> BTreeMap<&'static str, u64> {
     got
 }
 
+/// How many rounds a case of the real start or the real line takes: each opens a project of a real size, so it is kept to a few.
+const REAL_ROUNDS: usize = 3;
+
+/// What an operator gives the screen once it is up, before typing: the start's own work in the background has its moment.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// The best of `times`.
+fn least(times: &[Duration]) -> Duration {
+    times.iter().copied().min().unwrap_or_default()
+}
+
+/// One start of the screen on `project` and `home`, from before the world is opened: the end of the first frame and of the main frame
+/// (the one that shows the keys row), and the world and screen, still up.
+fn start(project: &Path, home: &Path, claude: &str) -> (Duration, Duration, j4n::wire::World, yardstick::Screen) {
+    let t = Instant::now();
+    let world = yardstick::open(project, home, claude);
+    let said: Vec<&String> = world.notices.iter().filter(|n| n.contains("log") || n.contains("fold")).collect();
+    assert!(said.is_empty(), "the start found something to say about the Log or the folds: {said:?}");
+    let screen = yardstick::Screen::launch(&world, &["⏎"]);
+    screen.until("the main frame", Duration::from_secs(30), |s| s.shown("⏎").is_some());
+    let first = screen.sink.first_end().expect("a first frame") - t;
+    let main = screen.sink.shown("⏎").expect("the main frame") - t;
+    (first, main, world, screen)
+}
+
+fn stop(world: j4n::wire::World, screen: yardstick::Screen) {
+    screen.close();
+    world.close();
+}
+
+/// Whether the Decider of `world` has passed every point it has cases for, in this Log.
+fn decider_ready(world: &j4n::wire::World) -> bool {
+    let due = world.front.asks().prober.as_ref().map_or(0, |p| p.targets(Some("decider:jev")).len());
+    world.front.log().sync();
+    let passed: std::collections::BTreeSet<String> = world.front.log().read(0).filter(|e| e.kind == "probe.result" && e.data["answerer"] == "decider:jev" && e.data["passed"] == true).map(|e| e.data["point"].as_str().unwrap_or_default().to_string()).collect();
+    due > 0 && passed.len() >= due
+}
+
+fn wait_ready(world: &j4n::wire::World) {
+    let end = Instant::now() + Duration::from_secs(120);
+    while !decider_ready(world) {
+        assert!(Instant::now() < end, "the loopback Decider never passed its probe cases");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The `deadline` of the base pack's questions that hold a line.
+const LINE_DEADLINE: Duration = Duration::from_secs(6);
+
+/// A first line, on the generated Log, with the Decider at `url`: the line as the miner found it and its time.
+fn decider_line(dir: &Path, fresh: &Path, home: &Path, stand: &yardstick::StandIn, wait: Duration) -> (yardstick::Line, Duration) {
+    let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
+    yardstick::copy_dir(fresh, &p);
+    yardstick::copy_dir(home, &h);
+    yardstick::decider_at(&h, stand.url());
+    let claude = yardstick::claude(&yardstick::scratch(dir, "bin"), &yardstick::turn(None));
+    stand.wait(Duration::ZERO);
+    let (_, _, world, screen) = start(&p, &h, &claude);
+    wait_ready(&world);
+    screen.settle(SETTLE);
+    stand.wait(wait);
+    let (conns, head) = (stand.connections(), world.front.log().head());
+    let (line, _, took) = yardstick::time_line(&world, &screen, "look at the parser and say what it does", Duration::from_secs(900));
+    stand.wait(Duration::ZERO);
+    world.front.log().sync();
+    let kept: Vec<String> = world.front.log().read(head).filter(|e| e.kind == "ask.step" && e.data["answerer"] == "decider:jev").map(|e| format!("{} {}", e.data["ask"], e.data["reused"])).collect();
+    println!("bench: the line's asks of the Decider and whether each went over a kept connection: {kept:?}; new connections {}", stand.connections() - conns);
+    // a question that holds a line waits on the Decider for its deadline at most
+    assert!(!line.rounds.is_empty() && took >= wait.min(LINE_DEADLINE), "the line did not wait for the Decider: {line:?} in {took:?}; it was asked {:?}", stand.asked());
+    stop(world, screen);
+    (line, took)
+}
+
+/// One round of a line in the bound chat of a copy of `template`: the time from ⏎ to its work and to its first word drawn, a key to its
+/// frame (the mean of 20), the CPU of one frame while a turn waits, and how many whole-Log reads the line took.
+fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration, Duration, Duration, u64) {
+    let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
+    yardstick::copy_dir(template, &p);
+    yardstick::copy_dir(plain, &h);
+    let claude = yardstick::claude(&yardstick::scratch(dir, "bin"), &(yardstick::turn(None) + &yardstick::turn(Some(3.0))));
+    let (_, _, world, screen) = start(&p, &h, &claude);
+    screen.settle(SETTLE);
+    screen.sink.arm(yardstick::FIRST_WORD);
+    let reads = world.front.log().reads();
+    let (said, enter, took) = yardstick::time_line(&world, &screen, "look at the parser and say what it does", Duration::from_secs(60));
+    assert!(said.rounds.is_empty(), "a line in a bound chat asks nothing: {said:?}");
+    screen.until("the first word", Duration::from_secs(30), |s| s.shown(yardstick::FIRST_WORD).is_some());
+    let word = screen.sink.shown(yardstick::FIRST_WORD).expect("the first word") - enter;
+    let reads = world.front.log().reads() - reads;
+    screen.settle(Duration::from_millis(300));
+    // a letter typed and taken back, each to its frame
+    let times: Vec<Duration> = (0..20)
+        .map(|i| {
+            let before = screen.sink.frames();
+            let k = if i % 2 == 0 { press(KeyCode::Char('x')) } else { press(KeyCode::Backspace) };
+            let t = Instant::now();
+            screen.keys(vec![k]);
+            screen.until("the key's frame", Duration::from_secs(10), |s| s.frames() > before);
+            screen.sink.last_end().expect("a frame") - t
+        })
+        .collect();
+    let key = times.iter().sum::<Duration>() / times.len() as u32;
+    // the second turn waits three seconds before its first word: the frames of its loading sign, on the CPU of the drawing thread
+    yardstick::time_line(&world, &screen, "and the server, what does it do", Duration::from_secs(60));
+    std::thread::sleep(Duration::from_millis(300));
+    let (cpu, frames) = (screen.cpu_ns(), screen.sink.frames());
+    std::thread::sleep(Duration::from_millis(1_500));
+    let drawn = screen.sink.frames() - frames;
+    assert!(drawn >= 3, "a waiting turn draws its loading sign: {drawn} frames in 1.5 s");
+    let wait = Duration::from_nanos((screen.cpu_ns() - cpu) / drawn as u64);
+    stop(world, screen);
+    (took, word, key, wait, reads)
+}
+
+/// The start and the line on a Log of a real size, through the real open path: the world opened as the binary opens it, the screen
+/// loop of the binary drawn into memory, a Claude Code that plays a paced turn, a Decider on the loopback.
+fn real(got: &mut BTreeMap<&'static str, u64>) {
+    let mut put = |name: &'static str, d: Duration| {
+        got.insert(name, d.as_micros().max(1) as u64);
+    };
+    let dir = std::env::temp_dir().join(format!("j4n-yardstick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // the templates: the Log with `main` bound, its folds saved by a start and a quit; the same with none saved; the Log with `main`
+    // let go, for a first line
+    let (warm, cold, fresh) = (dir.join("warm"), dir.join("cold"), dir.join("fresh"));
+    let head = yardstick::write_log(&cold, false, yardstick::EVENTS);
+    yardstick::write_log(&fresh, true, yardstick::EVENTS);
+    let (plain, jev) = (dir.join("home-plain"), dir.join("home-jev"));
+    yardstick::home(&plain, None);
+    let claude = yardstick::claude(&dir.join("bin-plain"), &yardstick::turn(None));
+    yardstick::copy_dir(&cold, &warm);
+    let (_, _, world, screen) = start(&warm, &plain, &claude);
+    assert!(world.front.log().head() >= head, "the generated Log was not the one opened");
+    println!("bench: the generated Log: {head} events, {} bytes; the start's notices: {:?}", dir_bytes(&cold.join(".j4n/log")), world.notices);
+    stop(world, screen);
+    let (_, _, world, screen) = start(&fresh, &plain, &claude);
+    stop(world, screen);
+    assert!(std::fs::read_dir(warm.join(".j4n/folds")).is_ok_and(|d| d.count() > 0), "a start and a quit save the folds");
+    // the Decider's probe cases, passed once with no wait: a later start takes the pass from the home's record
+    let stand = yardstick::StandIn::start();
+    yardstick::home(&jev, Some(stand.url()));
+    {
+        let p = yardstick::scratch(&dir, "p");
+        yardstick::copy_dir(&fresh, &p);
+        let world = yardstick::open(&p, &jev, &claude);
+        stand.learn(&world);
+        // the start runs the cases too, and may have put one before the stand-in learned it: a point that run holds is not run here,
+        // so the cases are put again until every point has passed
+        let prober = world.front.asks().prober.clone().expect("a prober");
+        let end = Instant::now() + Duration::from_secs(120);
+        while !decider_ready(&world) {
+            assert!(Instant::now() < end, "the loopback Decider never passed its probe cases");
+            prober.run(&prober.targets(Some("decider:jev")));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        world.close();
+    }
+    // the stalled Decider: one round, on a thread of its own, while the rest is timed (it waits, and takes no CPU)
+    let stall = {
+        let (dir, fresh, jev) = (dir.clone(), fresh.clone(), jev.clone());
+        let stalled = yardstick::StandIn::start();
+        stalled.copy_cases(&stand);
+        std::thread::spawn(move || {
+            let (line, took) = decider_line(&dir, &fresh, &jev, &stalled, Duration::from_secs(40));
+            println!("bench: a first line with a Decider that stalls 40 s: {took:?}, rounds {:?} ms", line.rounds);
+            took / line.rounds.len() as u32
+        })
+    };
+
+    let rest = Instant::now();
+    // the start: the first frame and the main frame, folds saved and none
+    let rounds = |template: &Path, n: usize| -> (Vec<Duration>, Vec<Duration>) {
+        (0..n)
+            .map(|_| {
+                let (p, h) = (yardstick::scratch(&dir, "p"), yardstick::scratch(&dir, "h"));
+                yardstick::copy_dir(template, &p);
+                yardstick::copy_dir(&plain, &h);
+                let (first, main, world, screen) = start(&p, &h, &claude);
+                stop(world, screen);
+                (first, main)
+            })
+            .unzip()
+    };
+    let (first, main) = rounds(&warm, REAL_ROUNDS + 2);
+    put("start_first_log4k", least(&first));
+    put("start_main_log4k", least(&main));
+    let (_, main_cold) = rounds(&cold, REAL_ROUNDS);
+    put("start_main_log4k_cold", least(&main_cold));
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).expect("an empty project");
+    let (_, main_empty) = rounds(&empty, REAL_ROUNDS);
+    println!("bench: beside them, the main frame of an empty project: {:?}", least(&main_empty));
+
+    // a line in the bound chat: nothing asked; its first word; a key; a frame while a turn waits
+    let (mut line, mut word, mut key, mut wait) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..REAL_ROUNDS {
+        let r = line_round(&dir, &warm, &plain);
+        println!("bench: a line on the 4k Log: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}", r.0, r.1, r.2, r.3, r.4);
+        line.push(r.0);
+        word.push(r.1);
+        key.push(r.2);
+        wait.push(r.3);
+    }
+    // beside them, the same on a Log that holds the binding alone: the slope is what the 4k Log costs
+    let bare = dir.join("bare");
+    yardstick::write_log(&bare, false, 0);
+    let r = line_round(&dir, &bare, &plain);
+    println!("bench: beside them, a line on a Log with no history: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}", r.0, r.1, r.2, r.3, r.4);
+    put("line_started_code_log4k", least(&line));
+    put("turn_first_log4k", least(&word));
+    put("key_chat_log4k", least(&key));
+    put("frame_wait_chat_log4k", least(&wait));
+
+    // a first line, with a Decider that answers in a second
+    let decided: Vec<Duration> = (0..REAL_ROUNDS)
+        .map(|_| {
+            let (l, took) = decider_line(&dir, &fresh, &jev, &stand, Duration::from_secs(1));
+            println!("bench: a first line with a Decider that answers in 1 s: {took:?}, rounds {:?} ms", l.rounds);
+            took
+        })
+        .collect();
+    put("line_started_decider_1s", least(&decided));
+    println!("bench: the cases beside the stalled line took {:?}", rest.elapsed());
+    put("line_started_decider_stall", stall.join().expect("the stalled round"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bytes of the files in `dir`.
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map(|d| d.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
+}
+
 fn ceilings(path: &PathBuf) -> BTreeMap<String, u64> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let t: toml::Table = text.parse().unwrap_or_default();
@@ -296,7 +554,8 @@ fn ceilings(path: &PathBuf) -> BTreeMap<String, u64> {
 fn main() {
     let path = root().join("fixtures/tui-bench.toml");
     let before = slowness();
-    let got = measure();
+    let mut got = measure();
+    real(&mut got);
     let slow = before.max(slowness());
     println!("bench: this machine is {slow:.2} times slower than a quiet one (the reference, before and after); each ceiling is stretched by it");
     let have = ceilings(&path);
@@ -305,13 +564,20 @@ fn main() {
     let mut failed = Vec::new();
     for (name, spec) in SPEC_US {
         let us = got[name];
-        let ceiling = have.get(name).copied().unwrap_or(spec);
-        // a ceiling is three times what was measured, never above the spec, never lower than 50 µs (a clock reads that much)
-        next.insert(name, ceiling.min(((us as f64 / slow) as u64 * 3).max(50)).min(spec));
+        let unmet = UNMET.contains(&name);
+        // a case whose spec is not met yet has no ceiling until the first ratchet records one
+        let ceiling = have.get(name).copied().unwrap_or(if unmet { u64::MAX } else { spec });
+        // a ceiling is three times what was measured, never lower than 50 µs (a clock reads that much), and never above the spec
+        // unless the spec is not met yet
+        let three = ceiling.min(((us as f64 / slow) as u64 * 3).max(50));
+        next.insert(name, if unmet { three } else { three.min(spec) });
         let allowed = (ceiling as f64 * slow) as u64;
-        println!("bench {name:<20} {us:>9} µs   ceiling {ceiling:>9} µs   spec {spec:>9} µs");
-        if ceiling > spec {
+        println!("bench {name:<26} {us:>9} µs   ceiling {ceiling:>9} µs   spec {spec:>9} µs{}", if unmet { "   (not met yet)" } else { "" });
+        if ceiling > spec && !unmet {
             failed.push(format!("{name}: the ceiling {ceiling} µs is above the spec {spec} µs"));
+        }
+        if ceiling <= spec && unmet {
+            failed.push(format!("{name}: the ceiling {ceiling} µs has met the spec {spec} µs: it leaves UNMET"));
         }
         if us > allowed {
             failed.push(format!("{name}: {us} µs is above its ceiling of {ceiling} µs ({allowed} µs on a machine {slow:.2} times slower than a quiet one)"));

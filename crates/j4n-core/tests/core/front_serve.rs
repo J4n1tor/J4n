@@ -935,3 +935,40 @@ fn the_bench_chart_is_the_share_of_the_last_five_runs_that_passed_after_each_run
     assert_eq!(v["series"]["pass"], json!([1.0, 1.0, 2.0 / 3.0, 0.75]));
     assert_eq!(value_of(&watch(&mut s, "chart:lanes"), "chart:lanes"), Value::Null, "no lanes, no bars");
 }
+
+// ---- a line being typed ----
+
+/// How often the decider was got ready, once `want` is reached or 2 s have passed, and a little after: the serve gets it ready on a
+/// thread of its own, so a count read at once could miss it.
+fn warmed(f: &Fx, want: usize) -> usize {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while f.warmed.load(std::sync::atomic::Ordering::SeqCst) < want && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    f.warmed.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn a_draft_gets_the_deciders_ready_to_be_asked_at_most_once_a_second() {
+    let f = fx(vec![chatty(&["ok"])], |_| {});
+    let mut s = serve(&f);
+    watch(&mut s, "form:thread");
+    up(&mut s, Up::Window { bind: "form:thread".into(), from: 0, count: 10, sort: String::new(), find: String::new() });
+    assert_eq!(warmed(&f, 0), 0, "a window of rows that are not the line's words");
+    up(&mut s, Up::Draft { text: "lo".into(), target: String::new() });
+    assert_eq!(warmed(&f, 1), 1, "the composer sent its draft");
+    up(&mut s, Up::Draft { text: "look".into(), target: String::new() });
+    assert_eq!(warmed(&f, 1), 1, "a second draft within the second");
+    assert_eq!(f.decided.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing was asked");
+}
+
+#[test]
+fn completion_asking_for_the_words_of_the_line_gets_the_deciders_ready_to_be_asked() {
+    let f = fx(vec![chatty(&["ok"])], |_| {});
+    let mut s = serve(&f);
+    watch(&mut s, j4n_proto::COMPLETE);
+    assert_eq!(warmed(&f, 0), 0, "watching is not typing");
+    up(&mut s, Up::Window { bind: j4n_proto::COMPLETE.into(), from: 0, count: 0, sort: String::new(), find: "lo".into() });
+    assert_eq!(warmed(&f, 1), 1, "the composer asked for the words of its line");
+}

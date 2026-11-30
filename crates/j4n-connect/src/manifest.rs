@@ -1288,6 +1288,15 @@ impl Answerer for Keyed {
     fn offer_paid(&self, q: &j4n_core::answer::Question) -> (j4n_core::answer::Offer, Option<j4n_core::answer::Paid>) {
         self.0.offer_paid(q)
     }
+    fn offer_traced(&self, q: &j4n_core::answer::Question) -> (j4n_core::answer::Offer, Option<j4n_core::answer::Paid>, Option<j4n_core::answer::Trip>) {
+        self.0.offer_traced(q)
+    }
+    fn offer_within(&self, q: &j4n_core::answer::Question, within: &j4n_core::answer::Within) -> (j4n_core::answer::Offer, Option<j4n_core::answer::Paid>, Option<j4n_core::answer::Trip>) {
+        self.0.offer_within(q, within)
+    }
+    fn warm(&self) {
+        self.0.warm();
+    }
     fn model(&self) -> String {
         self.0.model()
     }

@@ -70,6 +70,7 @@ fn point(id: &str, shape: ShapeKind, impact: Impact, chain: &[&str], fallback: F
         fallback,
         rank: None,
         breaker: true,
+        deadline_ms: None,
     }
 }
 

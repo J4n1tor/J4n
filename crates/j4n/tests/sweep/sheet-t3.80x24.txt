@@ -17,7 +17,7 @@ test    │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │
 ╰ t1    │ ⌥0       numbers   The numbers of the tabs, for a moment.    │
         │ F1–F9              Tab n, as ⌥n.                             │
         │                                               any key closes │
-┃ ◆ ledg╰──────────────────────────────────────────────────────────────╯     r53
+┃ ◆ ledg╰──────────────────────────────────────────────────────────────╯     r51
   ├─ ± 0 files · ❱ 0 ran · $0.0000
   ├─ ❯ #1 “write notes.txt hello” → t4 ✗ it ended with no answer and no
   │  sign of work: nothing was said, run or changed

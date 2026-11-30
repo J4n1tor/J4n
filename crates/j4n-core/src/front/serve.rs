@@ -85,11 +85,18 @@ pub struct Serve {
     charts: super::charts::Charts,
     /// How many of the pre-flight's probes had landed when the views were last sent.
     landed: u64,
+    /// How many of the doers' probes had landed then (`Who::landed`).
+    probed: u64,
     /// When the archive was last swept: a minute apart, and once as the screen starts.
     swept: Option<Instant>,
     /// What the completion keeps between keys: the project's file names as last read, and the Log as read so far.
     kept: super::complete::Kept,
+    /// When the answerers were last got ready for a line being typed.
+    warmed: Option<Instant>,
 }
+
+/// The least time between two times the answerers are got ready while a line is typed.
+const WARM_EVERY: Duration = Duration::from_secs(1);
 
 impl Serve {
     pub fn new(front: Front) -> Serve {
@@ -97,9 +104,9 @@ impl Serve {
         // what was held when J4n last stopped is asked about again
         front.mail_resume(None);
         front.route_resume();
-        front.need_check(&thread);
+        front.need_check_now(&thread);
         front.archive_sweep();
-        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, swept: Some(Instant::now()), kept: Default::default() }
+        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, probed: 0, swept: Some(Instant::now()), kept: Default::default(), warmed: None }
     }
 
     /// The same client, sent a window of the Log for the events that are written no oftener than every `every`.
@@ -170,6 +177,18 @@ impl Serve {
         node.children.iter().for_each(|c| self.note_fields(c));
     }
 
+    /// A line is being typed (the composer asked for its words, or sent its draft): the answerers that may be asked about it open
+    /// their connections now, off this thread, at most once in [`WARM_EVERY`]. The screen sends nothing for a key of its own, so with the
+    /// completion and the shaper both off nothing is got ready and the first question opens its connection.
+    fn warm(&mut self) {
+        if self.warmed.is_some_and(|w| w.elapsed() < WARM_EVERY) {
+            return;
+        }
+        self.warmed = Some(Instant::now());
+        let registry = self.front.asks().registry.clone();
+        std::thread::spawn(move || registry.warm());
+    }
+
     /// What the client asked for; true when it is to be closed.
     pub fn up(&mut self, up: Up) -> (Vec<Down>, bool) {
         match up {
@@ -188,6 +207,7 @@ impl Serve {
                 (Vec::new(), false)
             }
             Up::Draft { text, target } => {
+                self.warm();
                 self.front.draft(&self.thread, &text, &target);
                 let mut downs = self.shape_downs();
                 // with a question open, what the line would answer
@@ -201,6 +221,7 @@ impl Serve {
             Up::Resize { .. } => (Vec::new(), false),
             Up::Window { bind, from, count, sort, find } if self.watched.contains(&bind) => {
                 if bind == j4n_proto::COMPLETE {
+                    self.warm();
                     self.kept.asked();
                 }
                 self.asked.insert(bind.clone(), Ask { from, count, sort, find });
@@ -319,6 +340,10 @@ impl Serve {
             _ => Vec::new(),
         };
         downs.extend(self.look_down());
+        // a line held on a card: the card is sent now, not with the next event that moves the questions
+        if matches!(said, Said::Asking { .. }) && self.watched.contains(page::ASKS) {
+            downs.extend(self.snapshot(page::ASKS));
+        }
         // a line taken starts work: the strip says so now, not when the doer has spoken
         if matches!(said, Said::Started { .. } | Said::Steered { .. }) && self.watched.contains(j4n_proto::COMPOSER_STRIP) && self.strip_value() != self.strip {
             downs.extend(self.snapshot(j4n_proto::COMPOSER_STRIP));
@@ -398,6 +423,10 @@ impl Serve {
         // a limit was said, or a login was signed in: what waits out a limit goes to a login that is open
         if matches!(k, "task.cooling" | "account.signin" | "account.checked") {
             self.front.limits_sweep();
+        }
+        // a task left its wait (its timer fired, it was moved or stopped): a card held for a line while it waited goes, and says so, now
+        if matches!(k, "task.resumed" | "task.moved" | "task.stopped" | "task.settled") {
+            self.front.cool_stale(None);
         }
         // the usage page, on what `/usage` counts: a window read, a run's cost, a login
         if self.watched.contains(page::USAGE) && matches!(k, "run.window" | "run.metrics" | "run.error" | "account.signin" | "account.checked" | "account.removed") {
@@ -937,6 +966,8 @@ impl Serve {
             .collect();
         // which chat takes a line, while the orchestrator waits to be told
         out.extend(self.front.route_asks());
+        // what becomes of a line typed while the chat's work waits out a limit
+        out.extend(self.front.cool_asks());
         out.extend(self.front.welcome_asks());
         out.extend(self.front.need_asks());
         out.extend(self.front.hand_asks());
@@ -994,9 +1025,17 @@ impl Serve {
         let mut out: Vec<Down> = self.look_down();
         out.extend(self.complete_step());
         // the logins found on this machine, or a program's answer to the pre-flight, came in from a probe apart from this work: the views are sent again
-        let landed = self.front.found_landed() + self.front.setup_landed();
-        if landed != self.landed {
-            self.landed = landed;
+        let (landed, probed) = (self.front.found_landed() + self.front.setup_landed(), self.front.0.who.landed());
+        if (landed, probed) != (self.landed, self.probed) {
+            // a need the start could not judge before a doer's probe answered is judged now
+            if probed != self.probed {
+                self.front.need_check_now(&self.home);
+                // the card it opens is sent to a screen that watches the questions, before any line acts
+                if self.watched.contains(page::ASKS) {
+                    out.extend(self.snapshot(page::ASKS));
+                }
+            }
+            (self.landed, self.probed) = (landed, probed);
             out.extend(self.views_again());
         }
         if self.swept.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {

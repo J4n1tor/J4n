@@ -159,6 +159,9 @@ pub struct AskPoint {
     /// Whether its steps count toward each answerer's breaker, which every point shares. A point that is only a nicety (`false`) keeps
     /// its failures to itself, so it can never switch an answerer off for the points that matter.
     pub breaker: bool,
+    /// For a point whose question holds a line: the most milliseconds its walk waits on deciders and models. A call still out then is
+    /// a `timeout`, the walk goes on without it, and what it says later is only logged. `None`: as long as they take.
+    pub deadline_ms: Option<u64>,
 }
 
 /// A question as an answerer sees it.
@@ -204,7 +207,7 @@ pub enum Offer {
     Answer { answer: Answer, conf: f32, why: String },
     /// Not answered, and why; the walk goes on.
     Pass { why: String },
-    /// It tried and failed (a timeout, an error); counts toward the breaker.
+    /// It tried and failed (its own timeout, an error); counts toward the breaker.
     Failed { why: String },
 }
 
@@ -218,6 +221,43 @@ pub struct Paid {
     pub tokens_out: u64,
 }
 
+/// How one call to an answerer went over the wire: whether it went over a connection an earlier call had kept, the milliseconds
+/// until its reply's head came, and how many tries it made. A decider says it; a model's answerer keeps the default, which says nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trip {
+    pub reused: bool,
+    pub first_byte_ms: u64,
+    pub tries: u32,
+}
+
+/// The time a call has, and what each of its tries got so far. An answerer that tries again pauses only when the try after the pause
+/// would begin before `by`, and notes each try as it goes, so a call the walk stops waiting on still names its tries in its step.
+#[derive(Debug, Clone)]
+pub struct Within {
+    pub by: std::time::Instant,
+    tried: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Within {
+    pub fn new(by: std::time::Instant) -> Within {
+        Within { by, tried: Default::default() }
+    }
+    /// Whether a pause of `pause` from now ends before `by`.
+    pub fn fits(&self, pause: std::time::Duration) -> bool {
+        std::time::Instant::now() + pause < self.by
+    }
+    /// Try `n` (the first is 1) got `what`, or, as it begins, is still out.
+    pub fn note(&self, n: usize, what: &str) {
+        let mut t = self.tried.lock().unwrap_or_else(|e| e.into_inner());
+        t.truncate(n.saturating_sub(1));
+        t.push(what.to_string());
+    }
+    /// What the tries got so far, the last first.
+    pub fn tries(&self) -> Vec<String> {
+        self.tried.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().cloned().collect()
+    }
+}
+
 /// Something that may answer. `offer` may block for as long as the answerer needs; the engine calls it off its own thread.
 pub trait Answerer: Send + Sync {
     /// The id the chain names it by: `rule:route`, `rank`, `decider:jev`.
@@ -229,6 +269,18 @@ pub trait Answerer: Send + Sync {
     fn offer_paid(&self, q: &Question) -> (Offer, Option<Paid>) {
         (self.offer(q), None)
     }
+    /// [`Answerer::offer_paid`], and how the call went over the wire when it made one ([`Trip`]). The walk calls it with no deadline.
+    fn offer_traced(&self, q: &Question) -> (Offer, Option<Paid>, Option<Trip>) {
+        let (offer, paid) = self.offer_paid(q);
+        (offer, paid, None)
+    }
+    /// [`Answerer::offer_traced`] in the time the call has ([`Within`]), which the walk calls at a point with a deadline. Only an
+    /// answerer that tries again needs the time; the rest keep the default, which does not look at it.
+    fn offer_within(&self, q: &Question, _within: &Within) -> (Offer, Option<Paid>, Option<Trip>) {
+        self.offer_traced(q)
+    }
+    /// Get ready to be asked soon: open the connections its questions will go over. It returns at once and asks nothing.
+    fn warm(&self) {}
     /// What is behind it, as a probe's pass is kept for it: the model and its version. Empty for what is data (a rule, a rank),
     /// which needs no probe and has no rate.
     fn model(&self) -> String {

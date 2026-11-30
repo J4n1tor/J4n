@@ -104,7 +104,7 @@ impl Front {
         }
         self.0.who.hands().set(&cfg.hand);
         // a feature that was just switched on and lacks what it needs says so, once
-        self.need_check(&cfg.thread);
+        self.need_check_now(&cfg.thread);
         // the two switches the Log also says: an edit of the setting is the operator's word, so the Log says it too
         self.switch_said(&was.settings, &settings, "shape.on");
         self.switch_said(&was.settings, &settings, "qc.on");

@@ -71,3 +71,18 @@ fn a_lock_that_is_held_for_good_is_still_refused_after_the_wait_and_says_why() {
     assert!(waited >= Duration::from_millis(300), "it waited for the lock before it refused: {waited:?}");
     assert!(waited < Duration::from_secs(10), "and did not wait for ever: {waited:?}");
 }
+
+#[test]
+fn a_faint_handle_writes_while_the_log_is_held_and_never_keeps_it_open() {
+    let s = Scratch::new("faint");
+    let (log, clock) = open_log(&s);
+    let faint = log.faint();
+    let wrote = faint.get().map(|l| l.append(ev("ask.late", serde_json::json!({ "ask": "t1" }))));
+    assert!(matches!(wrote, Some(Ok(_))), "{wrote:?}");
+    drop(log);
+    assert!(faint.get().is_none(), "once every handle let go, a faint one has no log");
+    assert!(!held(&s), "it holds no lock");
+    let again = reopen(&s, &clock).expect("the log opens again while the faint handle lives");
+    assert_eq!(all(&again).iter().filter(|e| e.kind == "ask.late").count(), 1);
+    drop(faint);
+}

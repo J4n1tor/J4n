@@ -365,3 +365,33 @@ fn a_program_that_hangs_in_its_probe_holds_no_page_its_row_says_checking_and_the
     let _ = up.send(Up::Quit);
     w.close();
 }
+
+#[test]
+fn a_program_that_hangs_in_its_probe_holds_no_catalogue_page_and_the_doers_that_answer_fill_it() {
+    use j4n_proto::Up;
+    use std::time::{Duration, Instant};
+    let d = Dirs::new("catalogue-hang");
+    let w = world(&d, true);
+    script(&d.dir.join("bin/opencode"), "exec sleep 30");
+    let (up, down) = w.front.connect();
+    up.send(Up::Hello { api: j4n_proto::API }).unwrap();
+    let began = Instant::now();
+    up.send(Up::Watch { bind: "catalogue:main".into() }).unwrap();
+    let (mut first, mut rows) = (None, Vec::new());
+    let filled = |rows: &[String]| rows.iter().any(|r| r.starts_with("claude doer"));
+    while !filled(&rows) {
+        let left = Duration::from_secs(10).saturating_sub(began.elapsed());
+        let Ok(d) = down.recv_timeout(left) else { break };
+        if let Some(r) = rows_of(&d, "catalogue:main") {
+            first = first.or(Some(began.elapsed()));
+            rows = r;
+        }
+    }
+    eprintln!("catalogue first drawn after {first:?}, filled after {:?}", began.elapsed());
+    let first = first.expect("Settings › Catalogue was never drawn while opencode hangs");
+    assert!(first < Duration::from_secs(3), "the page waited for a probe: drawn after {first:?}");
+    assert!(filled(&rows), "the doers that answer at once never filled the page: {rows:#?}");
+    assert!(!rows.iter().any(|r| r.starts_with("opencode doer")), "the program that hangs is not offered: {rows:#?}");
+    let _ = up.send(Up::Quit);
+    w.close();
+}

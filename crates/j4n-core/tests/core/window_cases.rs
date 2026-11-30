@@ -368,10 +368,10 @@ fn the_children_of_a_lazy_page_are_made_when_asked_for_and_only_for_a_page_that_
 
 fn serving_big(n: usize) -> (Serve, Fx) {
     let f = fx(vec![], |_| {});
-    let Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag } = f;
+    let Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag, warmed } = f;
     let front = front.with_screen(Arc::new(big_screen(n)));
     let s = Serve::new(front.clone());
-    (s, Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag })
+    (s, Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag, warmed })
 }
 
 #[test]
@@ -414,11 +414,11 @@ fn table_screen() -> Screen {
 
 fn serving_table(whole: usize, first: u64) -> (Serve, Fx) {
     let f = fx(vec![], |_| {});
-    let Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag } = f;
+    let Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag, warmed } = f;
     let front = front.with_screen(Arc::new(table_screen()));
     let mut s = Serve::new(front.clone()).windowed_over(whole, first);
     s.up(Up::Hello { api: j4n_proto::API });
-    (s, Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag })
+    (s, Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag, warmed })
 }
 
 #[test]

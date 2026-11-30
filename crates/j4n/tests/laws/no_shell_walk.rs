@@ -556,8 +556,9 @@ fn setup_from_an_empty_home_to_a_proven_chat_is_keys_only_and_no_frame_shows_a_s
     let mut op = Operator::scanning(&w, never.clone(), words.clone());
     started(&w, false);
     assert!(w.front.welcome_asks().is_empty(), "answered once for the home");
-    let s = setup_page(&mut op);
-    assert!(s.lines().any(|l| l.contains("Agent") && l.contains("test · ready · pinned at start")), "the Agent step names the doer:\n{s}");
+    setup_page(&mut op);
+    // the pinned doer's row fills when its probe lands: the page waits for none
+    op.until("the Agent step names the doer", |s| s.lines().any(|l| l.contains("Agent") && l.contains("test · ready · pinned at start")));
     to_row(&mut op, "Agent");
     keys(&mut op, vec![press(KeyCode::Enter)]);
     op.until("the test doer in use", |s| s.lines().any(|l| l.contains("test") && l.contains("in use · pinned at start")));
@@ -618,7 +619,7 @@ fn setup_from_an_empty_home_to_a_proven_chat_is_keys_only_and_no_frame_shows_a_s
     }
     // (7) a chat line, said and answered
     to_chat(&mut op);
-    let (settled, asked) = (count(&w, "task.settled"), jev.seen().len());
+    let settled = count(&w, "task.settled");
     keys(&mut op, typed("say the walk is over", true));
     until(&mut op, &w, "the line's turn ended", || count(&w, "task.settled") > settled);
     wait_idle(&w);
@@ -626,8 +627,9 @@ fn setup_from_an_empty_home_to_a_proven_chat_is_keys_only_and_no_frame_shows_a_s
     let rows = w.front.tasks().book().rows();
     let turn = rows.iter().find(|r| r.spec.goal == "say the walk is over").unwrap_or_else(|| panic!("no turn of the line: {:?}", rows.iter().map(|r| &r.spec.goal).collect::<Vec<_>>()));
     assert!(turn.spec.doer == "test" && turn.state == j4n_core::task::State::Done { ok: true } && turn.answer.as_deref() == Some("the walk is over"), "{turn:?}");
-    // the Decider, live, was put the line's intake, and the line went on to the doer
-    assert!(jev.seen().len() > asked, "the line's intake asked the Decider");
+    // where no plan begins from a line (the lanes a new home starts with), code took the line for a task and asked nobody what it is
+    let intake: Vec<Json> = crate::deciders_flow::events(&w).into_iter().filter(|(_, k, _)| k == "intake.decided").map(|(_, _, d)| d).collect();
+    assert!(!intake.is_empty() && intake.iter().all(|d| d["pick"] == "task" && d["by"] == "front:lanes"), "{intake:?}");
     op.until("the answer", |s| s.lines().filter(|l| l.contains("the walk is over")).count() >= 2);
     hits.extend(in_world(&op, &w, &values));
     shown.append(&mut op.shown);

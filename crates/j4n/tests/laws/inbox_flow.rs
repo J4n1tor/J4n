@@ -624,3 +624,16 @@ fn what_is_due_is_claimed_by_the_first_caller_until_it_is_sent_or_given_back() {
     assert!(inbox.due("elsewhere", false).is_none() && inbox.side("elsewhere").is_none());
     w.close();
 }
+
+/// A line the inbox keeps while the task waits out a limit says how long that wait is, and the way to end it now: it is not kept behind the
+/// wait unsaid.
+#[test]
+fn a_line_the_inbox_keeps_while_the_task_waits_out_a_limit_says_how_long_it_waits() {
+    let (_d, w) = rig("inbox-kept-while-cooling", &[("inbox.mode", "\"show\"")], false);
+    let _operator = crate::screen_drive::Operator::sit(&w);
+    let task = start(&w, "fail 429 usage limit reached", |s| matches!(s, State::Cooling { .. }));
+    assert!(matches!(w.front.say("main", "the config parser should keep its comments"), Said::Kept { .. }), "{}", dump(&w));
+    let said = events(&w, "chat.note").pop().unwrap()["text"].as_str().unwrap().to_string();
+    assert!(said.starts_with(&format!("{task} waits out a limit, back in ")) && said.contains("the inbox keeps the line for when it ends"), "{said}");
+    w.close();
+}

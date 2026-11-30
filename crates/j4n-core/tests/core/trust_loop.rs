@@ -108,9 +108,14 @@ fn a_label_rule_writes_a_label_event_with_its_cause_when_its_event_comes() {
 
 // ---- labels from what happened next ----
 
+/// Lanes where a plan can begin: a first line is asked of the machines what it is, and their pick is what is labelled.
+fn auto(c: &mut Cfg) {
+    c.lanes = j4n_core::branch::Switch::Auto;
+}
+
 #[test]
 fn a_machines_pick_followed_by_a_switch_on_the_next_line_is_overridden_and_the_rate_reaches_the_fold() {
-    let f = fx_trusting(vec![chatty("alpha", &["a", "b"]), chatty("beta", &["c"])], Some("task"), |_| {});
+    let f = fx_trusting(vec![chatty("alpha", &["a", "b"]), chatty("beta", &["c"])], Some("task"), auto);
     f.turn("first line");
     let bound = f.bound();
     let said = &bound[0].data["answer"];
@@ -143,7 +148,10 @@ fn a_machines_pick_followed_by_a_switch_on_the_next_line_is_overridden_and_the_r
 #[test]
 fn a_task_a_machines_pick_started_is_held_or_failed_after_and_only_the_first_counts() {
     let ok = chatty("alpha", &["fine", "again"]);
-    let f = fx_trusting(vec![ok], Some("task"), |c| c.doer = None);
+    let f = fx_trusting(vec![ok], Some("task"), |c| {
+        auto(c);
+        c.doer = None;
+    });
     f.turn("one");
     f.turn("two");
     f.rig.log.sync();
@@ -152,7 +160,7 @@ fn a_task_a_machines_pick_started_is_held_or_failed_after_and_only_the_first_cou
     assert_eq!((all[0]["label"].as_str(), all[0]["weight"].as_f64()), (Some("held"), Some(0.0)));
 
     let bad = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Fail("it broke".into())]]);
-    let g = fx_trusting(vec![bad], Some("task"), |_| {});
+    let g = fx_trusting(vec![bad], Some("task"), auto);
     let Said::Started { task } = g.say("go") else { panic!("{}", g.rig.dump()) };
     g.rig.finished(&task);
     let l = g.rig.until_event("failed_after", |e| e.kind == "label");
@@ -162,7 +170,7 @@ fn a_task_a_machines_pick_started_is_held_or_failed_after_and_only_the_first_cou
 #[test]
 fn the_operator_stopping_the_task_soon_after_overrides_it_and_a_question_the_task_asked_is_nobodys_label() {
     let hang = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Ask(choice("q1", "which?", &[("a", true), ("b", false)])), Beat::Hold, Beat::Forever]]);
-    let f = fx_trusting(vec![hang], Some("task"), |_| {});
+    let f = fx_trusting(vec![hang], Some("task"), auto);
     let Said::Started { task } = f.say("go") else { panic!("{}", f.rig.dump()) };
     // the question the task asked is answered by the operator: its child task settles, and that is not the pick's outcome
     let ask = f.rig.until(&task, "waited", |r| matches!(r.state, TaskState::Waiting { .. }));
@@ -179,7 +187,7 @@ fn the_operator_stopping_the_task_soon_after_overrides_it_and_a_question_the_tas
 #[test]
 fn a_change_taken_out_again_is_undone() {
     let writes = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Put("out.txt".into(), "hello".into()), Beat::Changed(vec!["out.txt".into()]), end("wrote it")]]);
-    let f = fx_trusting(vec![writes], Some("task"), |_| {});
+    let f = fx_trusting(vec![writes], Some("task"), auto);
     let row = f.turn("write a file");
     assert!(f.rig.project.exists("out.txt"));
     f.rig.until_event("held", |e| e.kind == "label" && e.data["label"] == "held");
@@ -220,6 +228,7 @@ fn gate_point() -> AskPoint {
         fallback: Fallback::Safe,
         rank: None,
         breaker: true,
+        deadline_ms: None,
     }
 }
 
@@ -426,13 +435,13 @@ fn no_machine_pick_no_label_and_probe_with_nothing_to_probe_says_so() {
 #[test]
 fn a_switch_counts_against_a_machines_pick_for_two_lines_and_not_for_three() {
     // one plain line, then the switch: the second line after the pick
-    let f = fx_trusting(vec![chatty("alpha", &["a", "b"]), chatty("beta", &["c"])], Some("task"), |_| {});
+    let f = fx_trusting(vec![chatty("alpha", &["a", "b"]), chatty("beta", &["c"])], Some("task"), auto);
     f.turn("first");
     f.turn("second");
     assert_eq!(f.say(":switch beta"), Said::Command("switch".into()));
     f.rig.until_event("overridden", |e| e.kind == "label" && e.data["label"] == "overridden");
     // two plain lines, then the switch: too late
-    let g = fx_trusting(vec![chatty("alpha", &["a", "b", "c"]), chatty("beta", &["d"])], Some("task"), |_| {});
+    let g = fx_trusting(vec![chatty("alpha", &["a", "b", "c"]), chatty("beta", &["d"])], Some("task"), auto);
     g.turn("first");
     g.turn("second");
     g.turn("third");
@@ -447,6 +456,7 @@ fn a_move_is_a_new_binding_with_no_pick_behind_it() {
     let hs = Hs::new(&["Cerebras", "DeepInfra"]);
     let h = hs.clone();
     let f = fx_trusting(vec![chatty("alpha", &["a", "b"])], Some("task"), move |c: &mut Cfg| {
+        auto(c);
         c.hosts = h;
         c.failover = "move".into();
     });

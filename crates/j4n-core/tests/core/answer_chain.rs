@@ -4,7 +4,7 @@
 use crate::world::{Scratch, all, open_log};
 use j4n_core::answer::chain::{Ledger, MAX_MACHINE, Note, Registry, Spent, Walk, fallback, pair_json, walk};
 use j4n_core::answer::state::{Answerers, BREAKER_AFTER, OFF_MS, Opened};
-use j4n_core::answer::{Answerer, AskPoint, Fallback, Impact, Kind, Offer, Paid, Question, ShapeKind, State, StateView, Step};
+use j4n_core::answer::{Answerer, AskPoint, Egress, Fallback, Impact, Kind, Offer, Paid, Question, ShapeKind, State, StateView, Step, Trip};
 use j4n_core::ask::{Answer, AskShape, Opt, TEXT_MAX};
 use j4n_core::change::Actor;
 use j4n_core::clock::{Clock, ManualClock};
@@ -100,6 +100,7 @@ fn point(impact: Impact, shape: ShapeKind, chain: &[&str], fallback: Fallback) -
         fallback,
         rank: None,
         breaker: true,
+        deadline_ms: None,
     }
 }
 
@@ -1086,7 +1087,7 @@ fn a_fold_started_from_a_snapshot_equals_one_fed_every_event() {
                 0 => ev(seq, at, "answerer.shadow", json!({"answerer": w, "why": "rate"})),
                 1 => ev(seq, at, "answerer.active", json!({"answerer": w})),
                 2 => ev(seq, at, "answerer.off", json!({"answerer": w})),
-                3 | 4 => step_ev(seq, at, w, ["answer", "pass", "skipped"][r.below(3)]),
+                3 | 4 => step_ev(seq, at, w, ["answer", "pass", "skipped", "timeout"][r.below(4)]),
                 _ => step_ev(seq, at, w, "failed"),
             }
         })
@@ -1257,6 +1258,190 @@ fn a_flaky_answerer_that_answers_in_between_is_never_cut_off() {
     assert_eq!(rig.count("answerer.off"), 0);
 }
 
+// ---- the deadline of a point whose question holds a line ----
+
+/// A decider that holds every call until it is let go, then says `then`: a service that stalls.
+struct Stalled {
+    id: String,
+    open: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    then: Offer,
+    calls: AtomicUsize,
+}
+
+impl Answerer for Stalled {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn kind(&self) -> Kind {
+        Kind::Decider
+    }
+    fn offer(&self, _: &Question) -> Offer {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let (lock, cv) = &*self.open;
+        drop(cv.wait_while(lock.lock().unwrap(), |open| !*open).unwrap());
+        self.then.clone()
+    }
+}
+
+impl Stalled {
+    fn new(id: &str, then: Offer) -> Arc<Stalled> {
+        Arc::new(Stalled { id: id.into(), open: Arc::new((Mutex::new(false), std::sync::Condvar::new())), then, calls: AtomicUsize::new(0) })
+    }
+    fn let_go(&self) {
+        *self.open.0.lock().unwrap() = true;
+        self.open.1.notify_all();
+    }
+}
+
+fn timed(chain: &[&str], ms: u64) -> AskPoint {
+    AskPoint { deadline_ms: Some(ms), ..point(Impact::Low, ShapeKind::Choice, chain, Fallback::Pick("one".into())) }
+}
+
+/// What reaches a walk's [`Late`], and a way to wait for it.
+fn late_box() -> (Arc<Mutex<Vec<Note>>>, j4n_core::answer::chain::Late) {
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let put = got.clone();
+    (got, Arc::new(move |n: Note| put.lock().unwrap().push(n)))
+}
+
+fn wait_for(got: &Mutex<Vec<Note>>, n: usize) -> Vec<Note> {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while got.lock().unwrap().len() < n {
+        assert!(std::time::Instant::now() < end, "the late notes never came: {:?}", got.lock().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    got.lock().unwrap().clone()
+}
+
+#[test]
+fn a_decider_that_stalls_past_the_deadline_is_a_timeout_the_walk_goes_on_and_its_late_word_is_only_logged() {
+    let slow = Stalled::new("decider:jev", Offer::Answer { answer: pick("split"), conf: 0.95, why: "late but sure".into() });
+    let mut reg = Registry::new();
+    reg.register(slow.clone());
+    let (got, late) = late_box();
+    let t = std::time::Instant::now();
+    let (w, notes) = j4n_core::answer::chain::walk_late(&timed(&["decider:jev@0.7"], 300), &choice("which?", &["one", "split"]), &reg, &Answerers::new(), &Ledger::new(), 1_000, true, Some(late));
+    let took = t.elapsed();
+    assert!(took >= std::time::Duration::from_millis(300) && took < std::time::Duration::from_secs(3), "the walk waits the deadline and no longer: {took:?}");
+    match &w {
+        Walk::Fallback(o) => assert_eq!(o.answer, pick("one"), "the fallback stands"),
+        other => panic!("the fallback stands: {other:?}"),
+    }
+    let step = step_of(&notes, "decider:jev");
+    assert_eq!(step["outcome"], "timeout", "{step}");
+    assert!(step["ms"].as_u64().unwrap() as u128 <= took.as_millis() && step["why"].as_str().unwrap().contains("300 ms"), "the step waited what was left of the time: {step}");
+    assert!(step["usd"].is_null(), "what an unfinished call cost is not known: {step}");
+    assert!(got.lock().unwrap().is_empty(), "nothing late before it ends");
+    slow.let_go();
+    let late = wait_for(&got, 1);
+    assert_eq!(late.len(), 1);
+    assert_eq!((late[0].kind.as_str(), &late[0].data["outcome"], &late[0].data["answerer"]), ("ask.late", &json!("answer"), &json!("decider:jev")), "{:?}", late[0]);
+    assert_eq!(late[0].data["ask"], "t9");
+    assert!(notes.iter().all(|n| n.kind != "ask.late"), "the late word is not one of the walk's steps");
+}
+
+#[test]
+fn a_call_that_ends_in_time_is_taken_as_without_a_deadline() {
+    let quick = says("decider:jev", Kind::Decider, pick("split"), 0.9);
+    let (got, late) = late_box();
+    let (w, notes) = j4n_core::answer::chain::walk_late(&timed(&["decider:jev@0.7"], 5_000), &choice("which?", &["one", "split"]), &registry(&[&quick]), &Answerers::new(), &Ledger::new(), 1_000, true, Some(late));
+    assert_eq!(answered(&w).answer, pick("split"));
+    assert_eq!(steps(&notes), [("decider:jev".into(), "answer".into())]);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(got.lock().unwrap().is_empty(), "nothing is late");
+}
+
+#[test]
+fn once_the_deadline_is_up_no_other_machine_is_called_and_a_rank_or_rule_still_is() {
+    let slow = Stalled::new("decider:jev", Offer::Pass { why: "unsure".into() });
+    let next = says("decider:other", Kind::Decider, pick("split"), 0.9);
+    let rank = says("rank", Kind::Rank, pick("split"), 1.0);
+    let mut reg = registry(&[&next, &rank]);
+    reg.register(slow.clone());
+    let (w, notes) = walk(&timed(&["decider:jev@0.7", "decider:other@0.7", "rank"], 200), &choice("which?", &["one", "split"]), &reg, &Answerers::new(), &Ledger::new(), 1_000, true);
+    slow.let_go();
+    assert_eq!(steps(&notes), [("decider:jev".into(), "timeout".into()), ("decider:other".into(), "skipped".into()), ("rank".into(), "answer".into())]);
+    assert!(step_of(&notes, "decider:other")["why"].as_str().unwrap().contains("were up"));
+    assert_eq!((next.calls(), rank.calls()), (0, 1), "the order of the chain stands; only machines wait on the time");
+    assert_eq!(answered(&w).by, "rank");
+}
+
+#[test]
+fn four_asks_put_at_once_that_all_time_out_leave_the_breaker_closed_and_their_late_failures_too() {
+    let slow = Stalled::new("decider:jev", Offer::Failed { why: "could not reach it: timed out reading response".into() });
+    let mut reg = Registry::new();
+    reg.register(slow.clone());
+    let p = timed(&["decider:jev@0.7"], 200);
+    let (got, late) = late_box();
+    let t = std::time::Instant::now();
+    let notes: Vec<Note> = std::thread::scope(|s| {
+        let asks: Vec<_> = (0..4).map(|_| s.spawn(|| j4n_core::answer::chain::walk_late(&p, &choice("which?", &["one", "split"]), &reg, &Answerers::new(), &Ledger::new(), 1_000, true, Some(late.clone())).1)).collect();
+        asks.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(t.elapsed() < std::time::Duration::from_secs(3), "the four wait together, once: {:?}", t.elapsed());
+    slow.let_go();
+    let late = wait_for(&got, 4);
+    let a = Answerers::new();
+    let mut seq = 0;
+    let mut rows = |list: &[Note], at: u64| -> Vec<Ev> {
+        list.iter().map(|n| {
+            seq += 1;
+            ev(seq, at + seq, &n.kind, n.data.clone())
+        }).collect()
+    };
+    let steps_now = rows(&notes, 10_000);
+    assert_eq!(steps_now.iter().filter(|e| e.data["outcome"] == "timeout").count(), 4);
+    feed(&a, &steps_now);
+    feed(&a, &rows(&late, 200_000));
+    assert_eq!(late.iter().filter(|n| n.data["outcome"] == "failed").count(), 4);
+    assert_eq!(a.state("decider:jev", 300_000), State::Active, "four timeouts at once and four late failures do not switch it off");
+    assert_eq!(a.read(&[Key::Name("decider:jev".into()), Key::Name("failures".into())], 300_000), Value::num(1.0), "the four count once");
+}
+
+#[test]
+fn timeouts_in_a_row_count_once_and_never_open_the_breaker() {
+    let a = Answerers::new();
+    let hour = 3_600_000;
+    let spell: Vec<Ev> = (1..=200u64).map(|i| step_ev(i, i * hour, "decider:j", "timeout")).collect();
+    feed(&a, &spell);
+    assert_eq!(a.state("decider:j", 201 * hour), State::Active, "a service slow for days still answers the next ask");
+    assert_eq!(a.just_opened("decider:j"), None);
+    // failed, failed, timeout: three in the streak, and a timeout does not open it; the next failure does, as three failures would
+    let b = Answerers::new();
+    feed(&b, &[step_ev(1, 1_000, "decider:j", "failed"), step_ev(2, 2_000, "decider:j", "failed"), step_ev(3, 3_000, "decider:j", "timeout"), step_ev(4, 3_001, "decider:j", "timeout")]);
+    assert_eq!(b.state("decider:j", 3_500), State::Active);
+    feed(&b, &[step_ev(5, 4_000, "decider:j", "failed")]);
+    assert_eq!(b.state("decider:j", 4_000), State::Off { until_ms: 4_000 + OFF_MS });
+    assert_eq!(b.just_opened("decider:j"), Some(Opened { until_ms: 4_000 + OFF_MS, failures: 4 }));
+    // a run of timeouts ends at an answer, a pass or a failure: each run counts once
+    let c = Answerers::new();
+    feed(&c, &[step_ev(1, 1_000, "decider:j", "timeout"), step_ev(2, 1_001, "decider:j", "timeout"), step_ev(3, 2_000, "decider:j", "failed"), step_ev(4, 3_000, "decider:j", "timeout")]);
+    assert_eq!(c.read(&[Key::Name("decider:j".into()), Key::Name("failures".into())], 3_000), Value::num(3.0));
+    assert_eq!(c.state("decider:j", 3_000), State::Active, "the third count was a timeout");
+    feed(&c, &[step_ev(5, 4_000, "decider:j", "answer"), step_ev(6, 5_000, "decider:j", "timeout")]);
+    assert_eq!(c.read(&[Key::Name("decider:j".into()), Key::Name("failures".into())], 5_000), Value::num(1.0), "an answer ends the streak and the run");
+    // a point outside the breaker keeps its timeouts to itself as well
+    let d = Answerers::new();
+    feed(&d, &[ev(1, 1_000, "ask.step", json!({"ask": "t3", "answerer": "decider:j", "kind": "decider", "outcome": "timeout", "why": "x", "ms": 6000, "breaker": false}))]);
+    assert_eq!(d.save(), json!({}));
+}
+
+#[test]
+fn a_saved_breaker_of_the_older_shape_loads_and_goes_on_as_one_fed_every_event() {
+    // what a J4n before deadlines saved: two failures in a row, and no word of timeouts
+    let old = json!({"decider:j": {"failures": 2, "shadow": null, "off_until": 0, "pending": false, "passes": {}, "labels": {}, "confs": [], "rate": {}}});
+    let mut a = Answerers::new();
+    a.load(old.clone()).unwrap();
+    assert_eq!(a.save(), old, "a breaker that never saw a timeout saves as it did");
+    feed(&a, &[step_ev(3, 3_000, "decider:j", "timeout")]);
+    assert_eq!(a.state("decider:j", 3_000), State::Active, "the timeout is the third count and does not open it");
+    let fed = Answerers::new();
+    feed(&fed, &[step_ev(1, 1_000, "decider:j", "failed"), step_ev(2, 2_000, "decider:j", "failed"), step_ev(3, 3_000, "decider:j", "timeout")]);
+    assert_eq!(a.save(), fed.save());
+    feed(&a, &[step_ev(4, 4_000, "decider:j", "failed")]);
+    assert_eq!(a.state("decider:j", 4_000), State::Off { until_ms: 4_000 + OFF_MS });
+}
+
 // ---- what an answerer cost ----
 
 /// A decider or a model whose call cost what `paid` says (`None`: it does not report), and which answers `a` at a confidence of `conf`.
@@ -1291,6 +1476,83 @@ fn walked_with(chain: &[&str], answerers: Vec<Arc<dyn Answerer>>) -> Vec<Note> {
     answerers.into_iter().for_each(|a| assert!(reg.register(a)));
     let p = point(Impact::Low, ShapeKind::Choice, chain, Fallback::Rank);
     once(&p, &choice("which?", &["a", "b"]), &reg).1
+}
+
+/// A decider whose call went over the wire as `trip` says, which counts the times it was got ready, and whose questions go to `zone`.
+struct Wired {
+    id: String,
+    trip: Option<Trip>,
+    zone: Option<String>,
+    warmed: AtomicUsize,
+}
+
+impl Answerer for Wired {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn kind(&self) -> Kind {
+        Kind::Decider
+    }
+    fn offer(&self, q: &Question) -> Offer {
+        self.offer_traced(q).0
+    }
+    fn offer_traced(&self, _: &Question) -> (Offer, Option<Paid>, Option<Trip>) {
+        (Offer::Answer { answer: pick("a"), conf: 0.9, why: "it says so".into() }, Some(Paid { usd: Some(0.0001), tokens_in: 9, tokens_out: 1 }), self.trip)
+    }
+    fn zone(&self) -> Option<String> {
+        self.zone.clone()
+    }
+    fn warm(&self) {
+        self.warmed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn wired(id: &str, trip: Option<Trip>, zone: Option<&str>) -> Arc<Wired> {
+    Arc::new(Wired { id: id.into(), trip, zone: zone.map(String::from), warmed: AtomicUsize::new(0) })
+}
+
+#[test]
+fn a_decider_step_says_whether_its_call_went_over_a_kept_connection_and_when_its_reply_came() {
+    let kept = Trip { reused: true, first_byte_ms: 212, tries: 1 };
+    let notes = walked_with(&["decider:kept@0.95", "decider:new"], vec![wired("decider:kept", Some(kept), None), wired("decider:new", Some(Trip { reused: false, first_byte_ms: 940, tries: 2 }), None)]);
+    let (k, n) = (step_of(&notes, "decider:kept"), step_of(&notes, "decider:new"));
+    assert_eq!((k["reused"].as_bool(), k["first_byte_ms"].as_u64()), (Some(true), Some(212)), "{k}");
+    assert_eq!((n["reused"].as_bool(), n["first_byte_ms"].as_u64()), (Some(false), Some(940)), "{n}");
+    // a call that made no trip on the wire (or an answerer that does not say) and a rule have neither field
+    let silent = walked_with(&["rule:r", "decider:quiet"], vec![fake("rule:r", Kind::Rule, |_| Offer::Pass { why: "no fact".into() }), wired("decider:quiet", None, None)]);
+    for id in ["rule:r", "decider:quiet"] {
+        let s = step_of(&silent, id);
+        assert!(s.get("reused").is_none() && s.get("first_byte_ms").is_none(), "{id}: {s}");
+    }
+}
+
+#[test]
+fn a_step_row_with_the_wire_fields_and_one_without_them_count_alike_for_the_breaker_and_the_spend() {
+    let old = |seq: u64| step_ev(seq, seq * 1_000, "decider:j", "failed");
+    let new = |seq: u64| ev(seq, seq * 1_000, "ask.step", json!({"ask": "t3", "answerer": "decider:j", "kind": "decider", "outcome": "failed", "why": "x", "ms": 5, "usd": 0.0, "reused": true, "first_byte_ms": 30}));
+    let a = Answerers::new();
+    feed(&a, &[old(1), new(2), old(3)]);
+    assert_eq!(a.state("decider:j", 3_000), State::Off { until_ms: 3_000 + OFF_MS }, "three failures in a row, whichever shape each row has");
+    let notes: Vec<Note> = [old(1), new(2)].into_iter().map(|e| Note { kind: e.kind, data: e.data }).collect();
+    assert_eq!(Spent::of(&notes), Spent { usd: Some(0.0), tokens_in: 0, tokens_out: 0 });
+}
+
+#[test]
+fn getting_ready_reaches_each_ready_answerer_whose_questions_may_leave_and_no_other() {
+    struct Only(&'static str);
+    impl Egress for Only {
+        fn check(&self, _: DataClass, zone: &str) -> j4n_core::gate::Verdict {
+            if zone == self.0 { j4n_core::gate::Verdict::Allow { by: "zone".into() } } else { j4n_core::gate::Verdict::Block { why: "not that zone".into(), by: "zone".into() } }
+        }
+    }
+    let (here, trusted, any) = (wired("decider:here", None, None), wired("decider:trusted", None, Some("trusted")), wired("decider:any", None, Some("any")));
+    let mut reg = Registry::new().with_egress(Arc::new(Only("trusted")));
+    for a in [&here, &trusted, &any] {
+        assert!(reg.register(a.clone()));
+    }
+    reg.warm();
+    let warmed = |w: &Wired| w.warmed.load(Ordering::SeqCst);
+    assert_eq!((warmed(&here), warmed(&trusted), warmed(&any)), (1, 1, 0), "a zone its questions may not go to is not even dialled");
 }
 
 #[test]

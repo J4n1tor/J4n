@@ -7,8 +7,9 @@
 //! 3. **the bound doer**, when the thread has one: a line typed while the task works steers it, a line typed after it is the
 //!    next turn, in the same session (the same child, when the doer keeps one). No decider, no model answerer, no ladder
 //!    runs for it;
-//! 4. else **intake**: the question "what is this line?" (the ask point `intake`), then the election of a doer and a model
-//!    (a pin names them; otherwise the ask point `who:work`), once. The thread is then bound, and the line is its first turn.
+//! 4. else **intake**: the question "what is this line?" (the ask point `intake`; where no plan can begin from a line, code
+//!    answers `task` and nobody is asked), then the election of a doer and a model (a pin names them; otherwise the ask point
+//!    `who:work`), once. The thread is then bound, and the line is its first turn.
 //!
 //! What the front writes is events (`chat.say`, `chat.note`, `thread.bound`, `thread.fresh`, `intake.decided`); the rest it
 //! asks the loop to do. A thread's binding is the fold [`thread::Binds`].
@@ -378,7 +379,8 @@ pub enum Said {
     Enter(String),
     /// It asked for the list of the chats (`:chats`): the screen opens it.
     Chats,
-    /// A question was put to the operator, which chat takes the line (`route:<n>`); nothing was sent.
+    /// A question was put to the operator, which chat takes the line (`route:<n>`), or what becomes of a line typed while the chat's work
+    /// waits out a limit (`cool:<task>`); nothing was sent.
     Asking { ask: String },
     /// A reflex's judge is looking at the line first: it is sent when the judge has answered, to a new session or as typed.
     Held,
@@ -495,6 +497,8 @@ struct Core {
     moves: std::sync::Mutex<session::Moves>,
     /// The question of which chat takes a line, per thread, while it waits; one chat is opened or numbered at a time.
     routes: std::sync::Mutex<std::collections::BTreeMap<String, chats::Pending>>,
+    /// The line held on a card while the chat's work waits out a limit, per thread; a newer line takes the card.
+    cools: std::sync::Mutex<std::collections::BTreeMap<String, acct::Cooled>>,
     /// The doer the read found a line to ask for, by thread: the election of the line's doer takes it (cleared by the next line).
     asked: std::sync::Mutex<std::collections::BTreeMap<String, read::Asked>>,
     /// The card of a feature's need: held while it waits for its answer, and the needs asked this run.
@@ -545,7 +549,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), moves: Default::default(), routes: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default() }));
         front.pin_main();
         front
     }
@@ -730,6 +734,12 @@ impl Front {
         self.refuse_to(thread, format!("{id} is still going: wait for it, or ⏎ stops it{then} (Tasks › x, or `:stop`)"), lead)
     }
 
+    /// The newest task of the thread that is in the way of a command that ends or starts work: one that runs, waits for an answer or is
+    /// queued. One that waits out a limit is not: nothing of it is live, and the commands that get out of a limit must run.
+    fn in_way(&self, thread: &str) -> Option<crate::task::Row> {
+        self.last_task(thread).filter(|r| !r.state.is_terminal() && !matches!(r.state, State::Cooling { .. }))
+    }
+
     /// The newest task of the thread that a doer works on (not a question).
     fn last_task(&self, thread: &str) -> Option<crate::task::Row> {
         self.0.tasks.book().rows().into_iter().rev().find(|r| r.spec.thread.as_deref() == Some(thread) && r.spec.doer != HUMAN && r.spec.parent.is_none())
@@ -738,6 +748,10 @@ impl Front {
     /// Law 9's settled boundary, said once: `None` while the thread's newest task runs, else that task (`Some(None)`: the thread has none). A hook of
     /// `plan_step` asks when it runs, not before: the hook ahead of it may have started a task.
     pub(super) fn settled(&self, thread: &str) -> Option<Option<crate::task::Row>> {
+        // work that waits out a limit is not over, even when a command has run in the chat since
+        if self.cooling(thread).is_some() {
+            return None;
+        }
         Some(self.last_task(thread)).filter(|r| r.as_ref().is_none_or(|r| r.state.is_terminal()))
     }
 
@@ -790,8 +804,9 @@ impl Front {
                 None => a.thread == thread || (orchestrating && self.0.binds.chat(&a.thread).is_some()),
             })
             .collect();
+        // the card of a line held while the chat's work waits out a limit takes its number, unless a task's question takes it
         if open.is_empty()
-            && let Some(said) = self.picked(thread, text)
+            && let Some(said) = self.cool_picked(thread, text).or_else(|| self.picked(thread, text))
         {
             return said;
         }
@@ -901,7 +916,7 @@ impl Front {
     /// The operator's answer to a question, from a button or a key.
     pub fn reply(&self, thread: &str, ask: &str, reply: j4n_proto::Reply) -> Said {
         use j4n_proto::Reply;
-        if let Some(said) = self.route_reply(ask, &reply).or_else(|| self.mail_reply(ask, &reply)).or_else(|| self.welcome_reply(ask, &reply)).or_else(|| self.need_reply(thread, ask, &reply)).or_else(|| self.hand_reply(thread, ask, &reply)).or_else(|| self.split_reply(ask, &reply)) {
+        if let Some(said) = self.route_reply(ask, &reply).or_else(|| self.cool_reply(ask, &reply)).or_else(|| self.mail_reply(ask, &reply)).or_else(|| self.welcome_reply(ask, &reply)).or_else(|| self.need_reply(thread, ask, &reply)).or_else(|| self.hand_reply(thread, ask, &reply)).or_else(|| self.split_reply(ask, &reply)) {
             return said;
         }
         let answer = match reply {
@@ -959,6 +974,23 @@ impl Front {
     /// [`turn`](Front::turn); `item`: the turn works on the current item of the open plan (a reply that touches none is not one).
     fn turn_as(&self, thread: &str, text: &str, b: &Binding, keys: &[String], (item, compact, operator): (bool, bool, bool)) -> Said {
         let last = self.last_task(thread);
+        // work that waits out a limit holds the line on a card: it is never left to wait behind it unsaid, nor started beside it. The inbox,
+        // when it is on, has it first: its stop stops the task at once, and a line it keeps has its receipt
+        let cool = match last.as_ref() {
+            Some(r) if !r.state.is_terminal() => Some(r.clone()).filter(|r| matches!(r.state, State::Cooling { .. })),
+            _ => self.cooling(thread),
+        };
+        if let Some(row) = cool {
+            return match self.inboxed(thread, text, &row) {
+                Some(said) => {
+                    if matches!(said, Said::Kept { .. }) {
+                        self.cool_kept(thread, &row);
+                    }
+                    said
+                }
+                None => self.cool_line(thread, text, keys, &row),
+            };
+        }
         if let Some(row) = last.as_ref().filter(|r| !r.state.is_terminal()) {
             if let Some(said) = self.inboxed(thread, text, row) {
                 return said;
@@ -1357,7 +1389,7 @@ impl Front {
             self.note_to(thread, &line, "dim", Lead { risk: 60, ..Lead::run("calibrate", "calibrate", &["yes"]) });
             return said;
         }
-        if let Some(row) = self.last_task(thread).filter(|r| !r.state.is_terminal()) {
+        if let Some(row) = self.in_way(thread) {
             return self.busy(thread, &row.id, "");
         }
         let goal = format!("This is a calibration of cost, not a task. Reply with the whole numbers from 1 to {}, separated by single spaces, and nothing else. Use no tools.", c.size);
@@ -1391,7 +1423,7 @@ impl Front {
         if goal.is_empty() {
             return self.refuse(thread, format!("say what it is for: `/{id} add a --verbose flag`"));
         }
-        if let Some(row) = self.last_task(thread).filter(|r| !r.state.is_terminal()) {
+        if let Some(row) = self.in_way(thread) {
             return self.busy(thread, &row.id, "");
         }
         let spec = match self.spec(thread, &goal, &doer) {
@@ -1442,8 +1474,15 @@ impl Front {
 
     /// What the first line of a thread is. Written down, so the Log shows that it was asked once.
     fn intake(&self, thread: &str, text: &str) -> (String, Option<AnswerRef>) {
+        // where no plan can begin from a line, every answer goes to a doer as a task: code says so, and nobody is asked
+        let lanes = self.lanes_now();
+        if !lanes.begins_plans() {
+            let why = format!("under lanes `{}` no plan begins from a line: a first line is a task", lanes.word());
+            self.write(thread, "intake.decided", Actor::Core, json!({ "pick": "task", "by": "front:lanes", "why": why }));
+            return ("task".into(), None);
+        }
         // where a plan can begin, a line that is plan-shaped by its words alone is `flow`, and nobody is asked
-        if self.0.keeper.is_some() && self.lanes_now().begins_plans() && planning::plan_shaped(text) {
+        if self.0.keeper.is_some() && planning::plan_shaped(text) {
             self.write(thread, "intake.decided", Actor::Core, json!({ "pick": "flow", "by": "front:plan-shaped", "why": "the line asks for a plan or lists steps" }));
             return ("flow".into(), None);
         }
@@ -1788,7 +1827,9 @@ impl Front {
     fn command(&self, thread: &str, cmd: Cmd) -> Said {
         // with the switch off `:new` is what it always was, `:fresh`
         let cmd = if cmd.name == "new" && !self.chats_on() { Cmd { name: "fresh".into(), ..cmd } } else { cmd };
-        let running = self.last_task(thread).filter(|r| !r.state.is_terminal());
+        // `:stop` reaches work that waits out a limit too, even with a command run since
+        let running = self.last_task(thread).filter(|r| !r.state.is_terminal()).or_else(|| self.cooling(thread));
+        let in_way = self.in_way(thread);
         let said = Said::Command(cmd.name.clone());
         match cmd.name.as_str() {
             "quit" => return Said::Quit,
@@ -1801,16 +1842,17 @@ impl Front {
             "history" => return self.history_said(thread),
             "chats" => return self.chats_said(),
             "top" => return Said::Enter(String::new()),
-            "restart" if running.is_some() => {
-                let id = running.map(|r| r.id).unwrap_or_default();
+            "restart" if in_way.is_some() => {
+                let id = in_way.map(|r| r.id).unwrap_or_default();
                 return self.busy(thread, &id, ", since a restart ends it");
             }
             "restart" => {
+                self.cool_restart(thread);
                 self.0.restart.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Said::Quit;
             }
-            "fresh" | "switch" if running.is_some() => {
-                let id = running.map(|r| r.id).unwrap_or_default();
+            "fresh" | "switch" if in_way.is_some() => {
+                let id = in_way.map(|r| r.id).unwrap_or_default();
                 return self.busy(thread, &id, "");
             }
             "fresh" if self.fresh_chat(thread) => {}
@@ -1820,7 +1862,14 @@ impl Front {
             }
             "resume" => return self.resume_said(thread),
             "compact" => return self.compact_said(thread, &cmd.args),
-            "switch" => return self.switch(thread, &cmd.args).unwrap_or_else(|why| self.refuse(thread, why)),
+            "switch" => {
+                let said = self.switch(thread, &cmd.args).unwrap_or_else(|why| self.refuse(thread, why));
+                // a pin let go of: what waits out a limit in the chat goes on at once as a login that is open
+                if matches!(said, Said::Command(_)) {
+                    self.limits_step(thread);
+                }
+                return said;
+            }
             "stop" | "kill" => {
                 // a line that waits for a reflex's judge or the operator's yes is dropped too
                 let dropped = self.reflex_drop(thread);
@@ -1834,6 +1883,7 @@ impl Front {
                 if let Err(p) = self.0.tasks.ctl(&row.id, ctl, Actor::Operator) {
                     return self.refuse(thread, p.msg);
                 }
+                self.cool_stale(Some(thread));
             }
             "probe" if self.reflex_probe(thread, cmd.args.first().map(String::as_str)) => return said,
             "probe" => return self.probe(thread, cmd.args.first().map(String::as_str)),

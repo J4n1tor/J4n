@@ -541,6 +541,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 name = "j4n"
 version = "0.1.1"
 dependencies = [
+ "crossterm",
  "j4n-bench",
  "j4n-connect",
  "j4n-contribute",
@@ -556,6 +557,7 @@ dependencies = [
  "j4n-reach",
  "j4n-shape",
  "j4n-tui",
+ "ratatui",
  "serde_json",
  "toml",
 ]

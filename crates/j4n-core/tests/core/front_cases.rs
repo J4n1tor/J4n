@@ -40,7 +40,7 @@ pub fn base() -> Tables {
 /// What a test runs once, inside the decider's next answer to the point `reflex` or `retry` (what the operator does while the judge is thinking).
 pub type Hook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
-struct Decider(Arc<AtomicUsize>, Arc<Mutex<Vec<Question>>>, Option<&'static str>, Arc<Mutex<Option<Paid>>>, Arc<Mutex<Option<String>>>, bool, Hook, Arc<AtomicBool>, Lag);
+struct Decider(Arc<AtomicUsize>, Arc<Mutex<Vec<Question>>>, Option<&'static str>, Arc<Mutex<Option<Paid>>>, Arc<Mutex<Option<String>>>, bool, Hook, Arc<AtomicBool>, Lag, Arc<AtomicUsize>);
 
 /// How long the decider takes to answer a question, as a slow light model does: the questions of `chats`, `weigh` and `complete` wait this long.
 pub type Lag = Arc<Mutex<std::time::Duration>>;
@@ -73,6 +73,11 @@ impl Answerer for Decider {
     /// Where its questions go (`Fx::zone`): none, as it starts, so no `ask.egress` is written.
     fn zone(&self) -> Option<String> {
         self.4.lock().unwrap().clone()
+    }
+
+    /// Counts the times it was got ready to be asked (`Fx::warmed`).
+    fn warm(&self) {
+        self.9.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -124,6 +129,8 @@ pub struct Fx {
     pub boom: Arc<AtomicBool>,
     /// How long the decider takes over the questions of `chats`, `weigh` and `complete`: none, as it starts.
     pub lag: Lag,
+    /// How often the decider was got ready to be asked (a line being typed).
+    pub warmed: Arc<AtomicUsize>,
 }
 
 pub fn fx(doers: Vec<Arc<Scripted>>, cfg: impl FnOnce(&mut Cfg)) -> Fx {
@@ -260,6 +267,7 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     let zone: Arc<Mutex<Option<String>>> = Arc::default();
     let (hook, boom): (Hook, Arc<AtomicBool>) = (Arc::default(), Arc::default());
     let lag: Lag = Arc::default();
+    let warmed: Arc<AtomicUsize> = Arc::default();
     let mut registry = Registry::new();
     let keeper = j4n_core::keeper::Keeper::new();
     let lanes = j4n_core::lanes::Lanes::new();
@@ -282,7 +290,7 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     };
     // `Some("absent")`: Jev is not installed, as in the operator's run (`decider:jev` skipped, `not installed`)
     if pick != Some("absent") {
-        registry.register(Arc::new(Decider(decided.clone(), asked.clone(), pick, pays.clone(), zone.clone(), unproved, hook.clone(), boom.clone(), lag.clone())));
+        registry.register(Arc::new(Decider(decided.clone(), asked.clone(), pick, pays.clone(), zone.clone(), unproved, hook.clone(), boom.clone(), lag.clone(), warmed.clone())));
     }
     // the signed charters, where there is an operator to ask: the same handle in the loop, the fold and the front
     let charters = j4n_core::charter::Charters::new();
@@ -329,7 +337,7 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     if let Some(gate) = front.who().gate() {
         gate.hold_by(front.envoy_hold_hook());
     }
-    Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag }
+    Fx { front, rig, decided, asked, keeper, lanes, pays, zone, hook, boom, lag, warmed }
 }
 
 impl Fx {
@@ -454,7 +462,7 @@ fn a_bound_follow_up_asks_nobody_the_decider_is_never_reached_and_no_intake_is_w
     let f = fx(vec![chatty("alpha", &["a", "b", "c", "d"])], |_| {});
     f.turn("first line");
     let (decided, intakes, asks) = (f.decided.load(Ordering::SeqCst), f.count("intake.decided"), f.count("ask.step"));
-    assert_eq!(decided, 2, "the first line is asked about, twice (what it is, and who does it), and the rules did not know");
+    assert_eq!(decided, 1, "the first line is asked who does it, once (what it is, code says where no plan can begin), and the rules did not know");
     for line in ["continue", "yes", "2", "do it"] {
         // "yes" and "2" answer nothing: no question is open, so they are the next turn like any other line
         f.turn(line);
@@ -516,7 +524,7 @@ fn with_no_doer_at_all_the_first_line_is_refused_in_words() {
 
 #[test]
 fn intake_is_asked_once_and_written_down_with_who_answered() {
-    let f = fx(vec![chatty("alpha", &["a"])], |_| {});
+    let f = fx(vec![chatty("alpha", &["a"])], |c| c.lanes = j4n_core::branch::Switch::Auto);
     f.turn("what is in here?");
     let e = f.rig.of_kind("intake.decided");
     assert_eq!(e.len(), 1);
@@ -1068,7 +1076,7 @@ fn a_wall_given_to_the_front_is_what_is_left_of_it_for_each_task() {
 
 #[test]
 fn what_intake_is_asked_is_the_line_the_thread_and_five_answers_with_task_recommended() {
-    let f = fx(vec![chatty("alpha", &["a"])], |_| {});
+    let f = fx(vec![chatty("alpha", &["a"])], |c| c.lanes = j4n_core::branch::Switch::Auto);
     f.turn("what is in here?");
     let asked: Vec<_> = f.asked.lock().unwrap().iter().filter(|q| q.point == "intake").cloned().collect();
     assert_eq!(asked.len(), 1);
@@ -1080,7 +1088,7 @@ fn what_intake_is_asked_is_the_line_the_thread_and_five_answers_with_task_recomm
 
 #[test]
 fn an_intake_that_is_not_a_task_is_said_in_the_chat_and_the_line_still_goes_to_a_doer() {
-    let f = fx_deciding(vec![chatty("alpha", &["done"])], Some("intake=setting"), |_| {});
+    let f = fx_deciding(vec![chatty("alpha", &["done"])], Some("intake=setting"), |c| c.lanes = j4n_core::branch::Switch::Auto);
     let row = f.turn("set the theme to dark");
     assert_eq!(row.answer.as_deref(), Some("done"));
     assert!(f.notes().iter().any(|n| n.contains("intake took this for `setting`") && n.contains("not built yet")), "{:?}", f.notes());
@@ -1094,6 +1102,55 @@ fn an_intake_that_is_not_a_task_is_said_in_the_chat_and_the_line_still_goes_to_a
     let g = fx_deciding(vec![chatty("alpha", &["done"])], Some("task"), |_| {});
     g.turn("hello");
     assert!(g.notes().iter().all(|n| !n.contains("intake took")));
+}
+
+#[test]
+fn where_no_plan_can_begin_code_takes_a_first_line_for_a_task_and_nobody_is_asked_what_it_is() {
+    use j4n_core::branch::Switch;
+    for lanes in [Switch::Single, Switch::Orchestrate] {
+        let f = fx_deciding(vec![chatty("alpha", &["done"])], Some("intake=setting"), |c| c.lanes = lanes);
+        let row = f.turn("set the theme to dark");
+        assert_eq!(row.answer.as_deref(), Some("done"), "{lanes:?}: the line still goes to a doer: {}", f.rig.dump());
+        assert_eq!(f.front.binding("main").map(|b| b.doer), Some("alpha".into()), "{lanes:?}");
+        assert!(f.asked.lock().unwrap().iter().all(|q| q.point != "intake"), "{lanes:?}: the Decider was not asked what the line is");
+        let steps = f.rig.of_kind("ask.step");
+        assert!(steps.iter().all(|e| !e.data["ask"].as_str().unwrap_or_default().starts_with("intake#")), "{lanes:?}: no step of intake: {steps:?}");
+        let e = f.rig.of_kind("intake.decided");
+        assert_eq!(e.len(), 1, "{lanes:?}");
+        assert_eq!((e[0].data["pick"].as_str(), e[0].data["by"].as_str()), (Some("task"), Some("front:lanes")), "{lanes:?}");
+        assert!(e[0].data["why"].as_str().is_some_and(|w| w.contains(lanes.word())), "{lanes:?}: the row says why: {}", e[0].data);
+        assert!(f.notes().iter().all(|n| !n.contains("intake took")), "{lanes:?}: {:?}", f.notes());
+    }
+    // where a plan can begin, the line is asked about as before
+    for lanes in [Switch::Auto, Switch::Wide] {
+        let f = fx_deciding(vec![chatty("alpha", &["done"])], Some("intake=setting"), |c| c.lanes = lanes);
+        f.turn("set the theme to dark");
+        assert_eq!(f.asked.lock().unwrap().iter().filter(|q| q.point == "intake").count(), 1, "{lanes:?}");
+        let e = f.rig.of_kind("intake.decided");
+        assert_eq!((e.len(), e[0].data["pick"].as_str(), e[0].data["by"].as_str()), (1, Some("setting"), Some("decider:jev")), "{lanes:?}");
+    }
+}
+
+#[test]
+fn a_binding_an_older_log_made_from_an_intake_answer_still_loads_and_a_switch_overrides_that_answer() {
+    // a Log in the shape the released builds wrote: the Decider was asked what the first line is, and its answer made the binding
+    let (p, h) = (Scratch::new("proj"), Scratch::new("home"));
+    let (log, clock) = open_log(&p);
+    let ask = serde_json::json!({ "ask": "intake#1-0", "answerer": "decider:jev", "model": "jev@1", "point": "intake" });
+    let old = [
+        ("chat.say", Actor::Operator, serde_json::json!({ "text": "fix the parser" })),
+        ("intake.decided", Actor::Core, serde_json::json!({ "pick": "task", "by": "decider:jev", "why": "one piece of work" })),
+        ("thread.bound", Actor::Core, serde_json::json!({ "doer": "alpha", "model": null, "endpoint": null, "route": null, "how": "elected", "answer": ask })),
+    ];
+    for (kind, by, data) in old {
+        log.append(j4n_core::log::New::of(kind, by, data).thread("main")).expect("an old event");
+    }
+    let f = fx_over(p, h, log, clock, vec![chatty("alpha", &["a"]), chatty("beta", &["b"])], None, |_| {});
+    let b = f.front.binding("main").expect("the old binding loads");
+    assert_eq!((b.doer.as_str(), b.answer.as_ref().map(|a| a.point.as_str())), ("alpha", Some("intake")));
+    assert_eq!(f.say(":switch beta"), Said::Command("switch".into()));
+    let switched = f.bound().pop().expect("the switch");
+    assert_eq!(switched.data["overrides"], ask, "the switch overrides the old intake answer: {}", f.rig.dump());
 }
 
 // ---- who is elected ----
@@ -1113,7 +1170,7 @@ fn only_a_doer_that_is_installed_and_logged_in_is_a_candidate() {
 
 #[test]
 fn with_no_point_to_walk_the_first_doer_that_is_ready_is_the_one() {
-    let f = fx_without(vec![chatty("alpha", &["a"]), chatty("beta", &["b"])], &["who:work", "intake"], |_| {});
+    let f = fx_without(vec![chatty("alpha", &["a"]), chatty("beta", &["b"])], &["who:work", "intake"], |c| c.lanes = j4n_core::branch::Switch::Auto);
     f.turn("hello");
     assert_eq!(f.front.binding("main").map(|b| b.doer), Some("alpha".into()));
     assert_eq!(f.count("intake.decided"), 1, "an intake with no point is still written, as a task");
@@ -1163,4 +1220,40 @@ fn the_task_a_line_carries_on_from_is_the_newest_of_the_thread() {
     for i in 1..4 {
         assert_eq!(rows[i].spec.follows.as_deref(), Some(rows[i - 1].id.as_str()), "turn {i}");
     }
+}
+
+#[test]
+fn a_line_held_by_a_stalled_decider_waits_its_deadline_and_the_late_words_go_to_the_log_where_the_breaker_does_not_read_them() {
+    let fx = fx_deciding(vec![], Some("chats=fail"), |_| {});
+    *fx.lag.lock().unwrap() = std::time::Duration::from_secs(8);
+    let who = fx.front.who().clone();
+    let t = std::time::Instant::now();
+    let picks: Vec<_> = std::thread::scope(|s| {
+        let asks: Vec<_> = (0..4)
+            .map(|i| {
+                let who = &who;
+                s.spawn(move || {
+                    let options = vec![j4n_core::ask::Opt { id: "c1".into(), label: "c1: the parser".into(), recommended: false }, j4n_core::ask::Opt { id: "new".into(), label: "a new chat".into(), recommended: false }];
+                    let q = who.question("chats", Some("main"), &format!("line {i}"), options);
+                    who.pick("chats", Some("main"), &q)
+                })
+            })
+            .collect();
+        asks.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let took = t.elapsed();
+    assert!(took >= std::time::Duration::from_secs(6) && took < std::time::Duration::from_millis(7_500), "the four wait the 6 s of the point, together, and not the decider's 8 s: {took:?}");
+    assert!(picks.iter().all(|p| p.as_ref().is_some_and(|(id, by, _, _)| id == "new" && by.starts_with("fallback"))), "the fallback stands: {picks:?}");
+    let on_main = |kind: &str, outcome: &str| crate::world::all(&fx.rig.log).into_iter().filter(|e| e.kind == kind && e.data["outcome"] == outcome && e.thread.as_deref() == Some("main")).count();
+    assert_eq!(on_main("ask.step", "timeout"), 4);
+    assert_eq!(on_main("ask.late", "failed"), 0, "nothing late while the calls are out");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while on_main("ask.late", "failed") < 4 {
+        assert!(std::time::Instant::now() < end, "the four late failures never reached the Log");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let now = j4n_core::clock::Clock::now_ms(&*fx.rig.clock);
+    assert_eq!(j4n_core::answer::StateView::state(&fx.front.asks().state, "decider:jev", now), j4n_core::answer::State::Active, "four timeouts and their four late failures leave the breaker closed");
+    let failures = j4n_core::fold::Fold::read(&fx.front.asks().state, &[j4n_core::value::Key::Name("decider:jev".into()), j4n_core::value::Key::Name("failures".into())], now);
+    assert_eq!(failures, j4n_core::value::Value::num(1.0), "the four count once");
 }

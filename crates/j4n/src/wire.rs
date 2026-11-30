@@ -73,6 +73,10 @@ pub struct World {
 impl World {
     /// Let go of what outlives the process if it is not told: the children, and the end of the Log.
     pub fn close(&self) {
+        // the turns still going stop as interrupted while their doers are there to be told: a doer shut down first ends its run, and
+        // the task would stop as a failure of the doer, with "try again" where "carry on" belongs; a loop held up in a doer is waited for
+        // a second, then the shutdown frees it
+        let _ = self.front.tasks().close(std::time::Duration::from_secs(1));
         if let Some(f) = &self.finder {
             f.finish();
         }

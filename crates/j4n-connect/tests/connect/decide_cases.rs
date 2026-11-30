@@ -3,7 +3,7 @@
 //! with a real client behind it.
 
 use crate::bench::base_layer;
-use crate::mock::{Mock, Proxy as Fixture, Say};
+use crate::mock::{Kept, KeptSay, Mock, Proxy as Fixture, Say};
 use crate::world::Scratch;
 use j4n_connect::decide::{Decider, DeciderConfig, DeciderWire, ModelAnswerer, ModelConfig, zone_of};
 use j4n_connect::model::openai::Openai;
@@ -210,6 +210,110 @@ fn a_limit_or_a_busy_gateway_is_tried_again_and_then_it_is_a_failure() {
     let gone = Mock::start(|_, _| Say::Drop);
     assert!(failed(decider(&gone, DeciderWire::Systemone).offer(&question(AskShape::YesNo))).contains("could not reach it"));
     assert_eq!(gone.seen().len(), 3);
+}
+
+#[test]
+fn each_try_of_an_ask_is_counted_and_a_failure_says_what_every_try_got() {
+    let mock = Mock::start(|_, n| if n < 2 { Say::Json(503, json!({ "error": "busy" })) } else { judgment(json!({ "q": { "type": "noul", "noul": 0.9 } })) });
+    let (offer, _, trip) = decider(&mock, DeciderWire::Systemone).offer_traced(&question(AskShape::YesNo));
+    assert_eq!((said(offer).0, trip.map(|t| t.tries)), (Answer::Yes, Some(3)), "two busy replies, then the answer");
+    let fine = Mock::start(|_, _| judgment(json!({ "q": { "type": "noul", "noul": 0.9 } })));
+    assert_eq!(decider(&fine, DeciderWire::Systemone).offer_traced(&question(AskShape::YesNo)).2.map(|t| t.tries), Some(1));
+    let busy = Mock::start(|_, n| Say::Json(if n == 2 { 502 } else { 503 }, json!({ "error": format!("busy {n}") })));
+    let (offer, _, trip) = decider(&busy, DeciderWire::Systemone).offer_traced(&question(AskShape::YesNo));
+    let why = failed(offer);
+    assert!(why.starts_with("HTTP 502") && why.contains("the last of 3 tries") && why.matches("HTTP 503").count() == 2, "the last try first, then each before it: {why}");
+    assert_eq!(trip.map(|t| t.tries), Some(3));
+    let one = Mock::start(|_, _| Say::Json(401, json!({ "error": "bad key" })));
+    let why = failed(decider(&one, DeciderWire::Systemone).offer(&question(AskShape::YesNo)));
+    assert!(!why.contains("tries"), "one try says only what it got: {why}");
+}
+
+// ---- a decider behind a point whose question holds a line ----
+
+/// The point `chats` with a deadline of `ms`, and a decider at `base` that pauses `pauses` ms between its tries.
+fn held(base: String, ms: u64, pauses: &[u64]) -> (AskPoint, Registry) {
+    let p = AskPoint { deadline_ms: Some(ms), ..point("chats") };
+    let backoff = pauses.iter().map(|ms| Duration::from_millis(*ms)).collect();
+    let mut reg = Registry::new().with_egress(Arc::new(gate()));
+    reg.register(Arc::new(Decider::new(DeciderConfig { id: "jev".into(), wire: DeciderWire::Systemone, base, key: "k".into(), model: "jev-latest".into(), zone: None, net: net(), backoff })));
+    (p, reg)
+}
+
+/// `times` lines one after another, each asking `p`, their notes written to a Log the breaker's fold is attached to: the decider's
+/// steps, how long each walk took, and whether the breaker is open at the end.
+fn asked_in_turn(p: &AskPoint, reg: &Registry, times: usize, dir: &str) -> (Vec<Value>, Vec<Duration>, bool) {
+    let dir = Scratch::new(dir);
+    let clock = Arc::new(ManualClock::at(1_000));
+    let (log, _) = Log::open(&dir.join(".j4n"), Scope::Project, Opts { segment_bytes: 8 << 20, max_line: 1 << 20, checkpoint_every: 1000, clock: clock.clone() }, Redactor::new()).unwrap();
+    let state = Answerers::new();
+    let folds = Folds::new(&dir.join("folds"));
+    assert!(folds.add(Box::new(state.clone()), 0).is_empty());
+    folds.attach(&log).unwrap();
+    let (mut steps, mut took) = (Vec::new(), Vec::new());
+    for i in 0..times {
+        clock.advance(1_000);
+        let q = Question { ask: format!("chats#{i}"), point: "chats".into(), asker: "front".into(), thread: None, text: format!("line {i}"), shape: opts(&["new", "c1"]), goal: "x".into(), act: None };
+        let t = std::time::Instant::now();
+        let (w, notes) = walk(p, &q, reg, &state, &Ledger::new(), clock.now_ms(), true);
+        took.push(t.elapsed());
+        assert!(matches!(w, Walk::Fallback(_)), "the fallback stands in: {w:?}");
+        for n in notes {
+            if n.kind == "ask.step" && n.data["answerer"] == "decider:jev" {
+                steps.push(n.data.clone());
+            }
+            log.append(New::of(&n.kind, Actor::Core, n.data)).unwrap();
+        }
+        log.sync();
+    }
+    let off = matches!(j4n_core::answer::StateView::state(&state, "decider:jev", clock.now_ms()), j4n_core::answer::State::Off { .. });
+    (steps, took, off)
+}
+
+fn outcomes(steps: &[Value]) -> Vec<&str> {
+    steps.iter().map(|s| s["outcome"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_busy_decider_behind_a_held_line_fails_within_the_time_and_three_such_lines_switch_it_off() {
+    // its pauses between tries make the whole deadline, as a decider's 2 s and 4 s make the 6 s of a line
+    let gw = Mock::start(|_, _| Say::Json(503, json!({ "error": "busy" })));
+    let (p, reg) = held(gw.url(), 600, &[200, 400]);
+    let (steps, took, off) = asked_in_turn(&p, &reg, 4, "s-busy");
+    assert_eq!(outcomes(&steps), ["failed", "failed", "failed", "skipped"], "{steps:?}");
+    for s in &steps[..3] {
+        assert_eq!(s["tries"], 2, "a try its pause would bring past the deadline is not made: {s}");
+        let why = s["why"].as_str().unwrap();
+        assert!(why.starts_with("HTTP 503") && why.contains("the last of 2 tries") && why.contains("would not begin in the time"), "{why}");
+    }
+    assert!(took[..3].iter().all(|t| *t < Duration::from_millis(600)), "each fails before the deadline: {took:?}");
+    assert!(off, "the third failure switches it off, as without a deadline");
+    assert_eq!(gw.seen().len(), 6, "the fourth line makes no call");
+}
+
+#[test]
+fn a_decider_that_cannot_be_reached_behind_a_held_line_fails_within_the_time_and_three_such_lines_switch_it_off() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (p, reg) = held(format!("http://127.0.0.1:{port}"), 600, &[200, 400]);
+    let (steps, took, off) = asked_in_turn(&p, &reg, 4, "s-refused");
+    assert_eq!(outcomes(&steps), ["failed", "failed", "failed", "skipped"], "{steps:?}");
+    assert!(steps[..3].iter().all(|s| s["why"].as_str().unwrap().starts_with("could not reach it") && s["tries"] == 2), "no reply, and its tries counted: {steps:?}");
+    assert!(took[..3].iter().all(|t| *t < Duration::from_millis(600)), "{took:?}");
+    assert!(off);
+}
+
+#[test]
+fn a_call_the_deadline_cuts_off_names_each_of_its_tries_in_its_step() {
+    let gw = Mock::start(|_, n| if n == 0 { Say::Json(503, json!({ "error": "busy" })) } else { Say::After(Duration::from_secs(3), Box::new(Say::Json(503, json!({ "error": "late" })))) });
+    let (p, reg) = held(gw.url(), 600, &[100, 100]);
+    let (steps, took, off) = asked_in_turn(&p, &reg, 1, "s-cut");
+    let s = &steps[0];
+    assert_eq!((s["outcome"].as_str(), s["tries"].as_u64()), (Some("timeout"), Some(2)), "{s}");
+    let why = s["why"].as_str().unwrap();
+    assert!(why.contains("600 ms") && why.contains("HTTP 503: ") && why.contains("no reply yet"), "the try still out first, then the busy one: {why}");
+    assert!(why.find("no reply yet") < why.find("HTTP 503"), "the last try first: {why}");
+    assert!(took[0] >= Duration::from_millis(600) && took[0] < Duration::from_secs(2), "{took:?}");
+    assert!(!off);
 }
 
 // ---- the model answerer ----
@@ -452,4 +556,181 @@ fn keyless_the_answers_are_the_fallbacks() {
         assert!(matches!(w, Walk::Fallback(_)), "{id}: {w:?}");
         assert!(notes.iter().all(|n| n.kind != "ask.egress"), "{id}: nothing left");
     }
+}
+
+// ---- the kept connections ----
+
+fn yes() -> KeptSay {
+    KeptSay::Json(json!({ "model": "jev-latest", "answers": { "q": { "type": "noul", "noul": 0.9 } }, "usage": { "input_tokens": 9, "output_tokens": 0 } }))
+}
+
+fn kept_decider(gw: &Kept, net: Net, backoff: Vec<Duration>) -> Decider {
+    Decider::new(DeciderConfig { id: "jev".into(), wire: DeciderWire::Systemone, base: gw.url(), key: "k-secret".into(), model: "jev-latest".into(), zone: None, net, backoff })
+}
+
+#[test]
+fn the_asks_of_one_decider_go_over_one_kept_connection() {
+    let gw = Kept::start(|_, _| yes());
+    let d = kept_decider(&gw, net(), vec![]);
+    for _ in 0..3 {
+        assert_eq!(said(d.offer(&question(AskShape::YesNo))).0, Answer::Yes);
+    }
+    assert_eq!((gw.connections(), gw.seen().len()), (1, 3), "three asks, one connection");
+}
+
+#[test]
+fn a_kept_connection_the_server_drops_under_an_ask_is_tried_again_at_once_on_a_new_one() {
+    // the second request on any connection is read and dropped, as a server that closed a kept connection just then
+    let gw = Kept::start(|_, on_conn| if on_conn == 1 { KeptSay::Close } else { yes() });
+    let d = kept_decider(&gw, net(), vec![Duration::from_secs(3)]);
+    assert_eq!(said(d.offer(&question(AskShape::YesNo))).0, Answer::Yes);
+    let t = std::time::Instant::now();
+    assert_eq!(said(d.offer(&question(AskShape::YesNo))).0, Answer::Yes);
+    assert!(t.elapsed() < Duration::from_secs(2), "tried again at once, not after the 3 s pause: {:?}", t.elapsed());
+    assert_eq!((gw.connections(), gw.seen().len()), (2, 3), "the dropped one, then once more on a new connection");
+}
+
+#[test]
+fn two_accounts_never_share_a_kept_connection() {
+    let gw = Kept::start(|_, _| yes());
+    // each connector's client is its own, as `Connector::net` makes one per connector
+    let (a, b) = (kept_decider(&gw, net(), vec![]), kept_decider(&gw, net(), vec![]));
+    for d in [&a, &b, &a, &b] {
+        assert_eq!(said(d.offer(&question(AskShape::YesNo))).0, Answer::Yes);
+    }
+    assert_eq!((gw.connections(), gw.seen().len()), (2, 4), "one connection each, kept for that account's next ask");
+}
+
+#[test]
+fn each_answer_says_whether_it_came_over_a_kept_connection_and_when_its_reply_came() {
+    let gw = Kept::start(|_, on_conn| if on_conn == 1 { KeptSay::After(Duration::from_millis(150), Box::new(yes())) } else { yes() });
+    let d = kept_decider(&gw, net(), vec![]);
+    let (first, _, a) = d.offer_traced(&question(AskShape::YesNo));
+    let (second, _, b) = d.offer_traced(&question(AskShape::YesNo));
+    assert_eq!((said(first).0, said(second).0), (Answer::Yes, Answer::Yes));
+    let (a, b) = (a.expect("a trip"), b.expect("a trip"));
+    assert!(!a.reused && b.reused, "{a:?} {b:?}");
+    assert!(b.first_byte_ms >= 150, "the reply's head came after the server's wait: {b:?}");
+    // nothing sent, no trip
+    assert_eq!(d.offer_traced(&question(AskShape::Text)).2, None);
+}
+
+#[test]
+fn a_kept_connection_that_hears_nothing_fails_within_the_idle_wait() {
+    // a kept connection waits for its reply's head with no bound of its own: the client's round is bounded instead
+    let gw = Kept::start(|_, on_conn| if on_conn == 1 { KeptSay::After(Duration::from_secs(5), Box::new(yes())) } else { yes() });
+    let d = kept_decider(&gw, net().idle(Duration::from_millis(400)), vec![]);
+    assert_eq!(said(d.offer(&question(AskShape::YesNo))).0, Answer::Yes);
+    let t = std::time::Instant::now();
+    let why = failed(d.offer(&question(AskShape::YesNo)));
+    assert!(t.elapsed() < Duration::from_secs(2), "{why} after {:?}", t.elapsed());
+    assert_eq!(gw.seen().len(), 2, "a call that timed out is not sent again at once: {why}");
+}
+
+#[test]
+fn getting_ready_opens_the_connections_a_line_s_questions_then_go_over_and_asks_nothing() {
+    let gw = Kept::start(|_, _| yes());
+    let d = Arc::new(kept_decider(&gw, net(), vec![]));
+    d.warm();
+    let heads = || gw.seen().iter().filter(|s| s.method == "HEAD").count();
+    let t = std::time::Instant::now();
+    while heads() < 4 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((heads(), gw.connections()), (4, 4), "four, as many as a line's questions at once");
+    assert!(gw.seen().iter().all(|s| s.method == "HEAD" && !s.headers.contains_key("authorization") && s.body.is_empty()), "no key, no body, no question");
+    // the four questions a line puts at once each find a connection ready
+    let asks: Vec<_> = (0..4).map(|_| { let d = d.clone(); std::thread::spawn(move || d.offer_traced(&question(AskShape::YesNo)).2) }).collect();
+    let trips: Vec<_> = asks.into_iter().map(|h| h.join().unwrap().expect("a trip")).collect();
+    assert!(trips.iter().all(|t| t.reused), "{trips:?}");
+    assert_eq!(gw.connections(), 4);
+    // a route that just carried calls is not warmed again
+    d.warm();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(heads(), 4);
+    // with no key there is nothing to get ready for
+    let keyless = Kept::start(|_, _| yes());
+    let none = Decider::new(DeciderConfig { key: String::new(), ..decider_cfg_at(&keyless.url()) });
+    none.warm();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(keyless.connections(), 0);
+}
+
+fn decider_cfg_at(base: &str) -> DeciderConfig {
+    DeciderConfig { id: "jev".into(), wire: DeciderWire::Systemone, base: base.into(), key: "k".into(), model: "jev-latest".into(), zone: None, net: net(), backoff: vec![] }
+}
+
+#[test]
+fn asks_that_all_find_their_kept_connections_dropped_at_once_keep_the_new_ones_they_open() {
+    // while `dropping`, an ask on a connection that has carried one is read, held a while so that all four are in, and dropped; every
+    // answer is held a while too, so the four asks and the four sent again each overlap
+    let dropping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let held = |say: KeptSay| KeptSay::After(Duration::from_millis(300), Box::new(say));
+    let gw = Kept::start({
+        let dropping = dropping.clone();
+        move |_, on_conn| if on_conn >= 1 && dropping.load(std::sync::atomic::Ordering::SeqCst) { held(KeptSay::Close) } else { held(yes()) }
+    });
+    let d = Arc::new(kept_decider(&gw, net(), vec![]));
+    let four = || -> Vec<j4n_core::answer::Trip> {
+        let asks: Vec<_> = (0..4).map(|_| { let d = d.clone(); std::thread::spawn(move || d.offer_traced(&question(AskShape::YesNo))) }).collect();
+        asks.into_iter().map(|h| { let (offer, _, trip) = h.join().unwrap(); assert_eq!(said(offer).0, Answer::Yes); trip.expect("a trip") }).collect()
+    };
+    four();
+    assert_eq!(gw.connections(), 4, "four asks at once, four connections kept");
+    dropping.store(true, std::sync::atomic::Ordering::SeqCst);
+    four();
+    assert_eq!((gw.connections(), gw.seen().len()), (8, 12), "each dropped ask sent once more, on a new connection");
+    dropping.store(false, std::sync::atomic::Ordering::SeqCst);
+    let after = four();
+    assert!(after.iter().all(|t| t.reused), "the next asks find the connections the asks sent again opened: {after:?}");
+    assert_eq!(gw.connections(), 8, "all four were kept, not only the last one's");
+}
+
+#[test]
+fn a_decider_whose_key_is_read_live_is_got_ready_and_says_how_its_call_went() {
+    let gw = Kept::start(|_, _| yes());
+    let (jev, keys) = live_decider(&gw.url());
+    assert!(!jev.ready(), "made with no key, as where keys are read live");
+    keys.put("jev", "k-typed-later");
+    assert!(jev.ready(), "the key typed while J4n runs");
+    jev.warm();
+    let t = std::time::Instant::now();
+    while gw.seen().iter().filter(|s| s.method == "HEAD").count() < 4 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(gw.connections(), 4, "got ready through the wrapper of a live key");
+    let (offer, _, trip) = jev.offer_traced(&question(AskShape::YesNo));
+    assert_eq!(said(offer).0, Answer::Yes);
+    assert!(trip.is_some_and(|t| t.reused), "the wrapper says how the call went: {trip:?}");
+}
+
+#[test]
+fn a_decider_whose_key_is_read_live_makes_no_try_past_the_time_a_held_line_gives() {
+    let gw = Mock::start(|_, _| Say::Json(503, json!({ "error": "busy" })));
+    let (jev, keys) = live_decider(&gw.url());
+    keys.put("jev", "k-typed-later");
+    let t = std::time::Instant::now();
+    let (offer, _, trip) = jev.offer_within(&question(AskShape::YesNo), &j4n_core::answer::Within::new(t + Duration::from_secs(1)));
+    let why = failed(offer);
+    assert!(why.contains("would not begin in the time"), "its 2 s pause would end past the second it has: {why}");
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    assert_eq!((trip.map(|t| t.tries), gw.seen().len()), (Some(1), 1));
+}
+
+/// The connector `jev` at `url` as the start makes it where keys are read live, and the folder its key is typed into.
+fn live_decider(url: &str) -> (Arc<dyn Answerer>, Scratch) {
+    let text = format!("api = 1\n[[connector]]\nid = \"jev\"\nis = \"decider\"\ndialect = \"systemone\"\nurl = \"{url}\"\nkey = \"env:J4N_NOBODY_SETS_THIS_DECIDER_KEY\"\n");
+    let (tables, problems) = Tables::load(vec![j4n_core::table::Layer::new(j4n_core::table::LayerKind::User, "mine", vec![j4n_core::table::SourceFile { path: "connectors/mine.toml".into(), text }])]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let (mut list, problems) = j4n_connect::manifest::Connectors::load(&tables);
+    assert!(problems.is_empty(), "{problems:?}");
+    let keys = Scratch::new("live-keys");
+    list.keep_keys(keys.path(), &[]);
+    let read = |_: &str, r: &str| -> Result<String, String> { r.strip_prefix("file:").and_then(|p| std::fs::read_to_string(p).ok()).map(|v| v.trim().to_string()).ok_or_else(|| "not set".into()) };
+    list.set_secret(Arc::new(read));
+    let all = list.answerers(&read);
+    let [jev] = all.as_slice() else { panic!("one answerer: {:?}", all.iter().map(|a| a.id()).collect::<Vec<_>>()) };
+    (jev.clone(), keys)
 }

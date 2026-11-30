@@ -232,3 +232,126 @@ fn tunnel(mut conn: TcpStream, to: SocketAddr, calls: &Mutex<Vec<String>>) {
     let _ = std::io::copy(&mut out, &mut down);
     let _ = down.shutdown(std::net::Shutdown::Both);
 }
+
+/// What the keeping gateway says back to one request.
+pub enum KeptSay {
+    /// A 200 with this JSON body; the connection is kept for the next request.
+    Json(Value),
+    /// The request is read and the connection closed with no answer: a server that dropped a kept connection as it came.
+    Close,
+    /// Say the other after this long.
+    After(Duration, Box<KeptSay>),
+}
+
+type KeptScript = dyn Fn(&Seen, usize) -> KeptSay + Send + Sync;
+
+/// A gateway on the loopback that keeps each connection for the next request, as a server with keep-alive does. It counts the
+/// connections it took; `script` is given each request and its number on its own connection (from 0). A `HEAD` is answered at once with
+/// no body and is not given to the script.
+pub struct Kept {
+    pub addr: SocketAddr,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    conns: Arc<std::sync::atomic::AtomicUsize>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Kept {
+    pub fn start(script: impl Fn(&Seen, usize) -> KeptSay + Send + Sync + 'static) -> Kept {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (seen, stop, conns) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let script: Arc<KeptScript> = Arc::new(script);
+        let (s2, st2, c2) = (seen.clone(), stop.clone(), conns.clone());
+        std::thread::spawn(move || {
+            while !st2.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((conn, _)) => {
+                        conn.set_nonblocking(false).unwrap();
+                        c2.fetch_add(1, Ordering::SeqCst);
+                        let (s, sc) = (s2.clone(), script.clone());
+                        std::thread::spawn(move || keep(conn, &s, &*sc));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(2)),
+                }
+            }
+        });
+        Kept { addr, seen, conns, stop }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    pub fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    /// The connections it has taken so far.
+    pub fn connections(&self) -> usize {
+        self.conns.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+fn keep(conn: TcpStream, seen: &Mutex<Vec<Seen>>, script: &KeptScript) {
+    let Ok(mut out) = conn.try_clone() else { return };
+    let mut reader = BufReader::new(conn);
+    for on_conn in 0.. {
+        let mut line = String::new();
+        if !matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+            return;
+        }
+        let mut parts = line.split_whitespace();
+        let (method, path) = (parts.next().unwrap_or_default().to_string(), parts.next().unwrap_or_default().to_string());
+        let mut headers = BTreeMap::new();
+        loop {
+            let mut h = String::new();
+            if !matches!(reader.read_line(&mut h), Ok(n) if n > 0) {
+                return;
+            }
+            let h = h.trim_end();
+            if h.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = h.split_once(':') {
+                headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+        let n: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let mut body = vec![0u8; n];
+        if reader.read_exact(&mut body).is_err() {
+            return;
+        }
+        let req = Seen { method, path, headers, body: String::from_utf8_lossy(&body).into_owned() };
+        seen.lock().unwrap().push(req.clone());
+        if req.method == "HEAD" {
+            if out.write_all(b"HTTP/1.1 405 X\r\nContent-Length: 0\r\n\r\n").is_err() {
+                return;
+            }
+            continue;
+        }
+        let mut said = script(&req, on_conn);
+        while let KeptSay::After(wait, next) = said {
+            std::thread::sleep(wait);
+            said = *next;
+        }
+        match said {
+            KeptSay::Json(v) => {
+                let text = v.to_string();
+                if write!(out, "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}", text.len()).and_then(|()| out.flush()).is_err() {
+                    return;
+                }
+            }
+            KeptSay::Close | KeptSay::After(..) => {
+                let _ = out.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+        }
+    }
+}

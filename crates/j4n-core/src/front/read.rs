@@ -3,7 +3,7 @@
 //!
 //! 1. **Deciders** answer each question they are sure of (`decider:jev?min_conf=…`, after their probe cases pass), in parallel, about a second.
 //! 2. **A quick model**, the cheap tier's, is asked only the questions still open, as one closed JSON object, with no tool and the smallest request the doer
-//!    allows. A line read as `split` always reaches it, for its parts. With every question settled no model is called.
+//!    allows. A line read as `split` always reaches it, for its parts. No model is called with every question settled, or for a line already sent to a chat.
 //! 3. **As typed:** a question nothing settled takes its plain answer (the line is one lane, goes on from nothing, belongs to no chat, asks for no doer) and
 //!    the row says which rung was missing.
 //!
@@ -22,6 +22,9 @@ pub const ASKED: &str = "read:asked";
 
 /// What a split is, as the model is told it: when it asks the kind, and when it is asked only the parts of a line already read as one.
 const SPLIT_IS: &str = "two or more parts, each real work of its own (a feature, a module, a client, a document, a fix of another bug), that separate chats could each do in their own files or folders, faster or with a smaller context than one lane. A part that uses what another part makes, when that can be said in a brief (a client of an API, the docs of a tool), still makes a split. A new program asked for with several features of its own (a game with its kinds of pickup, its board and its screen; an app with its pages; a tool with its commands, even when they share one store) is a split: its parts are modules that Main sets the interfaces of.";
+
+/// Why a read made no model step: the Deciders' answers already sent the line to a chat.
+pub const ROUTED: &str = "routed by the Decider: the model step was not made";
 
 /// The option of `read:chat` and `read:asked` that says nothing is meant.
 pub const NONE: &str = "none";
@@ -185,7 +188,10 @@ impl Front {
         let may = |p: &str| allowed.iter().any(|a| Some(a.as_str()) == p.strip_prefix("read:"));
         let wants: Vec<&'static str> = read.put.iter().copied().filter(|p| open(&read, p) && may(p)).collect();
         let parts = read.kind.as_ref().is_some_and(|k| k.value == Decision::Split) && may(KIND);
-        if !wants.is_empty() || parts {
+        // a line in Main the Deciders already sent to a chat never reaches the look, so the model's kind would be dropped (the route writes the row of the read); not when the model may still name the chat
+        if (!wants.is_empty() || parts) && thread == self.0.cfg().thread && !wants.contains(&CHAT) && self.read_to(thread, &read).is_some() {
+            (read.model, read.model_error) = (json!({ "skipped": ROUTED }), Some(ROUTED.into()));
+        } else if !wants.is_empty() || parts {
             let mut event = json!({});
             match self.read_model(thread, text, &qs, (&wants, parts), over, &mut event) {
                 Ok(v) => {

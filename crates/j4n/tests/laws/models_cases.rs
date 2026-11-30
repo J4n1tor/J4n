@@ -26,6 +26,12 @@ fn open_as(d: &Dirs, connectors: &str, opts: Opts, interactive: bool) -> World {
     wire::open(setup, &opts, interactive, "main").unwrap_or_else(|e| panic!("opens: {e}"))
 }
 
+/// The home's lanes are `auto`, where a plan can begin from a line: a first line is asked what it is, of the Decider too.
+fn auto(d: &Dirs) {
+    fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
+    fs::write(d.j4n_home().join("settings/lanes.toml"), "api = 1\n[[setting]]\nid = \"lanes\"\nvalue = \"auto\"\n").unwrap();
+}
+
 fn opts(doer: Option<&str>) -> Opts {
     Opts { doer: doer.map(String::from), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false }
 }
@@ -214,6 +220,7 @@ fn until(what: &str, mut ready: impl FnMut() -> bool) {
 fn keyless_the_points_answer_by_their_fallback_and_no_question_leaves() {
     let d = Dirs::new("keyless");
     let gateway = jev_gateway();
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), "file:/no/such/key"), opts(Some("test")));
     assert!(w.front.asks().registry.get("decider:jev").is_none(), "no key, no decider");
     let row = say_and_wait(&w, "say: fix the build");
@@ -236,6 +243,7 @@ fn a_decider_proves_itself_at_start_and_answers_only_after_it_has() {
     let d = Dirs::new("decider");
     let gateway = jev_gateway();
     let k = key(&d, "typesafe-key-0001");
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
     // at start its cases are put to it, off any line's path
     until("the cases of complete, fold, intake, who:work and retry were put", || events(&w, "probe.result").len() == 5);
@@ -381,6 +389,7 @@ fn a_decider_that_gets_a_twin_wrong_does_not_answer_and_the_fallback_stands() {
     // it says "task" to everything
     let gateway = Mock::start(|_, _| Say::Json(200, json!({ "answers": { "q": { "type": "choice", "choice": "task", "confidence": 0.99 } } })));
     let k = key(&d, "typesafe-key-0002");
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
     until("the cases were put", || events(&w, "probe.result").len() == 5);
     let intake = events(&w, "probe.result").into_iter().find(|r| r["point"] == "intake").unwrap();
@@ -411,6 +420,7 @@ fn a_first_line_with_no_operator_waits_for_the_cases_of_its_point_and_the_decide
     let d = Dirs::new("coldwait");
     let gateway = slow_jev_gateway();
     let k = key(&d, "typesafe-key-0040");
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
     // a fresh home: nothing is proved, and the line is said at once
     let row = say_and_wait(&w, "say: fix the build");
@@ -441,6 +451,7 @@ fn a_line_does_not_queue_behind_the_cases_of_another_point_that_the_start_up_run
         Say::Json(200, jev(&mut n.lock().unwrap(), &body))
     });
     let k = key(&d, "typesafe-key-0042");
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
     let row = say_and_wait(&w, "say: fix the build");
     assert!(matches!(row.state, j4n_core::task::State::Done { .. }));
@@ -458,6 +469,7 @@ fn with_the_wait_switched_off_the_same_first_line_is_not_decided_by_the_decider(
     fs::write(d.j4n_home().join("settings/mine.toml"), "api = 1\n[[setting]]\nid = \"probe.wait\"\nvalue = 0\n").unwrap();
     let gateway = slow_jev_gateway();
     let k = key(&d, "typesafe-key-0041");
+    auto(&d);
     let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
     let row = say_and_wait(&w, "say: fix the build");
     assert!(matches!(row.state, j4n_core::task::State::Done { .. }));

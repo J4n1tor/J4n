@@ -19,20 +19,27 @@
 //!   answer: agreement stands with `pair`; disagreement, or fewer than two, goes to the operator (headless: the fallback)
 //!   and keeps what was said in `pair`, so a Rule can label it `agreed` or `disagreed`. With only one rule in the chain a
 //!   gate point always goes to the operator;
-//! - an answerer that panics has `failed`.
+//! - an answerer that panics has `failed`;
+//! - at a point with a `deadline` the walk waits on deciders and models that long in all: a call still out then is a `timeout`, the walk
+//!   goes on as after a failure, and the call ends on its own thread, where what it says is handed to the walk's [`Late`] and to nothing
+//!   else; once the time is up no other decider or model is called. The call is given the time ([`Within`]), so a decider that tries
+//!   again makes no try a pause would bring past it: a service that is down or busy fails in time, and the breaker counts it as before.
 //!
-//! Events: `ask.step {ask, answerer, kind, outcome: answer|pass|failed|skipped, conf?, why, ms, usd?, tokens_in?, tokens_out?}` for
+//! Events: `ask.step {ask, answerer, kind, outcome: answer|pass|failed|timeout|skipped, conf?, why, ms, usd?, tokens_in?, tokens_out?}` for
 //! every step that was tried or skipped by name (a decider's or a model's step that was called says `usd`: a number, or `null` when it
-//! did not report a price)), and `ask.note {ask, why}` for what is true of the whole walk. The `human` step makes none.
+//! did not report a price or timed out; a decider's that made a call over the wire also says `reused`, `first_byte_ms` and `tries`,
+//! [`super::Trip`], and a model's does not; at a point with a deadline a call that got no reply, or none in time, says `tries` too, and a
+//! `timeout` names what each try got so far), `ask.late` with the fields of a step for what a call that timed out said in the end, and
+//! `ask.note {ask, why}` for what is true of the whole walk. The `human` step makes none.
 
-use super::{Answerer, AskPoint, Egress, Fallback, Impact, Kind, Offer, Paid, Question, ShapeKind, State, StateView};
+use super::{Answerer, AskPoint, Egress, Fallback, Impact, Kind, Offer, Paid, Question, ShapeKind, State, StateView, Trip, Within};
 use crate::gate::Verdict;
 use crate::ask::{Answer, AskShape};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// How much of the goal an `ask.egress` row keeps.
 const GOAL_LOGGED: usize = 400;
@@ -89,6 +96,16 @@ impl Registry {
 
     pub fn ids(&self) -> Vec<String> {
         self.0.keys().cloned().collect()
+    }
+
+    /// Get the answerers ready that may be asked soon ([`Answerer::warm`]): each that is ready and keeps its questions here, or sends
+    /// them to a zone where the least sensitive data may go. Nothing is asked.
+    pub fn warm(&self) {
+        for a in self.0.values().filter(|a| a.ready()) {
+            if a.zone().is_none_or(|z| self.allows(crate::schema::DataClass::Public, &z).is_ok()) {
+                a.warm();
+            }
+        }
     }
 }
 
@@ -169,11 +186,70 @@ fn tidy(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect()
 }
 
-/// Call an answerer; a panic is a failure. Returns the offer, what the call cost when the answerer says, and the milliseconds it took.
-fn call(a: &dyn Answerer, q: &Question) -> (Offer, Option<Paid>, u64) {
+/// Call an answerer, in the time `within` gives when there is one; a panic is a failure. Returns the offer, what the call cost when the
+/// answerer says, how it went over the wire, and the milliseconds it took.
+fn call(a: &dyn Answerer, q: &Question, within: Option<&Within>) -> (Offer, Option<Paid>, Option<Trip>, u64) {
     let t = Instant::now();
-    let (offer, paid) = catch_unwind(AssertUnwindSafe(|| a.offer_paid(q))).unwrap_or_else(|_| (Offer::Failed { why: "it panicked".into() }, None));
-    (offer, paid, t.elapsed().as_millis() as u64)
+    let offer = || within.map_or_else(|| a.offer_traced(q), |w| a.offer_within(q, w));
+    let (offer, paid, trip) = catch_unwind(AssertUnwindSafe(offer)).unwrap_or_else(|_| (Offer::Failed { why: "it panicked".into() }, None, None));
+    (offer, paid, trip, t.elapsed().as_millis() as u64)
+}
+
+/// What one call gave: the offer, its cost, its trip and its milliseconds.
+type Called = (Offer, Option<Paid>, Option<Trip>, u64);
+
+/// Where what a call that timed out says in the end goes: an `ask.late` note, never a step.
+pub type Late = Arc<dyn Fn(Note) + Send + Sync>;
+
+/// A call on a thread of its own: still out, done, or left to end on its own.
+enum Slot {
+    Out,
+    Done(Called),
+    Left,
+}
+
+/// [`call`], waiting until `by` at most, and how many tries it made. `Err`: it did not end in time, with what its tries got so far, the
+/// last first; it goes on on its own thread, and when it ends `late` gets what it said.
+fn call_within(a: &Arc<dyn Answerer>, q: &Question, by: Instant, late: Option<Late>, kind: Kind) -> Result<(Called, usize), Vec<String>> {
+    let slot = Arc::new((Mutex::new(Slot::Out), Condvar::new()));
+    let within = Within::new(by);
+    let (s, a2, q2, w2) = (slot.clone(), a.clone(), q.clone(), within.clone());
+    let spawned = std::thread::Builder::new().name("ask-call".into()).spawn(move || {
+        let got = call(&*a2, &q2, Some(&w2));
+        let mut at = s.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*at, Slot::Left) {
+            *at = Slot::Done(got);
+            return s.1.notify_one();
+        }
+        drop(at);
+        let mut n = Notes { ask: &q2.ask, list: Vec::new() };
+        let (offer, paid, trip, ms) = got;
+        let (outcome, conf, why) = match offer {
+            Offer::Answer { conf, why, .. } => ("answer", Some(conf).filter(|c| (0.0..=1.0).contains(c)), why),
+            Offer::Pass { why } => ("pass", None, why),
+            Offer::Failed { why } => ("failed", None, why),
+        };
+        n.step_paid(a2.id(), kind, outcome, conf, &why, ms, paid, trip);
+        if let (Some(late), Some(mut note)) = (late, n.list.pop()) {
+            note.kind = "ask.late".into();
+            late(note);
+        }
+    });
+    if spawned.is_err() {
+        return Ok((call(&**a, q, Some(&within)), within.tries().len()));
+    }
+    let at = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    let left = by.saturating_duration_since(Instant::now());
+    let (mut at, _) = slot.1.wait_timeout_while(at, left, |s| matches!(s, Slot::Out)).unwrap_or_else(|e| e.into_inner());
+    match std::mem::replace(&mut *at, Slot::Left) {
+        Slot::Done(got) => Ok((got, within.tries().len())),
+        _ => Err(within.tries()),
+    }
+}
+
+/// `6 s`, `1500 ms`.
+fn span(ms: u64) -> String {
+    if ms.is_multiple_of(1000) { format!("{} s", ms / 1000) } else { format!("{ms} ms") }
 }
 
 /// What the answerers of a walk cost: the sum of the `usd` of its `ask.step` notes. A step of a rule, a rank or the operator
@@ -232,17 +308,21 @@ struct Notes<'a> {
 
 impl Notes<'_> {
     fn step(&mut self, id: &str, kind: Kind, outcome: &str, conf: Option<f32>, why: &str, ms: u64) {
-        self.step_paid(id, kind, outcome, conf, why, ms, None);
+        self.step_paid(id, kind, outcome, conf, why, ms, None, None);
     }
 
-    /// A step that was called: a decider's or a model's says what the call cost (`usd` is `null` when it did not say).
+    /// A step that was called: a decider's or a model's says what the call cost (`usd` is `null` when it did not say), and how it went
+    /// over the wire when it made a call.
     #[allow(clippy::too_many_arguments)]
-    fn step_paid(&mut self, id: &str, kind: Kind, outcome: &str, conf: Option<f32>, why: &str, ms: u64, paid: Option<Paid>) {
+    fn step_paid(&mut self, id: &str, kind: Kind, outcome: &str, conf: Option<f32>, why: &str, ms: u64, paid: Option<Paid>, trip: Option<Trip>) {
         let mut data = json!({ "ask": self.ask, "answerer": id, "kind": kind.word(), "outcome": outcome, "why": tidy(why), "ms": ms });
         if kind.is_model() && outcome != "skipped" {
             data["usd"] = json!(paid.and_then(|p| p.usd));
             if let Some(p) = paid {
                 (data["tokens_in"], data["tokens_out"]) = (json!(p.tokens_in), json!(p.tokens_out));
+            }
+            if let Some(t) = trip {
+                (data["reused"], data["first_byte_ms"], data["tries"]) = (json!(t.reused), json!(t.first_byte_ms), json!(t.tries));
             }
         }
         if let Some(c) = conf {
@@ -272,7 +352,7 @@ pub fn fallback(point: &AskPoint, q: &Question, reg: &Registry) -> Option<Outcom
     match &point.fallback {
         Fallback::Rank => {
             if let Some(r) = reg.get("rank").filter(|r| r.kind() == Kind::Rank)
-                && let (Offer::Answer { answer, why, .. }, ..) = call(&*r, q)
+                && let (Offer::Answer { answer, why, .. }, ..) = call(&*r, q, None)
                 && let Some(o) = made(answer, "rank", Kind::Rank, tidy(&why))
             {
                 return Some(o);
@@ -321,7 +401,8 @@ struct Given {
     why: String,
 }
 
-/// Walk `point`'s chain for `q`. See the module doc for the rules; `now_ms` is only for the breaker's `until`.
+/// Walk `point`'s chain for `q`. See the module doc for the rules; `now_ms` is only for the breaker's `until`. What a call that timed out
+/// says in the end is dropped; [`walk_late`] hands it on.
 pub fn walk(
     point: &AskPoint,
     q: &Question,
@@ -331,8 +412,23 @@ pub fn walk(
     now_ms: u64,
     headless: bool,
 ) -> (Walk, Vec<Note>) {
+    walk_late(point, q, reg, state, ledger, now_ms, headless, None)
+}
+
+/// [`walk`], and what a call that timed out says in the end goes to `late`.
+#[allow(clippy::too_many_arguments)]
+pub fn walk_late(
+    point: &AskPoint,
+    q: &Question,
+    reg: &Registry,
+    state: &dyn StateView,
+    ledger: &Ledger,
+    now_ms: u64,
+    headless: bool,
+    late: Option<Late>,
+) -> (Walk, Vec<Note>) {
     let mut n = Notes { ask: &q.ask, list: Vec::new() };
-    let walked = run(point, q, reg, state, ledger, now_ms, headless, &mut n);
+    let walked = run(point, q, reg, state, ledger, (now_ms, Instant::now()), headless, &mut n, late);
     (walked, n.list)
 }
 
@@ -343,9 +439,10 @@ fn run(
     reg: &Registry,
     state: &dyn StateView,
     ledger: &Ledger,
-    now_ms: u64,
+    (now_ms, began): (u64, Instant),
     headless: bool,
     n: &mut Notes,
+    late: Option<Late>,
 ) -> Walk {
     let approval = point.shape == ShapeKind::Approval || ShapeKind::of(&q.shape) == ShapeKind::Approval;
     // an approval is answered by one rule, a grant or the operator; the pair is for the other questions that can do harm
@@ -417,6 +514,11 @@ fn run(
             }
             continue;
         }
+        let by = point.deadline_ms.filter(|_| step.kind.is_model()).map(|ms| began + Duration::from_millis(ms));
+        if by.is_some_and(|by| by <= Instant::now()) {
+            skip(n, &format!("the ask's {} were up", span(point.deadline_ms.unwrap_or_default())));
+            continue;
+        }
         if let Some(zone) = a.zone() {
             if let Err(why) = reg.allows(point.data, &zone) {
                 if ledger.first(format!("n:{id}:egress")) {
@@ -431,7 +533,28 @@ fn run(
             }
             n.list.push(Note { kind: "ask.egress".into(), data });
         }
-        let (offer, paid, ms) = call(&*a, q);
+        let t = Instant::now();
+        let called = match by {
+            Some(by) => call_within(&a, q, by, late.clone(), step.kind),
+            None => Ok((call(&*a, q, None), 0)),
+        };
+        let ((offer, paid, trip, ms), tries) = match called {
+            Ok(got) => got,
+            Err(tried) => {
+                let span = span(point.deadline_ms.unwrap_or_default());
+                let tries = match tried.len() {
+                    0 => String::new(),
+                    1 => format!(" (its one try: {})", tried[0]),
+                    n => format!(" (its {n} tries, the last first: {})", tried.join("; ")),
+                };
+                let why = format!("no reply within the ask's {span}{tries}: the walk goes on without it, and what it says later is only logged");
+                n.step_paid(&id, step.kind, "timeout", None, &why, t.elapsed().as_millis() as u64, None, None);
+                if let Some(s) = n.list.last_mut().filter(|_| !tried.is_empty()) {
+                    s.data["tries"] = json!(tried.len());
+                }
+                continue;
+            }
+        };
         let mut taken = None;
         let (outcome, conf, why) = match offer {
             Offer::Pass { why } => ("pass", None, why),
@@ -449,7 +572,11 @@ fn run(
                 }
             }
         };
-        n.step_paid(&id, step.kind, outcome, conf, &why, ms, paid);
+        n.step_paid(&id, step.kind, outcome, conf, &why, ms, paid, trip);
+        if let Some(s) = n.list.last_mut().filter(|_| trip.is_none() && tries > 0) {
+            // a call that got no reply has no trip, and its tries are still counted
+            s.data["tries"] = json!(tries);
+        }
         let Some(g) = taken else { continue };
         if step.kind.is_model() {
             ledger.lock().given += 1;

@@ -16,6 +16,7 @@
 //!   and `after` a duration as the Table reads one. Reading is strict (lower case, no spaces, no repeated or unknown
 //!   key) but does not judge: whether a value is sensible is the lint's word.
 //! - A fallback is `rank`, `safe`, `pick:<id>` or `text:<line>`.
+//! - A `deadline` is a duration as `after` is: the most the walk waits on deciders and models.
 //!
 //! # Lint
 //!
@@ -146,6 +147,7 @@ struct Row {
     rank: Option<String>,
     #[serde(default = "yes")]
     breaker: bool,
+    deadline: Option<String>,
     #[serde(default)]
     options: Vec<String>,
     #[serde(default)]
@@ -170,6 +172,7 @@ fn build(r: &Row) -> Result<AskPoint, Vec<String>> {
         }
     }
     let fallback = parse_fallback(&r.fallback).map_err(|e| errors.push(format!("fallback: {e}"))).ok();
+    let deadline_ms = r.deadline.as_deref().map(duration).transpose().map_err(|e| errors.push(format!("deadline: {e}"))).ok().flatten();
     match fallback {
         Some(fallback) if errors.is_empty() => Ok(AskPoint {
             id: r.id.clone(),
@@ -181,6 +184,7 @@ fn build(r: &Row) -> Result<AskPoint, Vec<String>> {
             fallback,
             rank: r.rank.clone(),
             breaker: r.breaker,
+            deadline_ms,
         }),
         _ => Err(errors),
     }

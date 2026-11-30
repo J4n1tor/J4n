@@ -9,7 +9,7 @@
 use super::hosts::{Hosts, Want};
 use super::models::{ModelLists, NoLists, Resolved, settle};
 use super::thread::AnswerRef;
-use crate::answer::chain::{Ledger, Note, Spent, Walk, walk};
+use crate::answer::chain::{Late, Ledger, Note, Spent, Walk, walk_late};
 use crate::answer::{Kind, Question, described};
 use crate::ask::{Answer, AskShape, Opt};
 use crate::change::Actor;
@@ -67,8 +67,40 @@ pub struct Who {
     goal: crate::crew::Goal,
     /// The points the operator picks at by hand, and the pick rows that wait.
     hands: super::hand::Hands,
-    /// What each doer's probe last found, and when (the Log's clock): held while a sweep probes, so two sweeps at once probe a doer once.
-    probes: std::sync::Mutex<BTreeMap<String, (u64, Probe)>>,
+    /// What each doer's probe last found, and when (the Log's clock), and which probes are under way: one at a time for a doer, whoever asks.
+    probes: Arc<Probes>,
+}
+
+/// What the probes found and which are under way. The lock is held only to read or land, never across a probe.
+#[derive(Default)]
+struct Probes {
+    seen: std::sync::Mutex<BTreeMap<String, Seen>>,
+    /// Told when a probe lands.
+    landed: std::sync::Condvar,
+    /// How many probes have landed.
+    count: AtomicU64,
+}
+
+/// One doer's last probe and whether one runs now.
+#[derive(Default)]
+struct Seen {
+    at: u64,
+    found: Option<Probe>,
+    busy: bool,
+}
+
+impl Seen {
+    /// Whether the last probe found the doer installed and signed in.
+    fn ready(&self) -> bool {
+        self.found.as_ref().is_some_and(|p| p.installed && p.authed)
+    }
+}
+
+/// Who waits for a probe: an election (the line, which needs a fresh answer for a doer it does not know) or a page (which shows what is known).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Line,
+    Page,
 }
 
 /// The pin of a launch: the doer and the model, as `--doer` and `--model` said them (the model in full).
@@ -292,7 +324,20 @@ impl Who {
             write("ask.note", Actor::Core, json!({ "ask": q.ask, "why": format!("waited {} ms for the probe cases of {point}", w.as_millis()) }));
         }
         let (now, began) = (self.log.clock().now_ms(), Instant::now());
-        let (walk, notes) = walk(&p, q, &self.asks.registry, &self.asks.state, &Ledger::new(), now, !hand);
+        // a call that outlived the point's deadline says in the end what it said in a row of its own, which the breaker does not read
+        let (log, on, outside) = (self.log.faint(), thread.map(String::from), !p.breaker);
+        let late: Late = Arc::new(move |n: Note| {
+            let mut data = n.data;
+            if outside {
+                data["breaker"] = json!(false);
+            }
+            let mut e = New::of(&n.kind, Actor::Core, data);
+            if let Some(t) = &on {
+                e = e.thread(t);
+            }
+            let _ = log.get().map(|l| l.append(e));
+        });
+        let (walk, notes) = walk_late(&p, q, &self.asks.registry, &self.asks.state, &Ledger::new(), now, !hand, Some(late));
         let ms = began.elapsed().as_millis() as u64;
         let spent = Spent::of(&notes);
         for n in &notes {
@@ -320,12 +365,38 @@ impl Who {
         self.sift(role, exclude).0
     }
 
+    /// [`Who::ready`] as a page shows it: from what the probes found, never waiting for one; a doer whose probe is stale or was never made is probed
+    /// on a thread of its own, and [`Who::landed`] moves when it answers. `true` with the list: a doer good for the role has not been probed yet, so
+    /// the list may lack it.
+    pub fn ready_now(&self, role: &str, exclude: &[String]) -> (Vec<Opt>, bool) {
+        let (good, found) = self.found(role, exclude, Wait::Page);
+        let pending = found.iter().any(Option::is_none);
+        (self.offered(good, found).0, pending)
+    }
+
+    /// How many probes have landed: a page that showed [`Who::ready_now`] is drawn again when this moves.
+    pub fn landed(&self) -> u64 {
+        self.probes.count.load(Ordering::SeqCst)
+    }
+
     /// [`Who::ready`], and the doers that were left out for want of a login, each with the probe's words.
     fn sift(&self, role: &str, exclude: &[String]) -> (Vec<Opt>, Vec<String>) {
-        let (mut ready, mut skipped) = (Vec::new(), Vec::new());
+        let (good, found) = self.found(role, exclude, Wait::Line);
+        self.offered(good, found)
+    }
+
+    /// The doers good for `role` and not excluded, and what the probe of each found (none: not probed yet).
+    fn found(&self, role: &str, exclude: &[String], wait: Wait) -> (Vec<&Arc<dyn Doer>>, Vec<Option<Probe>>) {
         let good: Vec<&Arc<dyn Doer>> = self.doers.iter().filter(|d| !exclude.iter().any(|e| e == d.id())).filter(|d| self.roles.get(d.id()).is_none_or(|r| r.is_empty() || r.iter().any(|x| x == role))).collect();
-        let found = self.probed(&good);
+        let found = self.probed(&good, wait);
+        (good, found)
+    }
+
+    /// The ready ones of `good`, and the installed ones left out for want of a login.
+    fn offered(&self, good: Vec<&Arc<dyn Doer>>, found: Vec<Option<Probe>>) -> (Vec<Opt>, Vec<String>) {
+        let (mut ready, mut skipped) = (Vec::new(), Vec::new());
         for (d, p) in good.into_iter().zip(found) {
+            let p = p.unwrap_or_default();
             if !(p.installed && p.authed) {
                 if p.installed {
                     skipped.push(format!("{} ({})", d.id(), p.detail));
@@ -339,27 +410,47 @@ impl Who {
         (ready, skipped)
     }
 
-    /// What the probe of `id` found, from the same short-lived probes an election reads; none: no doer has that id.
+    /// What the probe of `id` found, waited for as a line waits (see [`Who::ready`]); none: no doer has that id.
     pub fn probe_of(&self, id: &str) -> Option<Probe> {
         let d = self.doers.iter().find(|d| d.id() == id)?;
-        self.probed(&[d]).pop()
+        self.probed(&[d], Wait::Line).pop().map(Option::unwrap_or_default)
     }
 
-    /// What the probe of each of `doers` found, in their order: a probe younger than [`PROBE_FRESH_MS`] is taken as it stands, the others are made at once,
-    /// each on a thread of its own, so a sweep waits for its slowest probe and not for the sum. A probe that panics found nothing installed.
-    fn probed(&self, doers: &[&Arc<dyn Doer>]) -> Vec<Probe> {
-        let mut seen = self.probes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// What the probe of `id` found, as a page shows it (see [`Who::ready_now`]): the outer none, no doer has that id; the inner, it has not been probed yet.
+    pub fn probe_now(&self, id: &str) -> Option<Option<Probe>> {
+        let d = self.doers.iter().find(|d| d.id() == id)?;
+        self.probed(&[d], Wait::Page).pop()
+    }
+
+    /// What the probe of each of `doers` found, in their order. A probe younger than [`PROBE_FRESH_MS`] is taken as it stands. A stale one of a doer it
+    /// found ready stands while it is made again on a thread of its own, so a line never waits for a doer it knows; for a line, a doer never probed, or
+    /// one its last probe did not find ready, is probed and waited for, so a login made meanwhile is seen at once. A page waits for none. Each probe runs
+    /// on a thread of its own, one at a time for a doer: a sweep waits for its slowest, and a second sweep waits for the probe the first started. A probe
+    /// is stamped when it lands, and one that panics found nothing installed.
+    fn probed(&self, doers: &[&Arc<dyn Doer>], wait: Wait) -> Vec<Option<Probe>> {
+        let probes = &self.probes;
+        let mut seen = probes.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = self.log.clock().now_ms();
-        let stale: Vec<&Arc<dyn Doer>> = doers.iter().copied().filter(|d| seen.get(d.id()).is_none_or(|(at, _)| now.saturating_sub(*at) >= PROBE_FRESH_MS)).collect();
-        let fresh: Vec<(String, Probe)> = std::thread::scope(|s| {
-            let jobs: Vec<_> = stale.iter().map(|d| (d.id().to_string(), s.spawn(move || d.probe()))).collect();
-            jobs.into_iter().map(|(id, j)| (id, j.join().unwrap_or_default())).collect()
-        });
-        let at = self.log.clock().now_ms();
-        for (id, p) in fresh {
-            seen.insert(id, (at, p));
+        for d in doers {
+            let s = seen.entry(d.id().to_string()).or_default();
+            if s.busy || (s.found.is_some() && now.saturating_sub(s.at) < PROBE_FRESH_MS) {
+                continue;
+            }
+            s.busy = true;
+            let (d, all, clock) = (Arc::clone(d), Arc::clone(probes), self.log.clock());
+            std::thread::spawn(move || {
+                let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.probe())).unwrap_or_default();
+                let mut seen = all.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                seen.insert(d.id().to_string(), Seen { at: clock.now_ms(), found: Some(p), busy: false });
+                all.count.fetch_add(1, Ordering::SeqCst);
+                all.landed.notify_all();
+            });
         }
-        doers.iter().map(|d| seen.get(d.id()).map(|(_, p)| p.clone()).unwrap_or_default()).collect()
+        // a line waits for the probes of the doers it does not know ready; what it knows stands meanwhile
+        while wait == Wait::Line && doers.iter().any(|d| seen.get(d.id()).is_some_and(|s| s.busy && !s.ready())) {
+            seen = probes.landed.wait(seen).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        doers.iter().map(|d| seen.get(d.id()).and_then(|s| s.found.clone())).collect()
     }
 
     /// The doer for `role`, from the ask point `who:<role>` (else `who:work`), and the machine answer that picked it. `Err`: nobody

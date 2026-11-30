@@ -25,6 +25,10 @@ impl Front {
             return;
         }
         let report = self.cfg().setup.as_ref().map(|c| c.report_now(self.main_pick()));
+        // the card judges from what is found, as the report it waits for: a pinned doer's probe is waited for too
+        if let Some(p) = &self.cfg().doer {
+            let _ = self.0.who.probe_of(p);
+        }
         let steps = self.setup_steps(report.as_ref());
         let step = |id: &str| steps.iter().find(|v| matches!(v, Value::Map(m) if m.get("id") == Some(&Value::text(id))));
         let field = |id: &str, f: &str| step(id).map(|v| v.pointer(&format!("/{f}"))).unwrap_or_default();

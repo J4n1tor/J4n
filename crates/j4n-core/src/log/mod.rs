@@ -207,6 +207,17 @@ impl Drop for Shared {
 #[derive(Clone)]
 pub struct Log(Arc<Shared>);
 
+/// A handle that does not keep the log open: what is left to end on its own after the rest has let go writes through it, or not at all.
+#[derive(Clone)]
+pub struct Faint(std::sync::Weak<Shared>);
+
+impl Faint {
+    /// The log, while some [`Log`] still holds it.
+    pub fn get(&self) -> Option<Log> {
+        self.0.upgrade().map(Log)
+    }
+}
+
 struct Writer {
     dir: PathBuf,
     file: File,
@@ -584,6 +595,10 @@ impl Log {
             }
         }
         Ok(n)
+    }
+
+    pub fn faint(&self) -> Faint {
+        Faint(Arc::downgrade(&self.0))
     }
 
     /// Write an event. Returns once it is in the file and the sinks have it.

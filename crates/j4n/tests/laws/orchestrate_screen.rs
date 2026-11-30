@@ -72,7 +72,8 @@ fn the_catalogue_is_a_page_of_its_own_that_says_what_main_is_told_and_leads_to_t
     op.press(vec![ctrl('k')]);
     op.press(typed("Catalogue", false));
     op.press(vec![key(KeyCode::Enter)]);
-    let s = op.until("the page", |s| s.contains("quick look") && s.contains("Catalogue"));
+    // the doers' rows fill as their probes land: the page waits for none
+    let s = op.until("the page", |s| s.contains("quick look") && s.contains("Catalogue") && s.contains("claude") && s.contains("doer"));
     assert!(s.contains("off · ⏎ turns it on"), "{s}");
     // what Main is told is what the page lists: every feature the text names is a row, and the doer
     let told = world.front.catalogue();

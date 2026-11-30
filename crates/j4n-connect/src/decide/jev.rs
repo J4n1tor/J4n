@@ -9,11 +9,16 @@
 //! A yes/no answer is yes at half or more, with the confidence of whichever side is likelier. Only yes/no and choice are
 //! put to a decider; a text, an approval is a `Pass`. Any status but 200, a body that is not the contract, and a transport
 //! failure after the retries (429 and 5xx only, with a pause between) are `Failed`, which the breaker counts: a decision
-//! never silently reads as a default.
+//! never silently reads as a default. A call with a time of its own ([`Within`], a question that holds a line) makes no try that its
+//! pause would begin after that time: it fails in time, with what each try got, rather than run out of it.
+//!
+//! A decider's client keeps its connections ([`Net::kept`]): a line asks several questions in a second or two, and a new
+//! connection costs about as much as the answer. Each answer says whether it came over a kept connection and when its reply's head
+//! came ([`Trip`]), and [`Answerer::warm`] opens the connections while the operator types.
 
 use super::{render, zone_of};
 use crate::net::Net;
-use j4n_core::answer::{Answerer, Kind, Offer, Paid, Question};
+use j4n_core::answer::{Answerer, Kind, Offer, Paid, Question, Trip, Within};
 use j4n_core::ask::{Answer, AskShape};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -49,8 +54,9 @@ pub struct Decider {
 }
 
 impl Decider {
-    pub fn new(cfg: DeciderConfig) -> Decider {
+    pub fn new(mut cfg: DeciderConfig) -> Decider {
         let id = format!("decider:{}", cfg.id);
+        cfg.net = cfg.net.kept();
         Decider { cfg, id, fresh: None }
     }
 
@@ -103,7 +109,7 @@ impl Decider {
         if self.cfg.wire != Wire::Systemone {
             return Err("this decider takes one yes/no question at a time".into());
         }
-        let reply = self.post(&json!({ "state": state, "model": self.cfg.model, "questions": questions }))?;
+        let reply = self.post(&json!({ "state": state, "model": self.cfg.model, "questions": questions }), None).0?;
         reply.get("answers").and_then(Json::as_object).ok_or("its reply has no answers")?;
         Ok(reply)
     }
@@ -113,32 +119,64 @@ impl Decider {
         zone_of(&self.cfg.base, self.cfg.zone.as_deref())
     }
 
-    /// The body of a 200, after the tries 429 and 5xx earn.
-    fn post(&self, body: &Json) -> Result<Json, String> {
+    fn key_now(&self) -> String {
+        self.fresh.as_ref().map_or_else(|| self.cfg.key.clone(), |f| f())
+    }
+
+    /// The body of a 200, after the tries 429 and 5xx earn; and how the last call that got a reply went over the wire, with the count of
+    /// tries. A failure says what each try got, the last first. With `within`, a try is made only when its pause ends in that time, and
+    /// each try is noted there as it goes.
+    fn post(&self, body: &Json, within: Option<&Within>) -> (Result<Json, String>, Option<Trip>) {
         let url = self.url();
-        let key = self.fresh.as_ref().map_or_else(|| self.cfg.key.clone(), |f| f());
+        let key = self.key_now();
         if key.is_empty() {
-            return Err("there is no key for it".into());
+            return (Err("there is no key for it".into()), None);
         }
         let auth = format!("Bearer {key}");
-        let mut last = String::new();
+        let (mut got, mut trip, mut cut) = (Vec::new(), None, false);
         for attempt in 0..=self.cfg.backoff.len() {
             if attempt > 0 {
-                std::thread::sleep(self.cfg.backoff[attempt - 1]);
-            }
-            match self.cfg.net.post_json(&url, &[("Authorization", &auth)], body) {
-                Err(e) => last = format!("could not reach it: {e}"),
-                Ok(r) if r.status == 200 => return serde_json::from_str(&r.text().map_err(|e| e.to_string())?).map_err(|e| format!("its reply is not JSON: {e}")),
-                Ok(r) => {
-                    let status = r.status;
-                    last = format!("HTTP {status}: {}", crate::model::excerpt(&r.text().unwrap_or_default()));
-                    if !RETRYABLE.contains(&status) {
-                        break;
-                    }
+                let pause = self.cfg.backoff[attempt - 1];
+                if within.is_some_and(|w| !w.fits(pause)) {
+                    cut = true;
+                    break;
                 }
+                std::thread::sleep(pause);
+            }
+            let tries = attempt as u32 + 1;
+            if let Some(w) = within {
+                w.note(attempt + 1, "no reply yet");
+            }
+            let again = match self.cfg.net.post_json(&url, &[("Authorization", &auth)], body) {
+                Err(e) => {
+                    got.push(format!("could not reach it: {e}"));
+                    true
+                }
+                Ok(r) => {
+                    trip = Some(Trip { reused: r.reused, first_byte_ms: r.first_byte_ms, tries });
+                    if r.status == 200 {
+                        let got = r.text().map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| format!("its reply is not JSON: {e}")));
+                        return (got, trip);
+                    }
+                    let status = r.status;
+                    got.push(format!("HTTP {status}: {}", crate::model::excerpt(&r.text().unwrap_or_default())));
+                    RETRYABLE.contains(&status)
+                }
+            };
+            if let (Some(w), Some(last)) = (within, got.last()) {
+                w.note(attempt + 1, last);
+            }
+            if !again {
+                break;
             }
         }
-        Err(last)
+        let n = got.len();
+        let last = got.pop().unwrap_or_default();
+        let mut why = if got.is_empty() { last } else { format!("{last} (the last of {n} tries; before it: {})", got.join("; ")) };
+        if cut {
+            why.push_str("; a next try would not begin in the time the ask has");
+        }
+        (Err(why), trip.map(|t| Trip { tries: n as u32, ..t }))
     }
 }
 
@@ -185,12 +223,35 @@ impl Answerer for Decider {
     }
 
     fn offer_paid(&self, q: &Question) -> (Offer, Option<Paid>) {
+        let (offer, paid, _) = self.offer_traced(q);
+        (offer, paid)
+    }
+
+    fn warm(&self) {
+        if !self.key_now().is_empty() {
+            self.cfg.net.warm(&self.url(), crate::net::KEPT_PER_HOST);
+        }
+    }
+
+    fn offer_traced(&self, q: &Question) -> (Offer, Option<Paid>, Option<Trip>) {
+        self.offer_by(q, None)
+    }
+
+    fn offer_within(&self, q: &Question, within: &Within) -> (Offer, Option<Paid>, Option<Trip>) {
+        self.offer_by(q, Some(within))
+    }
+}
+
+impl Decider {
+    /// [`Answerer::offer_traced`], in the time `within` gives when there is one.
+    fn offer_by(&self, q: &Question, within: Option<&Within>) -> (Offer, Option<Paid>, Option<Trip>) {
         // nothing was sent, or nothing came back: nothing was billed
         let nothing = Some(Paid { usd: Some(0.0), ..Paid::default() });
-        let Some((body, keys)) = self.ask(q) else { return (Offer::Pass { why: "a decider takes a yes/no or a choice".into() }, nothing) };
-        let reply = match self.post(&body) {
+        let Some((body, keys)) = self.ask(q) else { return (Offer::Pass { why: "a decider takes a yes/no or a choice".into() }, nothing, None) };
+        let (reply, trip) = self.post(&body, within);
+        let reply = match reply {
             Ok(r) => r,
-            Err(why) => return (Offer::Failed { why }, nothing),
+            Err(why) => return (Offer::Failed { why }, nothing, trip),
         };
         let paid = Some(paid_of(&reply));
         let read = || -> Result<(Answer, f32, String), String> {
@@ -214,8 +275,8 @@ impl Answerer for Decider {
             }
         };
         match read() {
-            Ok((answer, conf, why)) => (Offer::Answer { answer, conf, why }, paid),
-            Err(why) => (Offer::Failed { why }, paid),
+            Ok((answer, conf, why)) => (Offer::Answer { answer, conf, why }, paid, trip),
+            Err(why) => (Offer::Failed { why }, paid, trip),
         }
     }
 }

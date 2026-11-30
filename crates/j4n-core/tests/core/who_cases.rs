@@ -393,7 +393,11 @@ fn what_a_probe_found_stands_for_a_minute_so_the_sweeps_of_one_line_probe_a_doer
     assert_eq!(calls.load(SeqCst), 1, "still standing just under the minute");
     rig.clock.advance(1);
     let _ = ids(&w, "work", &[]);
-    assert_eq!(calls.load(SeqCst), 2, "a minute on, the doer is probed again: a login made meanwhile is seen");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while calls.load(SeqCst) < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(calls.load(SeqCst), 2, "a minute on, the doer is probed again, on a thread of its own: a logout made meanwhile is seen");
 }
 
 #[test]
@@ -405,4 +409,149 @@ fn the_probes_of_one_sweep_run_at_once_so_it_waits_for_the_slowest_and_not_for_t
     assert_eq!(under_way.0.lock().unwrap().1, 4, "all four probes were under way at once");
     assert!(started.elapsed() < std::time::Duration::from_secs(9), "no probe waited out its guard: {:?}", started.elapsed());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+}
+
+/// A doer whose probe takes `ms` and finds it signed in while `authed` holds, or panics while `panics` does; each probe is counted. A probe moves the
+/// rig's clock on by `moves` as it ends, so what is stamped when it lands differs from what was stamped when it began.
+struct Timed {
+    ms: std::sync::atomic::AtomicU64,
+    authed: std::sync::atomic::AtomicBool,
+    panics: std::sync::atomic::AtomicBool,
+    calls: std::sync::atomic::AtomicUsize,
+    moves: std::sync::atomic::AtomicU64,
+    clock: Arc<j4n_core::clock::ManualClock>,
+}
+
+impl Doer for Timed {
+    fn id(&self) -> &str {
+        "timed"
+    }
+
+    fn probe(&self) -> j4n_core::doer::Probe {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.calls.fetch_add(1, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(self.ms.load(SeqCst)));
+        assert!(!self.panics.load(SeqCst), "the probe broke");
+        self.clock.advance(self.moves.load(SeqCst));
+        j4n_core::doer::Probe { installed: true, version: Some("1".into()), authed: self.authed.load(SeqCst), detail: "signed out".into() }
+    }
+
+    fn caps(&self) -> j4n_core::doer::Caps {
+        j4n_core::doer::Caps::default()
+    }
+
+    fn start(&self, _: j4n_core::doer::StartCx) -> Result<Box<dyn j4n_core::doer::Run>, j4n_core::table::Problem> {
+        Err(j4n_core::table::Problem::refused("timed", "it only probes"))
+    }
+}
+
+fn timed_who(ms: u64, authed: bool) -> (Arc<Who>, Rig, Arc<Timed>) {
+    let rig = Rig::new(Vec::new());
+    let d = Arc::new(Timed { ms: ms.into(), authed: authed.into(), panics: false.into(), calls: 0.into(), moves: 0.into(), clock: rig.clock.clone() });
+    let all = [d.clone() as Arc<dyn Doer>];
+    (Arc::new(Who::new(asks_for(&Standing::new()), &all, BTreeMap::new(), Arc::new(NoHosts), rig.log.clone())), rig, d)
+}
+
+/// Waits up to five seconds for `done`.
+fn within_5s(done: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !done() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    done()
+}
+
+#[test]
+fn a_stale_probe_of_a_ready_doer_is_answered_from_what_it_found_and_made_again_apart() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (w, rig, d) = timed_who(2_000, true);
+    let first = std::time::Instant::now();
+    assert_eq!(ids(&w, "work", &[]), ["timed"]);
+    assert!(first.elapsed() >= std::time::Duration::from_secs(2), "a doer never probed is probed on the line: {:?}", first.elapsed());
+    rig.clock.advance(61_000);
+    d.authed.store(false, SeqCst);
+    // the refresh takes half a minute of the clock: stamped when it began, it would be stale a minute after it landed
+    d.moves.store(30_000, SeqCst);
+    let stale = std::time::Instant::now();
+    let offered = ids(&w, "work", &[]);
+    let took = stale.elapsed();
+    eprintln!("ready with a stale 2 s probe took {took:?}");
+    assert_eq!(offered, ["timed"], "what the last probe found stands while the new one runs");
+    assert!(took < std::time::Duration::from_millis(500), "the line waited for a probe of a doer it knew: {took:?}");
+    assert!(within_5s(|| d.calls.load(SeqCst) == 2 && ids(&w, "work", &[]).is_empty()), "the refresh never landed: {} probes", d.calls.load(SeqCst));
+    d.moves.store(0, SeqCst);
+    rig.clock.advance(j4n_core::front::who::PROBE_FRESH_MS - 1);
+    let _ = ids(&w, "work", &[]);
+    assert_eq!(d.calls.load(SeqCst), 2, "the refresh is stamped when it lands, so it stands a minute from then");
+}
+
+#[test]
+fn a_doer_whose_last_probe_found_it_signed_out_is_probed_again_on_the_line_so_a_login_is_seen_at_once() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (w, rig, d) = timed_who(50, false);
+    assert!(ids(&w, "work", &[]).is_empty());
+    d.authed.store(true, SeqCst);
+    rig.clock.advance(j4n_core::front::who::PROBE_FRESH_MS);
+    assert_eq!(ids(&w, "work", &[]), ["timed"], "the login is seen on the first sweep after the minute");
+    assert_eq!(d.calls.load(SeqCst), 2);
+}
+
+#[test]
+fn two_sweeps_at_once_of_a_doer_never_probed_make_one_probe_and_both_wait_for_it() {
+    let (w, _rig, d) = timed_who(300, true);
+    let both: Vec<Vec<String>> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..2).map(|_| s.spawn(|| ids(&w, "work", &[]))).collect();
+        hands.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(both, [vec!["timed".to_string()], vec!["timed".to_string()]]);
+    assert_eq!(d.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn what_a_page_reads_never_waits_for_a_probe_and_a_doer_not_probed_yet_is_said_to_be_pending() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (w, rig, d) = timed_who(2_000, true);
+    let began = std::time::Instant::now();
+    let (offered, pending) = w.ready_now("scout", &[]);
+    let took = began.elapsed();
+    eprintln!("a page's read of a doer never probed (a 2 s probe) took {took:?}");
+    assert!(offered.is_empty() && pending, "not probed yet: none offered, and it says so");
+    assert!(took < std::time::Duration::from_millis(500), "the page waited for the probe: {took:?}");
+    assert_eq!(w.probe_now("timed").map(|p| p.is_none()), Some(true), "its probe is not in yet");
+    assert_eq!(w.probe_now("nobody").map(|_| ()), None, "no such doer");
+    assert!(within_5s(|| w.landed() == 1), "the probe the page started never landed");
+    let (offered, pending) = w.ready_now("scout", &[]);
+    assert_eq!((offered.into_iter().map(|o| o.id).collect::<Vec<_>>(), pending), (vec!["timed".to_string()], false));
+    assert_eq!(d.calls.load(SeqCst), 1, "the page and its second read made one probe");
+    // a minute on, a ready doer's stale probe stands for a page and a line alike while it is made again
+    rig.clock.advance(j4n_core::front::who::PROBE_FRESH_MS);
+    d.authed.store(false, SeqCst);
+    let _ = w.ready_now("scout", &[]);
+    assert!(ids(&w, "work", &[]) == ["timed"], "a ready doer's stale probe stands for the line too");
+    assert!(within_5s(|| w.landed() == 2) && ids(&w, "work", &[]).is_empty(), "the refresh landed and the line sees it");
+    assert_eq!(d.calls.load(SeqCst), 2);
+}
+
+#[test]
+fn a_line_that_comes_while_a_page_s_first_probe_runs_waits_for_that_probe_and_makes_none_of_its_own() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (w, _rig, d) = timed_who(400, true);
+    assert!(w.ready_now("scout", &[]).1, "the page starts the first probe");
+    assert_eq!(ids(&w, "work", &[]), ["timed"], "the line waits for the probe the page started");
+    assert_eq!(d.calls.load(SeqCst), 1);
+}
+
+#[test]
+fn a_probe_that_panics_found_nothing_installed_and_leaves_no_probe_marked_as_running() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (w, rig, d) = timed_who(0, true);
+    d.panics.store(true, SeqCst);
+    assert!(ids(&w, "work", &[]).is_empty(), "a probe that panics found nothing");
+    d.panics.store(false, SeqCst);
+    rig.clock.advance(j4n_core::front::who::PROBE_FRESH_MS);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let again = w.clone();
+    std::thread::spawn(move || tx.send(ids(&again, "work", &[])).unwrap());
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the line after it hung"), ["timed"], "the next sweep probes it again");
+    assert_eq!(d.calls.load(SeqCst), 2);
 }

@@ -847,3 +847,27 @@ fn a_task_whose_time_or_money_has_run_out_is_not_carried_on() {
         assert_eq!(doer.starts().len(), 1, "{what}: no second run");
     }
 }
+
+// ---- the way out ----
+
+/// When the process leaves, a task still running stops as interrupted, its run told to stop while its doer is there, and nothing is
+/// begun after: no rule answers that stop, and a new task is refused. The same rule answers a stop the operator makes.
+#[test]
+fn closing_stops_the_open_tasks_as_interrupted_and_begins_nothing_after() {
+    let mine = "[[rule]]\nid = \"tell-stop\"\non = \"task.stopped\"\nthen = \"notice\"\ntext = \"stopped\"\n";
+    let doer = Scripted::new("script", vec![vec![Beat::Delta("half".into()), Beat::Forever]; 2]);
+    let rig = Rig::based(vec![doer.clone(), idle()], mine, |_| {});
+    let told = |rig: &Rig| rig.of_kind("run.notice").iter().filter(|e| e.by == Actor::Rule("tell-stop".into())).count();
+    let first = rig.spawn("go", "script");
+    rig.until(&first, "running", |r| r.state == State::Running);
+    rig.tasks.ctl(&first, Ctl::Abort, Actor::Operator).unwrap();
+    rig.until_event("the rule's answer to the operator's stop", |e| e.kind == "run.notice" && e.by == Actor::Rule("tell-stop".into()));
+    let second = rig.spawn("go", "script");
+    rig.until(&second, "running", |r| r.state == State::Running);
+    rig.tasks.close(Duration::from_secs(20)).unwrap();
+    assert_eq!(rig.tasks.book().get(&second).unwrap().state, State::Stopped { why: Why::Interrupted }, "{}", rig.dump());
+    assert_eq!(doer.ctls(), vec![RunCtl::Abort, RunCtl::Abort], "the run was told to stop, as the operator's stop tells it");
+    assert!(rig.tasks.spawn(TaskSpec::new("again", "idle"), Actor::Operator).is_err(), "nothing is started after");
+    rig.tasks.sync().unwrap();
+    assert_eq!(told(&rig), 1, "no rule answers the stop of the way out:\n{}", rig.dump());
+}

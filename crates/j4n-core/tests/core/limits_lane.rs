@@ -3,7 +3,7 @@
 //! default, find the limit again and wait for its reset; nor may `/usage` say of the new account to run something first.
 
 use crate::front_cases::{Fx, fx_trusting};
-use crate::scripted::{Beat, Scripted, base_tables, end, say};
+use crate::scripted::{Beat, Scripted, base_tables, choice, end, say};
 use j4n_core::change::Actor;
 use j4n_core::clock::Clock;
 use j4n_core::failure::{Class, Failures};
@@ -14,7 +14,7 @@ use j4n_core::front::Said;
 use j4n_core::log::{Ev, New};
 use j4n_core::schema::DataClass;
 use j4n_core::task::{Row, State, TaskSpec};
-use j4n_proto::Up;
+use j4n_proto::{Reply, Up};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -525,4 +525,180 @@ fn a_second_usage_holds_what_was_read_since_the_first() {
     l.f.rig.log.append(New::of("run.window", Actor::Doer("claude".into()), data).task("t9").thread("other")).unwrap();
     let second = l.f.front.view_value("usage").expect("the view").to_string();
     assert!(second.contains("0.3"), "{second}");
+}
+
+// ---- a chat that waits out a limit is never locked ----
+
+impl Lane {
+    /// The card a line typed while a task cools is held on: its options, by id.
+    fn card(&self) -> (String, Vec<String>, String) {
+        let asks = self.f.front.cool_asks();
+        let [a] = asks.as_slice() else { panic!("one card: {asks:?}\n{}", self.notes()) };
+        (a.ask.clone(), a.options.iter().map(|o| o.id.clone()).collect(), format!("{} {}", a.question, a.options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>().join(" · ")))
+    }
+}
+
+/// The case of a field Log: the only task of the chat waits out a limit and no other login is open. A line is held on a card, not refused, and
+/// says how long the wait is; the commands that get out of a limit, and the restart, run, the restart saying it stops the task that waits;
+/// `leave` on the card leaves the line unsent and the task waiting.
+#[test]
+fn a_line_while_the_chat_cools_is_held_on_a_card_and_the_commands_run() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    let said = l.f.say("and a --quiet flag");
+    assert_eq!(said, Said::Asking { ask: format!("cool:{id}") }, "{}", l.notes());
+    let (ask, options, words) = l.card();
+    assert_eq!(options, ["stop", "leave"], "no login is open, so there is nothing to go on as");
+    assert!(words.contains("back in 2:00") && words.contains(&format!("stop {id} and start this line")), "{words}");
+    assert!(!l.notes().contains("still going"), "{}", l.notes());
+    assert!(matches!(l.f.say(":fresh"), Said::Command(_)), "{}", l.notes());
+    assert!(matches!(l.f.say(":switch claude"), Said::Command(_)), "{}", l.notes());
+    assert_eq!(l.f.say(":restart"), Said::Quit, "{}", l.notes());
+    assert!(l.notes().contains(&format!("the restart stops {id}, which waits out a limit")), "the restart says what it ends: {}", l.notes());
+    assert!(!l.notes().contains("still going"), "{}", l.notes());
+    assert_eq!(l.f.front.reply("main", &ask, Reply::Pick { id: "leave".into() }), Said::Nothing);
+    assert!(l.f.front.cool_asks().is_empty());
+    assert!(l.notes().contains(&format!("the line was not sent: {id} waits on")), "{}", l.notes());
+    assert!(matches!(l.f.rig.tasks.book().get(&id).unwrap().state, State::Cooling { .. }), "`leave` leaves the task waiting");
+}
+
+/// `stop` on the card stops the task that waits and starts the line as the chat's next turn.
+#[test]
+fn stop_on_the_card_stops_the_task_that_cools_and_starts_the_line() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H), works("")])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    let Said::Asking { ask } = l.f.say("and a --quiet flag") else { panic!("{}", l.notes()) };
+    let Said::Started { task } = l.f.front.reply("main", &ask, Reply::Pick { id: "stop".into() }) else { panic!("{}", l.f.rig.dump()) };
+    assert_ne!(task, id);
+    assert!(matches!(l.f.rig.tasks.book().get(&id).unwrap().state, State::Stopped { .. }), "{}", l.f.rig.dump());
+    l.done(&task);
+    assert_eq!(l.claude.starts().len(), 2);
+    assert!(l.claude.starts()[1].goal.contains("and a --quiet flag"), "{}", l.claude.starts()[1].goal);
+    assert!(l.f.front.cool_asks().is_empty());
+}
+
+/// A chat pinned to a login that is shut waits; another login is open, so the card offers to go on as it now. `1` takes it: the task moves.
+#[test]
+fn a_pinned_chat_that_cools_is_offered_the_open_login_and_moves_on_its_pick() {
+    let l = lane(vec![("", vec![]), ("claude-1", vec![shut(T0 + H)]), ("claude-2", vec![works("claude-2"), works("claude-2")])], &["claude-1", "claude-2"], &["claude-1", "claude-2"]);
+    l.was_shut("", T0 + 2 * H);
+    l.was_shut("claude-1", T0 + H);
+    assert!(matches!(l.f.say(":switch claude account=claude-1"), Said::Command(_)));
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    assert!(matches!(l.f.say("and a --quiet flag"), Said::Asking { .. }), "{}", l.notes());
+    let (_, options, words) = l.card();
+    assert_eq!(options, ["move", "stop", "leave"]);
+    assert!(words.contains("go on now as claude-2") && words.contains("back in 1:00"), "{words}");
+    let said = l.f.say("1");
+    assert!(matches!(said, Said::Steered { .. } | Said::Started { .. }), "{said:?}\n{}", l.notes());
+    let row = l.done(&id);
+    assert_eq!(row.spec.account.as_deref(), Some("claude-2"));
+    assert_eq!(l.ran_as()[..2], [some("claude-1"), some("claude-2")], "{}", l.f.rig.dump());
+    let moved = l.f.rig.of_kind("task.moved");
+    assert_eq!(moved.len(), 1, "{}", l.f.rig.dump());
+}
+
+/// The card can go stale: a sign-in moves the task before the operator answers. The card is dropped and says its line was not sent; a `1`
+/// typed then is not taken by it, and nothing is stopped.
+#[test]
+fn a_card_whose_task_moved_on_is_dropped_and_takes_no_number() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)]), ("claude-1", vec![works("claude-1"), works("claude-1")])], &["claude-1"], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    let Said::Asking { ask } = l.f.say("and a --quiet flag") else { panic!("{}", l.notes()) };
+    let mut s = l.screen();
+    let from = l.sign_in("claude-1");
+    l.feed(&mut s, from);
+    assert!(l.f.front.cool_asks().is_empty(), "{:?}", l.f.front.cool_asks());
+    assert!(l.notes().contains(&format!("the line \"and a --quiet flag\" was not sent: {id} went on before the card was answered")), "{}", l.notes());
+    assert_eq!(l.f.front.reply("main", &ask, Reply::Pick { id: "stop".into() }), Said::Refused("that question is not open any more".into()));
+    let row = l.done(&id);
+    assert_eq!((row.state, row.spec.account.as_deref()), (State::Done { ok: true }, Some("claude-1")), "{}", l.f.rig.dump());
+    let said = l.f.say("1");
+    assert!(matches!(said, Said::Started { .. }), "a line of its own: {said:?}\n{}", l.notes());
+    assert!(l.f.rig.of_kind("task.stopped").is_empty(), "{}", l.f.rig.dump());
+}
+
+/// `:stop` while the card is up ends the task: the card goes with it at once, and says its line was not sent.
+#[test]
+fn a_stop_while_the_card_is_up_takes_the_card_with_the_task() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    assert!(matches!(l.f.say("and a --quiet flag"), Said::Asking { .. }), "{}", l.notes());
+    assert_eq!(l.f.say(":stop"), Said::Command("stop".into()), "{}", l.notes());
+    assert!(matches!(l.f.rig.tasks.book().get(&id).unwrap().state, State::Stopped { .. }));
+    assert!(l.f.front.cool_asks().is_empty());
+    assert!(l.notes().contains(&format!("the line \"and a --quiet flag\" was not sent: {id} ended before the card was answered")), "{}", l.notes());
+}
+
+impl Lane {
+    /// A screen of the case, said hello to: the events of the Log reach it only through [`Lane::feed`].
+    fn screen(&self) -> Serve {
+        let mut s = Serve::new(self.f.front.clone());
+        s.up(Up::Hello { api: j4n_proto::API });
+        s
+    }
+
+    /// The events the Log holds from `from` on, sent to the screen as its server thread sends them.
+    fn feed(&self, s: &mut Serve, from: u64) {
+        self.f.rig.log.read(from).for_each(|e| drop(s.ev(&e)));
+    }
+}
+
+/// The wait runs out while the card is up: the task goes on by itself, and the card goes on the event that says so, with its line said
+/// unsent, before the operator types anything and while the task still works (nothing settles to sweep it).
+#[test]
+fn when_the_wait_runs_out_the_card_goes_and_says_its_line_was_not_sent() {
+    let l = lane(vec![("", vec![shut(T0 + 2 * H), vec![Beat::Session("again".into()), Beat::Forever]])], &[], &[]);
+    let mut s = l.screen();
+    let id = l.start("add a --verbose flag to main.rs");
+    let State::Cooling { until_ms } = l.cooled(&id).state else { unreachable!() };
+    assert!(matches!(l.f.say("and a --quiet flag"), Said::Asking { .. }), "{}", l.notes());
+    let from = l.f.rig.log.head() + 1;
+    l.f.rig.clock.set(until_ms + 1);
+    l.f.rig.timers.poke();
+    l.f.rig.until_event("the task goes on", |e| e.kind == "task.resumed");
+    l.feed(&mut s, from);
+    assert!(l.f.front.cool_asks().is_empty(), "{:?}", l.f.front.cool_asks());
+    assert!(l.notes().contains(&format!("the line \"and a --quiet flag\" was not sent: {id} went on before the card was answered")), "{}", l.notes());
+    assert_eq!(l.f.rig.tasks.book().get(&id).unwrap().state, State::Running, "{}", l.f.rig.dump());
+    l.f.rig.tasks.ctl(&id, j4n_core::task::Ctl::Abort, Actor::Operator).unwrap();
+}
+
+/// A number typed while a task of the chat waits for an answer is that question's: the card, its line and the wait stay as they were.
+#[test]
+fn a_number_typed_while_a_task_asks_answers_the_question_not_the_card() {
+    let asks = vec![Beat::Session("q".into()), Beat::Ask(choice("q", "keep the tabs?", &[("yes", true), ("no", false)])), Beat::Hold, end("kept")];
+    let l = lane(vec![("", vec![shut(T0 + 2 * H), asks])], &[], &[]);
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    let Said::Asking { ask: card } = l.f.say("and a --quiet flag") else { panic!("{}", l.notes()) };
+    let mut spec = TaskSpec::new("check the tabs", "claude");
+    spec.thread = Some("main".into());
+    let asker = l.f.rig.tasks.spawn(spec, Actor::Core).unwrap();
+    l.f.rig.until(&asker, "asks", |r| matches!(r.state, State::Waiting { .. }));
+    let said = l.f.say("1");
+    assert!(matches!(said, Said::Answered { .. }), "{said:?}\n{}", l.notes());
+    l.f.rig.until(&asker, "answered", |r| r.state.is_terminal());
+    assert!(matches!(l.f.rig.tasks.book().get(&id).unwrap().state, State::Cooling { .. }), "{}", l.f.rig.dump());
+    assert_eq!(l.f.front.cool_asks().iter().map(|a| a.ask.clone()).collect::<Vec<_>>(), [card], "{}", l.notes());
+}
+
+/// On a screen that watches the questions, the card is sent with the answer to the line itself, not with some later event.
+#[test]
+fn the_card_is_sent_to_a_screen_that_watches_the_questions_with_the_line() {
+    use j4n_proto::{Down, Intent};
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)])], &[], &[]);
+    let mut s = Serve::new(l.f.front.clone());
+    s.up(Up::Hello { api: j4n_proto::API });
+    s.up(Up::Watch { bind: j4n_core::front::page::ASKS.into() });
+    let id = l.start("add a --verbose flag to main.rs");
+    l.cooled(&id);
+    let (downs, _) = s.up(Up::Intent { intent: Intent::Say { text: "and a --quiet flag".into(), with: Vec::new() } });
+    let open: Vec<String> = downs.iter().filter_map(|d| if let Down::Asks { open } = d { Some(open.iter().map(|a| a.ask.clone())) } else { None }).flatten().collect();
+    assert_eq!(open, [format!("cool:{id}")], "{downs:?}");
 }

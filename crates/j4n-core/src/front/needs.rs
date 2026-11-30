@@ -300,17 +300,43 @@ impl Front {
 
     /// The needs that are unmet now.
     pub fn needs_unmet(&self, thread: &str) -> Vec<Unmet> {
-        let own = self.binding(thread).map(|b| b.doer);
-        unmet(&self.screen().tables, &|id| self.need_value(id), &|| self.ready_models(own.as_deref()), &self.0.cfg().prices, &|d| self.spent_by(d), &|row| self.need_have(row)).0
+        self.unmet_as(thread, false).unwrap_or_default()
     }
 
-    /// A feature that was switched on, or is about to act, and lacks what it needs says so, once: one card. Called when the settings change, when the
-    /// screen starts and before the look reads a line. It holds nothing across what it calls, so an edit the answer makes may call it again.
+    /// [`Front::needs_unmet`]; on a page (`page`) the doers are what their probes found, and none while a doer has not been probed yet.
+    fn unmet_as(&self, thread: &str, page: bool) -> Option<Vec<Unmet>> {
+        let own = self.binding(thread).map(|b| b.doer);
+        let pending = std::cell::Cell::new(false);
+        let ready = || {
+            if !page {
+                return self.ready_models(own.as_deref());
+            }
+            let (models, waits) = self.ready_models_now(own.as_deref());
+            pending.set(waits);
+            models
+        };
+        let all = unmet(&self.screen().tables, &|id| self.need_value(id), &ready, &self.0.cfg().prices, &|d| self.spent_by(d), &|row| self.need_have(row)).0;
+        (!pending.get()).then_some(all)
+    }
+
+    /// A feature that was switched on, or is about to act, and lacks what it needs says so, once: one card. Called before a line acts and before the
+    /// look reads one, so the doers it may suggest are probed as for the line. It holds nothing across what it calls, so an edit the answer makes may
+    /// call it again.
     pub fn need_check(&self, thread: &str) {
+        self.need_check_as(thread, false);
+    }
+
+    /// [`Front::need_check`] where the screen waits for it (when it starts, when the settings are read again): it waits for no probe, and while a doer it
+    /// may suggest has not been probed it says nothing; the screen calls it again when the probe lands.
+    pub fn need_check_now(&self, thread: &str) {
+        self.need_check_as(thread, true);
+    }
+
+    fn need_check_as(&self, thread: &str, page: bool) {
         if self.0.who.headless() || self.held().open.is_some() {
             return;
         }
-        let all = self.needs_unmet(thread);
+        let Some(all) = self.unmet_as(thread, page) else { return };
         // a need that holds again is asked again if it goes missing again
         self.held().closed.retain(|id| all.iter().any(|u| u.need.id == *id));
         let Some(u) = all.into_iter().find(|u| !self.held().closed.contains(&u.need.id)) else { return };
@@ -322,7 +348,7 @@ impl Front {
             h.n += 1;
             let ask = format!("need:{}", h.n);
             let picks = u.parts.iter().map(|p| p.found.as_ref().map(|f| (f.doer.clone(), f.model.clone()))).collect();
-            let alt = self.ready_models(None).into_iter().find(|(_, l)| !l.is_empty()).map(|(d, _)| d);
+            let alt = if page { self.ready_models_now(None).0 } else { self.ready_models(None) }.into_iter().find(|(_, l)| !l.is_empty()).map(|(d, _)| d);
             h.open = Some(Open { ask: ask.clone(), unmet: u.clone(), picks, alt, at: None });
             ask
         };
