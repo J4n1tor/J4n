@@ -140,3 +140,20 @@ fn the_card_fits_its_cap_and_so_does_its_section_of_the_brief() {
     assert_eq!(section.sections, ["contract", "project"]);
     assert!(tokens(&section.text) - tokens("## contract\nDo it.") <= CARD_TOKENS + 2, "{} tokens", section.tokens);
 }
+
+#[test]
+fn the_card_keeps_its_budget_while_the_notes_carry_a_long_guide_whole() {
+    let d = fixture();
+    // about 1,800 tokens of the project's rules
+    let agents = format!("# Agents\n{}", (1..=100).map(|n| format!("- rule {n}: keep the project's way of working, as said here at length.\n")).collect::<String>());
+    assert!((1700..1900).contains(&tokens(&agents)), "{}", tokens(&agents));
+    d.put("AGENTS.md", &agents);
+    let both = ProjectCard::new(&d.0, Settings::from_pairs([("brief.project_card", Value::Bool(true)), ("brief.project_notes", Value::Bool(true))]));
+    let card = both.text().unwrap();
+    let guide = both.guide(&j4n_core::front::Reads::default()).unwrap();
+    assert!(tokens(&card) + 3 <= CARD_TOKENS);
+    assert!(guide.text.contains(agents.trim()) && !guide.text.contains("the rest: read"), "the guide holds the file whole");
+    assert!(tokens(&guide.text) + 3 <= j4n_memory::NOTES_TOKENS);
+    // the switch: off (or not set), and there is no guide
+    assert_eq!(on(&d.0).guide(&j4n_core::front::Reads::default()), None);
+}

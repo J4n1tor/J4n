@@ -94,9 +94,19 @@ a socket.
 4. **Gate.** Every effect the doer asks for (a write, a shell line, a network call) is checked once (§6). An `ask` verdict
    makes the task wait on an approval.
 5. **Settle.** When the doer ends, the task settles. Rules react to `task.settled`; the base pack's `lane-check` starts
-   the project's check (`packs/base/rules/check.toml`) when files changed and `check.after` is on; a flow that has a
-   check step of its own is checked there instead. The command is the first row of `packs/base/checks/detect.toml`
-   whose files exist in the project.
+   the project's check (`packs/base/rules/check.toml`) when files changed, `check.mode` is `auto` and `check.after` is on; a
+   flow that has a check step of its own is checked there instead. The command is the first check row whose files exist in
+   the project: a row of the operator's for this project (`0-project`) sorts before `packs/base/checks/detect.toml`. The
+   doer `check` reads `check.mode` at each start (`deploy` and `off` end every check at once, not run), reads its rows again
+   when a file of the operator's check folders changed, and says the command before it runs it. The guess of the project's
+   notes (`j4n-memory` `notes.rs`, code only) holds a check not run until a person answers the card of `front/checkmode.rs`.
+   The first line of a session carries the project's notes as the Brief section `guide` (`j4n-memory` `notes.rs`), less
+   what the doer's connector row says it `reads` by itself, in the Brief or the `brief.cli` text after the goal and never
+   with the notes of a doer given neither. The sections given once a session go with the first line's Brief as
+   `brief_once` too, and a model J4n runs (`j4n-connect` `model/doer.rs`) keeps them beside each later line's Brief.
+   The first line the operator types in a session also carries the J4n help card as the Brief section `j4n`, the last and
+   the first cut (`front/catalogue.rs`): the words of the commands of the packs that are on, built from the Screen on each
+   call, with no doc and no setting's value, behind `brief.help`, in the Brief or the `brief.cli` text after the goal and never with the notes of a doer given neither. No word of the line selects it; the doer decides.
 6. **Fold.** Views, cost and the screen are folds over the events the task wrote.
 
 ## 6. Asks, approvals and grants

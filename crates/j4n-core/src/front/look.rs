@@ -280,8 +280,15 @@ impl Front {
         if !self.0.cfg().orchestrate.look || !self.main_works() || thread != self.0.cfg().thread || !keys.is_empty() || text.trim().is_empty() || text.starts_with([':', '/', '@']) {
             return None;
         }
-        if self.settled(thread).is_none() {
-            let why = "a task works: the line steers it";
+        if let Some(last) = self.settled(thread).is_none().then(|| self.last_task(thread)) {
+            // as the order does with the line (`turn`): words go with the answer of an approval only; a bare answer word, and a line typed
+            // while a choice or a question of words waits, are not sent
+            let waits = last.filter(|r| matches!(r.state, crate::task::State::Waiting { .. }));
+            let why = match waits {
+                Some(r) if !super::answer_word(text) && self.waits_on_approval(&r.id) => "a task waits on an approval: the line goes to it with the answer",
+                Some(_) => "a task waits on an answer: the line is not sent",
+                None => "a task works: the line steers it",
+            };
             self.write(thread, "orchestrate.looked", Actor::Core, json!({ "line": crate::text::clip(text, super::thread::CHAT_LINE), "skipped": why }));
             self.note(thread, &format!("the line was not read: {why}"), "dim");
             return None;

@@ -145,6 +145,23 @@ fn under_the_default_single_go_runs_its_parts_and_a_plan_of_the_operators_own_is
 }
 
 #[test]
+fn under_single_a_part_whose_turn_left_its_list_open_is_sent_back_as_often_as_plan_sends_says_and_its_row_says_it_acts() {
+    let roadmap = "# Roadmap\n\n| Part | Content | Gate |\n|---|---|---|\n| **A1** | todo 1 | `true` |\n";
+    for (sends, turns) in [(0, 1), (1, 2)] {
+        let (_d, w, _) = rig(&format!("parts-sends-{sends}"), &[("parts.mode", "\"auto\""), ("plan.sends", &sends.to_string())], roadmap, false);
+        assert_eq!(w.front.lanes_now().word(), "single");
+        let row = w.front.screen().setting_rows().into_iter().find(|r| r.pointer("/id") == j4n_core::value::Value::text("plan.sends")).unwrap();
+        assert_eq!(row.pointer("/says"), j4n_core::value::Value::Missing, "the row says nothing: it acts here");
+        say(&w, ":parts ROADMAP.md");
+        say(&w, ":parts go");
+        drive(&w, "a1 blocked", || state(&w, "a1") == "blocked");
+        let ran = w.front.tasks().book().rows().into_iter().filter(|r| r.spec.doer == "test").count();
+        assert_eq!(ran, turns, "plan.sends = {sends}\n{}", dump(&w));
+        w.close();
+    }
+}
+
+#[test]
 fn three_parts_are_three_turns_three_green_gates_and_three_real_commits_of_the_changed_paths_only() {
     let (d, w, start) = rig("parts-three-are-three", &[("parts.mode", "\"auto\"")], THREE, false);
     assert!(matches!(say(&w, ":parts ROADMAP.md"), Said::Command(_)), "{}", dump(&w));

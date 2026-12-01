@@ -7,16 +7,16 @@
 ├   approval.inside  auto    —
 │   The Gate says yes by itself to edits and tests that stay inside the project.
 │   default auto · the whole text: Settings › All
-├ 󰔢 chats.on         off     —   Every line can become a chat of its own, with its own agent session.
-├ 󰔢 check.after      off     —   Run the project's own tests after a task changed files.
+├   check.mode       auto    —   How the project is checked: auto, by deploying it, or not at all.
 ├   cost.show        both    —   The money shown for a request on a plan: its share of the plan, the list price, or both.
 ├   lane.doer        —       —   The agent a new chat starts with (empty: J4n picks one that works).
 ├   lane.model       —       —   The model of that agent (empty: the agent's own default).
 ├   lanes            single  —   How much J4n does by itself: single, auto, wide or orchestrate.
-├ 󰔢 packs.full       off     —   Load every pack built in (J4n full) in place of J4n basic.
 ├ 󰔡 tabs.all         on      —   Show every tab and page, the ones that have nothing to show yet too.
 ├   theme.marks      icons   —   What the marks are drawn with: icons, plain symbols, ASCII or words.
 ╰   theme.palette    jjj     —   The colours of the screen.
+
+
 
 
 

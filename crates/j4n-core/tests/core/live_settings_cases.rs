@@ -227,3 +227,122 @@ fn the_row_of_the_marks_says_what_auto_comes_to_and_a_word_that_is_set_stands() 
     assert_eq!(of(&set("theme.marks", "\"unicode\"")), (Value::text("unicode"), Value::text("unicode"), "unicode".to_string()), "the operator's word wins");
     assert_eq!(of(&set("theme.marks", "\"icons\"")).0, Value::text("icons"), "and so does the icons said as a word");
 }
+
+/// Why `id` has no say in a home that says `rows`, as the settings read it; none: it has its say.
+fn no_say(rows: &str, id: &str) -> Option<String> {
+    let t = tables(rows);
+    let (s, found) = Settings::load(&t);
+    assert!(found.is_empty(), "{found:?}");
+    s.unmet(&row(&t, id)).map(|u| u.say())
+}
+
+#[test]
+fn a_link_is_a_setting_a_setting_with_its_words_or_a_setting_without_them_and_nothing_else() {
+    use j4n_core::setting::Clause;
+    let c = |id: &str, words: &[&str], not| Some(Clause { id: id.into(), words: words.iter().map(|w| w.to_string()).collect(), not });
+    assert_eq!(Clause::parse("crew.on"), c("crew.on", &[], false));
+    assert_eq!(Clause::parse("lanes=orchestrate"), c("lanes", &["orchestrate"], false));
+    assert_eq!(Clause::parse("lanes!=single|auto"), c("lanes", &["single", "auto"], true));
+    for bad in ["", "lanes=", "lanes!=", "=on", "a..b", "!crew.on", "lanes = orchestrate", "lanes=a||b", "crew.on|lanes"] {
+        assert_eq!(Clause::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_setting_whose_links_do_not_hold_says_why_it_has_no_say_on_a_switch_a_word_an_auto_row_and_a_setting_not_loaded() {
+    let on_here = "[[setting]]\nid = \"orchestrate.look\"\nvalue = \"on\"\n";
+    assert_eq!(no_say(on_here, "orchestrate.look").as_deref(), Some("has no say now: lanes is single (it acts when it is orchestrate)"));
+    assert_eq!(no_say(&format!("{WORD}{on_here}"), "orchestrate.look"), None, "under the word it acts");
+    // a `requires` on an `auto` row reads what it comes to, and comes before `only_when`
+    assert_eq!(no_say(&set("crew.envoys", "\"on\""), "crew.envoys").as_deref(), Some("has no say now: crew.on is off"));
+    assert_eq!(no_say(&format!("{WORD}{}", set("crew.on", "\"off\"")), "crew.envoys").as_deref(), Some("has no say now: crew.on is off"));
+    assert_eq!(no_say(&set("crew.on", "\"on\""), "crew.envoys").as_deref(), Some("has no say now: lanes is single (it acts when it is orchestrate)"));
+    assert_eq!(no_say(&set("crew.on", "\"on\""), "crew.goal"), None);
+    // words, and words it must not hold
+    assert_eq!(no_say(&set("crew.on", "true"), "crew.checkers").as_deref(), Some("has no say now: crew.goal is cost (it acts when it is quality)"));
+    assert_eq!(no_say(&format!("{}{}", set("crew.on", "true"), set("crew.goal", "\"quality\"")), "crew.checkers"), None);
+    assert_eq!(no_say(&format!("{WORD}{}", set("chats.on", "false")), "chats.on").as_deref(), Some("has no say now: lanes is orchestrate (it acts when it is not orchestrate)"));
+    assert_eq!(no_say(&set("chats.on", "true"), "chats.on"), None);
+    // a switch, and words that are empty
+    assert_eq!(no_say(&set("complete.on", "false"), "complete.decider").as_deref(), Some("has no say now: complete.on is off"));
+    assert_eq!(no_say("", "complete.decider"), None);
+    assert_eq!(no_say(&set("lane.account", "\"me\""), "lane.account").as_deref(), Some("has no say now: lane.doer is empty"));
+    assert_eq!(no_say(&format!("{}{}", set("lane.doer", "\"claude\""), set("lane.account", "\"me\"")), "lane.account"), None);
+    // a setting of a pack that is off: these tables have no `watch` rows
+    let t = tables("");
+    let mut hot = row(&t, "session.big");
+    hot.requires = Some(vec!["watch.upstream".into()]);
+    assert_eq!(Settings::load(&t).0.unmet(&hot).map(|u| u.why).as_deref(), Some("watch.upstream is not loaded: its pack is off"));
+}
+
+#[test]
+fn a_link_that_cannot_be_read_is_refused_at_load_and_the_row_loads_without_it_and_the_pack_says_the_links_not_a_folder() {
+    let pack = "api = 1\n[[setting]]\nid = \"x.on\"\nty = \"bool\"\ndefault = true\n[[setting]]\nid = \"x.n\"\nty = \"int\"\ndefault = 2\nrequires = [\"x.on\", \"x on\"]\n";
+    let base = Layer::new(LayerKind::Pack, "x", vec![SourceFile { path: "settings/x.toml".into(), text: pack.into() }, SourceFile { path: "kinds/setting.toml".into(), text: include_str!("../../../../packs/base/kinds/setting.toml").into() }]);
+    let mine = Layer::new(LayerKind::User, "home", vec![SourceFile { path: "mine.toml".into(), text: "api = 1\n[[setting]]\nid = \"x.n\"\nvalue = 5\nrequires = []\n[[setting]]\nid = \"x.on\"\nvalue = false\n".into() }]);
+    let (t, found) = Tables::load(vec![base, mine]);
+    let said: Vec<String> = found.iter().map(|p| p.to_string()).collect();
+    assert!(said.iter().any(|p| p.contains("x.n") && p.contains("`requires`") && p.contains("ignored")), "a folder cannot rewrite a pack's links: {said:?}");
+    let (s, found) = Settings::load(&t);
+    let said: Vec<String> = found.iter().map(|p| p.to_string()).collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("setting x.n") && said[0].contains("`x on`") && said[0].contains("left out"), "{said:?}");
+    assert_eq!(s.num("x.n", 0.0), 5.0, "the row loads, with the value the folder said");
+    assert_eq!(s.unmet(&row(&t, "x.n")).map(|u| u.say()).as_deref(), Some("has no say now: x.on is off"), "the link that reads still counts");
+}
+
+#[test]
+fn the_three_real_shapes_of_a_folder_load_as_before_and_say_what_has_no_say() {
+    // written as the released version wrote them: switches of `auto` rows as `true` and `false`
+    let orchestrate_no_chats = format!("{WORD}{}", set("chats.on", "false"));
+    let with_crew = format!("{orchestrate_no_chats}{}", set("crew.on", "\"on\""));
+    let single_on = format!("{}{}{}{}", set("orchestrate.look", "true"), set("crew.on", "true"), set("plan.cheap_doer", "\"claude\""), set("plan.cheap_model", "\"haiku\""));
+    for rows in [&orchestrate_no_chats, &with_crew] {
+        let t = tables(rows);
+        let (s, _) = Settings::load(&t);
+        assert_eq!((s.word("lanes", ""), s.flag("chats.on", true), s.flag("crew.on", false)), ("orchestrate", false, true));
+        assert!(no_say(rows, "chats.on").is_some_and(|w| w.contains("lanes is orchestrate")));
+    }
+    let t = tables(&single_on);
+    let (s, _) = Settings::load(&t);
+    assert!(s.flag("orchestrate.look", false) && s.flag("crew.on", false) && s.word("plan.cheap_model", "") == "haiku", "the values stand");
+    assert!(no_say(&single_on, "orchestrate.look").is_some_and(|w| w.contains("lanes is single")));
+    assert_eq!((no_say(&single_on, "crew.on"), no_say(&single_on, "plan.cheap_doer")), (None, None), "the crew acts under single, and the cheap tier is weighed there");
+    // a run of parts steps its plan under single, and a piece still out when the word turns to single is checked and reviewed there
+    let plan = format!("{}{}{}", set("plan.sends", "1"), set("plan.review_doer", "\"claude\""), set("plan.review_model", "\"opus\""));
+    for id in ["plan.sends", "plan.review_doer", "plan.review_model"] {
+        assert_eq!(no_say(&plan, id), None, "{id} acts under single");
+    }
+}
+
+#[test]
+fn the_settings_row_says_why_it_has_no_say_in_its_detail_and_says_nothing_when_it_acts() {
+    let says = |rows: &str, id: &str| {
+        let t = tables(rows);
+        let (screen, _) = Screen::load(t.clone(), &Settings::load(&t).0, Vec::new(), &BTreeMap::new());
+        screen.setting_rows().into_iter().find(|r| r.pointer("/id") == Value::text(id)).unwrap().pointer("/says")
+    };
+    let look = set("orchestrate.look", "\"on\"");
+    assert_eq!(says(&look, "orchestrate.look"), Value::text("has no say now: lanes is single (it acts when it is orchestrate)"));
+    assert_eq!(says(&format!("{WORD}{look}"), "orchestrate.look"), Value::Missing, "under the word it acts: nothing is said");
+    assert_eq!(says("", "lanes"), Value::Missing, "a row with no links says nothing");
+}
+
+#[test]
+fn lane_words_written_by_hand_load_as_single_and_say_the_command_that_writes_them_and_an_older_folder_loads_as_it_did() {
+    let t = tables(&set("lanes", "\"orchestrate on claude sonnet\""));
+    let mut cfg = Cfg::new("p");
+    let notices = cfg.apply(&Settings::load(&t).0, &t);
+    assert_eq!(cfg.lanes, Switch::Single, "the words are not compiled at load");
+    assert!(notices.iter().any(|n| n.contains("single stands") && n.contains("`:lanes orchestrate on claude sonnet` writes the words")), "{notices:?}");
+    // a folder as the released version wrote it: one word and the doer and the model, each a row of its own
+    let t = tables(&format!("{}{}{}", set("lanes", "\"auto\""), set("lane.doer", "\"claude\""), set("lane.model", "\"sonnet\"")));
+    let mut cfg = Cfg::new("p");
+    let notices = cfg.apply(&Settings::load(&t).0, &t);
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!((cfg.lanes, cfg.main.doer.as_deref(), cfg.main.model.as_deref()), (Switch::Auto, Some("claude"), Some("sonnet")));
+    // one word that is not one says nothing of the words
+    let t = tables(&set("lanes", "\"narrow\""));
+    let notices = Cfg::new("p").apply(&Settings::load(&t).0, &t);
+    assert!(notices.iter().any(|n| n.contains("single stands")) && !notices.iter().any(|n| n.contains(":lanes")), "{notices:?}");
+}

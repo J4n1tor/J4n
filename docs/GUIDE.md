@@ -48,6 +48,14 @@ let the terminal send Option as Meta or Alt. The last row shows the keys of the 
 Anything you can do with a key can also be asked for in words in the Chat, or by name with `:` (the palette lists every
 command).
 
+`:help` lists every command of the packs that are on, each with what it does, and `:help <words>` only those that hold the
+words: `:help clear` puts `:clear` first. No model is asked. You can also ask the agent: the first line you type in a session
+gives it J4n's help card, one sentence saying it runs inside J4n and then the words of those commands, about 160
+tokens (at most 200) and never a setting's value, as the Brief section `j4n`. The agent decides whether your line is about J4n; no word of
+the line decides it, so "how do I clear the chat" and "fix the failing test" both carry the card, and a later line in the
+same session carries nothing. It goes in the agent's Brief, or in the text after the line that `brief.cli` gives an agent
+that takes no Brief (claude by default, the others under `all`); an agent given neither gets no card. The setting `brief.help` (under All) turns it off.
+
 Five tabs stand out of the box:
 
 | # | Tab | Sub-tabs | What it is for |
@@ -97,8 +105,22 @@ the week, per task and per account. `:usage` shows where each window stands and 
 price of a plan under **Agents › Plans**. `--usd N` bounds a task: past the limit it is parked.
 
 After a task that changed files, J4n runs the project's own check where the work happened (for example `cargo test`, `go test`
-or `pytest`, found from the files in the folder) and reports whether it passed. The setting `check.after` turns this off for
-a project whose tests take long. A check that cannot run here (no network, a missing tool) is neither a pass nor a failure.
+or `pytest`, found from the files in the folder) and reports whether it passed. It says the command, the folder and the row it
+comes from before it runs. A check that cannot run here (no network, a missing tool) is neither a pass nor a failure.
+
+How a project is checked is the setting `check.mode` (Settings › Features): `auto` runs the check J4n finds, `deploy` says the
+project is checked by deploying it (nothing runs here, and a plan piece reads unproven), `off` runs none. A project's own command
+is a check row of its own for that project, which wins over what J4n finds. When the project's notes for agents (below) name a
+command that is not the one J4n would run, and nobody has said how the project is checked, its checks are not run until you
+answer the one card that asks: the command from the notes, `auto`, `deploy` or `off`. Your pick is saved for this project and
+`:undo` takes it back; with no one to ask, J4n runs what it finds and saves nothing. `check.after` (under All) still turns the
+check after a task off while the mode is `auto`.
+
+The first line of a session is also given the notes the project keeps for agents (`AGENTS.md`, `CLAUDE.md`, Cursor's rules,
+`docs/agents*`, Copilot's and Gemini's files, with their `@` imports), as the Brief section `guide`, at most 2000 tokens. What a
+doer reads by itself is not sent to it again: claude reads `CLAUDE.md` (or `AGENTS.md` where there is none) and its imports, so it
+gets only the rest; another tool's files go only to a doer that reads no notes of its own, and a doer given no Brief and no
+text after its goal gets none. The setting `brief.project_notes` turns it off.
 
 ## 5. Grow
 
@@ -123,7 +145,7 @@ on its row in **Agents › Providers**, kept by J4n and never shown again.
 ## 7. Packs
 
 J4n basic loads `base`, `guard`, `grow`, `connect`, `lanes` and `crew`, plus any pack your folder already uses. `lanes` and `crew` act only under the word `orchestrate` of the setting `lanes`, the one switch of that mode. The setting `packs.full` loads
-every built-in pack. A pack you turn on or off under **Settings › Packs** wins over both. Every pack below is *experimental*.
+every built-in pack and turns its features on, to test the whole of J4n (Settings › All). A pack you turn on or off under **Settings › Packs** wins over both. Every pack below is *experimental*.
 
 | Pack | What it adds | Default |
 |---|---|---|
@@ -157,7 +179,7 @@ The pack's page says so.
 
 ## 8. Chats
 
-The setting `chats.on` lets every prompt be a chat of its own beside the top conversation. `:new` opens one, `:chats` lists
+The setting `chats.on` (Settings › All) lets every prompt be a chat of its own beside the top conversation; under `lanes = orchestrate` the chats are on in the screen whatever it says. `:new` opens one, `:chats` lists
 them (the ones waiting for you first), `:top` returns to the orchestrator, `:archive` tidies the list. `:clear` empties what a
 chat shows while the Log keeps every row. A chat that gets long can be shrunk at a settled boundary with `:compact`, and
 `:context` shows what each doer holds and what the next line would cost.
@@ -171,6 +193,8 @@ and the plan keeper act by themselves; `orchestrate.look`, `crew.on` and `crew.e
 
 1. **Turn it on** in one of these ways:
    - type `:lanes orchestrate`, or run `j4n lanes orchestrate` in the project's folder;
+   - name Main's agent and model in the same words: `:lanes orchestrate on claude sonnet` (from a shell, quote them:
+     `j4n lanes "orchestrate on claude sonnet"`). It is one edit, and one `:undo` takes it all back;
    - Settings › `lanes`;
    - on **Settings › Packs**, the `crew` row's `g` key, *ready to go*: enabling the crew with it on sets `lanes = orchestrate`.
 

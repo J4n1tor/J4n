@@ -18,6 +18,10 @@ modes = { read = ["--permission-mode", "default", "--disallowedTools", "Edit,Wri
 login = ["~/.claude", "~/.claude.json"]
 models = ["haiku", "sonnet", "opus"]
 roles = ["plan", "work", "main", "scout", "review", "validate"]
+# The notes it loads by itself (read in the 2.1.332 binary: AGENTS.md only where there is no CLAUDE.md, and `@` imports anywhere in the text):
+# J4n does not send them again. A project's own `.claude/settings.json` may change it; a wrong row sends notes twice or not at all.
+reads = ["CLAUDE.md|AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/*"]
+imports = true
 # An API key in place of the sign-in: the key J4n keeps for Anthropic (typed in Agents › Providers) reaches the program in its
 # environment at start, never in its arguments, and only while the setting `doer.keys` names `claude`. Otherwise it is left out, and the
 # program's own sign-in is what it uses.
@@ -37,6 +41,8 @@ pass = [
 lean_for = ["chore", "answer", "light", "look"]
 
 [connector.profile.lean]
+# memory files are off in a lean child (CLAUDE_CODE_DISABLE_CLAUDE_MDS), so it reads none of the notes by itself
+reads = []
 args = ["--strict-mcp-config", "--disable-slash-commands", "--tools", "Read"]
 env = { CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS = "1", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS = "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1", CLAUDE_CODE_DISABLE_CRON = "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1", CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS = "1" }
 
@@ -91,6 +97,8 @@ pass = [
   "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 ]
 roles = ["plan", "work", "main", "scout", "review", "validate"]
+# the notes it loads by itself, from its docs and not checked here: AGENTS.md, else CLAUDE.md
+reads = ["AGENTS.md|CLAUDE.md"]
 
 [[connector]]
 id = "omp"
@@ -113,6 +121,8 @@ model = ["--model", "{model}"]
 resume = ["--resume", "{session}"]
 oneshot = ["-p", "--mode", "json", "{prompt}"]
 roles = ["plan", "work", "main", "scout", "review", "validate"]
+# as pi, read in its program and not checked by a run
+reads = ["AGENTS.md|CLAUDE.md"]
 
 [[connector]]
 id = "test"

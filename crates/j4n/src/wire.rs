@@ -447,6 +447,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     };
     let reach: Arc<dyn Reach> = Arc::new(Remembering { outside: outside.clone(), memory: Arc::new(MemoryTools::new(memory.clone(), log.clone())) });
     connectors.set_reach(reach.clone());
+    let reads_of: j4n_core::front::ReadsOf = Arc::new(connectors.reads());
     let (doers, found) = connectors.doers_with(&|name, reference| secret(&red, name, reference), &models);
     notices.extend(found.iter().map(ToString::to_string));
     // a flow is a doer too, `flow:<id>`; it finds the loop once the loop is there
@@ -488,14 +489,6 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     }
     cfg.doers = doers.clone();
     cfg.doers.extend(flow_doers.iter().cloned());
-    let check_names = check.names();
-    let check_lines = check.lines();
-    let check: Arc<dyn Doer> = Arc::new(check);
-    cfg.doers.push(check.clone());
-    cfg.doers.extend(connect_doers);
-    // accounts: the doer that keeps them, and what a task that runs as one is launched as
-    let (accounts, found) = account::Book::load(&tables, &connectors, &home.join("accounts"), &user_home);
-    notices.extend(found.iter().map(ToString::to_string));
     // the tables as the files are now: a proposal writes through it, and the accounts read it again when one is accepted
     let fresh: Arc<dyn Fn() -> Tables + Send + Sync> = {
         let (layers, home, root) = (harness.layers.clone(), home.clone(), root.clone());
@@ -506,6 +499,18 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
             Tables::load_with(all, retired, &j4n_core::retired::RENAMED).0
         })
     };
+    // the check follows `check.mode`, and reads its rows again when one is written to the operator's folders
+    let notes = Arc::new(j4n_memory::NotesReader::new(&root));
+    let hint: j4n_connect::check::HintOf = Arc::new(move || notes.check_hint());
+    let check = check.with_settings(&live).with_reload(fresh.clone(), vec![home.join("checks"), here_dir(&home, &root).join("checks")]).with_hint(hint, policy != Approval::Ask || !interactive);
+    let check_names = check.names();
+    let check_lines = check.lines();
+    let check: Arc<dyn Doer> = Arc::new(check);
+    cfg.doers.push(check.clone());
+    cfg.doers.extend(connect_doers);
+    // accounts: the doer that keeps them, and what a task that runs as one is launched as
+    let (accounts, found) = account::Book::load(&tables, &connectors, &home.join("accounts"), &user_home);
+    notices.extend(found.iter().map(ToString::to_string));
     let accounts = accounts.with_reload(fresh.clone(), vec![home.join("account"), here_dir(&home, &root).join("account")]);
     // the plan an account names pays for its requests
     notices.extend(plans.name(accounts.plans()).iter().map(ToString::to_string));
@@ -674,6 +679,11 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     front.branches = branches;
     front.checks = check_names;
     front.check_lines = check_lines;
+    // a saved row of the operator's is a name a plan may give and a line an approval knows, from the next edit on
+    front.check_rows = Some(Arc::new(|tables: &Tables| {
+        let (c, _) = Check::load(tables);
+        (c.names(), c.lines())
+    }));
     // the fields the settings fill, the same that an edit fills again while J4n runs
     notices.extend(front.apply(&settings, &tables));
     // where a line goes by its weight; off until it is measured on mixed lines. The switches below are wired
@@ -693,6 +703,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     front.chats.tells = connectors.tell_doers();
     front.look_made = Some(made);
     front.card = Some(Arc::new(j4n_memory::ProjectCard::new(&root, &live)));
+    front.reads = Some(reads_of);
     front.recall = Some(Arc::new(j4n_memory::Recall::new(memory.clone(), log.clone(), &root, &live)));
     // the tools J4n follows: a look on a timer while the switch is on, and `:watch` either way
     let (sources, found) = j4n_connect::watch::Source::load(&tables);

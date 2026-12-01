@@ -321,3 +321,13 @@ fn an_unproven_piece_is_still_reviewed_and_laid_in_it_is_not_skipped_to_merged()
     r.until("p1 was merged", |r| r.item("p1").state == "merged");
     assert!(r.item("p1").unproven, "the mark stays through its review and merge: {:?}", r.item("p1"));
 }
+
+#[test]
+fn a_piece_of_a_project_checked_by_deploying_is_unproven_and_says_so() {
+    // the doer `check` under `check.mode = deploy` ends at once, not run: the piece goes on with the mark and the words
+    let deploy = "checked by deploying (check.mode = deploy): nothing runs here";
+    let (f, checker) = rig(json!("tests"), vec![edits("src/a.rs")], vec![vec![Beat::NotRun(deploy.into()), end(deploy)]]);
+    let a = run(&f, "the item was merged", |a| a.state == "merged");
+    assert_eq!((a.unproven, checker.starts().len()), (true, 1), "{}", f.rig.dump());
+    assert!(a.result.starts_with("unproven: its check did not run (checked by deploying"), "{}", a.result);
+}

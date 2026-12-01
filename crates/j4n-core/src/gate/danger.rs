@@ -89,6 +89,21 @@ pub struct Danger {
     pub made: Vec<String>,
     /// What the switch `approval.inside` reads of the line (`gate/inside.rs`); no rule and no class reads it.
     pub reach: Reach,
+    /// The classes of what an `ssh` of the line tells the other machine to run (its command words, and the here-document a remote shell reads), most
+    /// dangerous first; `unknown` for code J4n does not read there (a remote interpreter's script). No rule reads it: a grant for a task does.
+    pub remote_classes: Vec<String>,
+    /// The machines the line reaches: the host word of each `ssh`, `scp` and `rsync`, the user taken off, a literal name or exactly one `$VAR`.
+    pub remote_hosts: Vec<String>,
+    /// Some remote program is one whose place J4n cannot name (`mosh`, `sftp`, `docker`, a host word that is not a name or one `$VAR`, an `ssh`
+    /// option that runs a local command or goes through another machine, a hop from the remote): no grant for a host covers it.
+    pub remote_odd: bool,
+    /// The program of each command run on this machine, in the order met, once each (a remote command is not among them).
+    pub programs: Vec<String>,
+    /// Some command writes a file on this machine: a redirect to one, `tee`, `sed -i`, a copy's target.
+    pub files: bool,
+    /// The readers of the line (of `READ`) given in a form that is more than a reader (`awk` with `system`, `rg --pre`, `find -exec`, `sed -i`, …),
+    /// on this machine, once each: no rule reads it, a grant for a task does, so such a line never passes as one of readers.
+    pub bent: Vec<String>,
 }
 
 /// Of a line, what `approval.inside` needs to say that its effect stays inside the project: the commands that are neither readers, build tools
@@ -796,6 +811,12 @@ struct Facts {
     sinks: bool,
     bg: bool,
     reach: Reach,
+    remote_classes: Vec<&'static str>,
+    remote_hosts: Vec<String>,
+    remote_odd: bool,
+    programs: Vec<String>,
+    files: bool,
+    bent: Vec<String>,
 }
 
 /// `path`, an absolute path below a system temporary folder with no `..`, `$` or glob: the first folder below that temporary folder, when it is not there yet
@@ -907,6 +928,82 @@ fn short(t: &[&str], any: &[char]) -> bool {
 /// Flags named `f`, or `f=value`.
 fn has(t: &[&str], f: &[&str]) -> bool {
     t.iter().any(|x| f.iter().any(|f| x == f || x.strip_prefix(f).is_some_and(|r| r.starts_with('='))))
+}
+
+/// The plain words of `t` (`-` among them), less the value after an option of `valued` given as a word of its own: the files a command is given.
+fn operands(t: &[&str], valued: &[&str]) -> usize {
+    let mut skip = false;
+    t.iter().filter(|x| !std::mem::replace(&mut skip, valued.contains(x)) && !valued.contains(x) && (!x.starts_with('-') || **x == "-")).count()
+}
+
+/// Whether the scripts of a `sed` line are read and neither run a command (`e`) nor write a file (`w`): not one from a file (`-f`), nor one the shell
+/// fills in (`"${n}e"`; the arithmetic of numbers, `$(( 3 - 1 ))`, is read).
+fn sed_plain(t: &[&str], args: &[Word]) -> bool {
+    let scripts = sed_scripts(t);
+    let filled = |w: &Word| w.dynamic && w.text.match_indices('$').any(|(i, _)| !w.text[i..].starts_with("$((")) && scripts.iter().any(|s| !s.is_empty() && w.text.ends_with(*s));
+    !short(t, &['f']) && !has(t, &["--file"]) && !args.iter().any(filled) && !scripts.iter().any(|s| sed_runs(s))
+}
+
+/// The scripts of a `sed` line: each `-e` (`--expression`) value, or else its first plain word (past the value of `-l`).
+fn sed_scripts<'a>(t: &[&'a str]) -> Vec<&'a str> {
+    let (mut given, mut plain, mut k) = (Vec::new(), None, 0);
+    while k < t.len() {
+        let x = t[k];
+        k += 1;
+        // in a cluster (`-ne`, `-es/a/b/`) the script is what follows the `e`, or the next word; `-l` takes a value
+        let flag = x.strip_prefix('-').filter(|r| !r.starts_with('-') && !r.is_empty()).and_then(|r| r.find(['e', 'l']).map(|i| (&r[i..i + 1], &r[i + 1..])));
+        match (x, flag) {
+            ("--expression", _) | (_, Some(("e", ""))) => given.extend(t.get(k).copied()),
+            (_, Some(("e", s))) => given.push(s),
+            ("--line-length", _) | (_, Some(("l", ""))) => {}
+            _ if x.starts_with("--expression=") => given.push(&x[13..]),
+            _ if !x.starts_with('-') && plain.is_none() => plain = Some(x),
+            _ => continue,
+        }
+        if x == "--expression" || x == "--line-length" || matches!(flag, Some((_, ""))) {
+            k += 1;
+        }
+    }
+    if given.is_empty() { plain.into_iter().collect() } else { given }
+}
+
+/// Whether a `sed` script runs a command or writes a file: the commands `e`, `w`, `W`, or the flags `e`, `w` of an `s`. A command it does not
+/// know counts as one that does.
+fn sed_runs(s: &str) -> bool {
+    let c: Vec<char> = s.chars().collect();
+    // past the part of an address, an `s` or a `y` that ends at `d` unescaped; to the end of the label, the text or the file a command takes
+    let part = |mut k: usize, d: char| {
+        while k < c.len() && c[k] != d {
+            k += 1 + usize::from(c[k] == '\\');
+        }
+        k + 1
+    };
+    let end = |k: usize, at: &str| (k..c.len()).find(|&j| at.contains(c[j])).unwrap_or(c.len());
+    let mut k = 0;
+    while k < c.len() {
+        let x = c[k];
+        k += 1;
+        match x {
+            // an address, and the arithmetic of a shell (`$(( 3 - 1 ))`) that gives one
+            ' ' | '\t' | '\n' | ';' | '{' | '}' | '!' | ',' | '$' | '~' | '+' | '-' | '*' | '%' | '(' | ')' | 'I' | 'M' | '0'..='9' => {}
+            'p' | 'P' | 'd' | 'D' | 'n' | 'N' | 'g' | 'G' | 'h' | 'H' | 'x' | 'l' | '=' | 'q' | 'Q' | 'z' | 'F' => {}
+            '/' => k = part(k, '/'),
+            '\\' => k = part(k + 1, c.get(k).copied().unwrap_or('/')),
+            's' | 'y' => {
+                let d = c.get(k).copied().unwrap_or('/');
+                k = part(part(k + 1, d), d);
+                let flags = end(k, ";\n}");
+                if x == 's' && c[k.min(flags)..flags].iter().any(|f| matches!(f, 'e' | 'w')) {
+                    return true;
+                }
+                k = flags;
+            }
+            'b' | 't' | 'T' | ':' => k = end(k, ";\n"),
+            'a' | 'i' | 'c' | 'r' | 'R' | '#' => k = end(k, "\n"),
+            _ => return true,
+        }
+    }
+    false
 }
 
 /// `python`, `python3.12`, `node`: an interpreter by name, not a program that merely starts like one (`bunzip2`).
@@ -1135,6 +1232,7 @@ fn credentials(cmd: &Cmd, u: &Un, t: &[&str], nest: usize, f: &mut Facts) -> u8 
             q.cmds.iter().for_each(|c| classify(c, nest + 1, &mut g));
             secret |= g.classes.contains(&"secret");
         }
+        secret |= if p == "ssh" { remote_script(cmd, u, nest, f) } else { remote_docs(cmd, nest, f) };
     }
     // a word a wrapper took (`xargs -a .env`, `timeout 5 ./.env`) or the program itself: it is opened by what runs
     let before = cmd.words.len() - u.args.len();
@@ -1147,6 +1245,119 @@ fn credentials(cmd: &Cmd, u: &Un, t: &[&str], nest: usize, f: &mut Facts) -> u8 
         f.classes.push("secret");
     }
     named
+}
+
+/// The `ssh` flags that take a value.
+const SSH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
+/// The `ssh` flags that only say how to connect to the host named: any other runs something here, forwards a port or an agent, or goes elsewhere.
+const SSH_PLAIN: &str = "46CilopqTtvxy";
+/// The `-o` options of `ssh` that only say how to connect to the host named.
+const SSH_OPTS: [&str; 17] = [
+    "batchmode", "stricthostkeychecking", "connecttimeout", "connectionattempts", "serveraliveinterval", "serveralivecountmax", "userknownhostsfile",
+    "identitiesonly", "identityfile", "loglevel", "port", "user", "passwordauthentication", "pubkeyauthentication", "preferredauthentications",
+    "compression", "requesttty",
+];
+
+/// The index of the host word of an `ssh`, and whether an option of it is not one that only says how to connect to that host (`-J`, `-F`, `-L`,
+/// `-o ProxyCommand=…`, `-o HostName=…`): such a line may reach another machine or run something here.
+fn ssh_host(args: &[Word]) -> (Option<usize>, bool) {
+    let (mut k, mut odd) = (0, false);
+    while let Some(w) = args.get(k).map(|w| w.text.as_str()) {
+        if w == "--" {
+            return (Some(k + 1).filter(|h| *h < args.len()), odd);
+        }
+        let Some(letters) = w.strip_prefix('-').filter(|l| !l.is_empty()) else { return (Some(k), odd) };
+        k += 1;
+        let valued = letters.char_indices().find(|(_, c)| SSH_VALUE.contains(*c));
+        odd |= letters[..valued.map_or(letters.len(), |(i, _)| i)].chars().any(|c| !SSH_PLAIN.contains(c));
+        if let Some((i, c)) = valued {
+            let attached = &letters[i + c.len_utf8()..];
+            let value = if attached.is_empty() {
+                k += 1;
+                args.get(k - 1).map_or("", |w| w.text.as_str())
+            } else {
+                attached
+            };
+            let key = value.trim_start().split(['=', ' ', '\t']).next().unwrap_or_default().to_lowercase();
+            odd |= !SSH_PLAIN.contains(c) || (c == 'o' && !SSH_OPTS.contains(&key.as_str()));
+        }
+    }
+    (None, odd)
+}
+
+/// A host word as a grant names it: the user taken off, a literal name, or exactly one `$VAR` (`${VAR}` is said `$VAR`); `None` for anything else.
+fn host_name(w: &str) -> Option<String> {
+    let h = w.rsplit_once('@').map_or(w, |(_, h)| h);
+    let var = h.strip_prefix("${").and_then(|v| v.strip_suffix('}')).or_else(|| h.strip_prefix('$'));
+    let name = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !v.starts_with(|c: char| c.is_ascii_digit());
+    match var {
+        Some(v) if name(v) => Some(format!("${v}")),
+        Some(_) => None,
+        None if !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']')) => Some(h.to_string()),
+        None => None,
+    }
+}
+
+/// What an `ssh` tells the other machine to run, read as a script of its own: its command words, and a here-document when a remote shell
+/// reads it (`ssh host bash -s <<EOF`, or no command at all); a remote interpreter's here-document is code J4n does not read (`unknown`), but a
+/// credentials file it names is a read. Its classes go to [`Danger::remote_classes`], its host to [`Danger::remote_hosts`]. True when it reads a secret.
+fn remote_script(cmd: &Cmd, u: &Un, nest: usize, f: &mut Facts) -> bool {
+    let (host, odd) = ssh_host(u.args);
+    f.remote_odd |= odd;
+    let Some(h) = host else {
+        f.remote_odd = true;
+        return remote_docs(cmd, nest, f);
+    };
+    match host_name(&u.args[h].text) {
+        Some(n) if !f.remote_hosts.contains(&n) => f.remote_hosts.push(n),
+        Some(_) => {}
+        None => f.remote_odd = true,
+    }
+    let rest = u.args[h + 1..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    let mut g = Facts { assigned: f.assigned.clone(), ..Facts::default() };
+    let q = parse(&rest, nest + 1);
+    let first = q.cmds.first().map(|c| unwrap(&c.words)).map(|r| (r.prog.clone(), r.args.iter().any(|w| w.text == "-c"))).unwrap_or_default();
+    // a lone remote shell (or none) runs what it is fed: the here-document, or what comes in on a pipe or from a file, which J4n does not read
+    let feeds = rest.trim().is_empty() || (q.ok && q.cmds.len() == 1 && has_word(SHELLS, &first.0) && !first.1);
+    if !q.ok {
+        g.classes.push("unknown");
+    }
+    if !feeds {
+        q.cmds.iter().for_each(|c| classify(c, nest + 1, &mut g));
+    }
+    // an interpreter there runs code J4n reads only as a probe of a project here: on the other machine it is not read
+    if q.cmds.iter().any(|c| interpreter(&unwrap(&c.words).prog)) || (feeds && (cmd.piped || cmd.redirs.iter().any(|(op, _)| op == "<"))) {
+        g.classes.push("unknown");
+    }
+    for d in &cmd.docs {
+        if feeds {
+            script(d, nest + 1, &mut g);
+        } else if interpreter(&first.0) {
+            g.classes.push("unknown");
+            if secret_name(d) {
+                g.classes.push("secret");
+            }
+        }
+    }
+    f.remote_odd |= g.remote != Remote::No;
+    if g.classes.is_empty() {
+        g.classes.push(if g.bad { "write" } else if g.soft { "read" } else { "safe" });
+    }
+    for c in g.classes.iter().filter(|c| !f.remote_classes.contains(c)).collect::<Vec<_>>() {
+        f.remote_classes.push(c);
+    }
+    g.classes.contains(&"secret")
+}
+
+/// The here-documents a remote or contained program other than `ssh` is given (`docker exec -i box sh <<EOF`): read as a script, for the
+/// credentials file it names. True when it reads one.
+fn remote_docs(cmd: &Cmd, nest: usize, f: &mut Facts) -> bool {
+    f.remote_odd = true;
+    cmd.docs.iter().any(|d| {
+        let mut g = Facts { assigned: f.assigned.clone(), ..Facts::default() };
+        script(d, nest + 1, &mut g);
+        g.classes.contains(&"secret") || secret_name(d)
+    })
 }
 
 /// Things a command writes to, by program.
@@ -1243,11 +1454,24 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
     if p.is_empty() {
         return;
     }
+    if !f.programs.iter().any(|x| x == p) {
+        f.programs.push(p.to_string());
+    }
     let t: Vec<&str> = u.args.iter().map(|w| w.text.as_str()).collect();
     let named = credentials(cmd, &u, &t, nest, f);
     if has_word(REMOTE, p) {
         f.remote = f.remote.max(remote_of(p, &t));
     }
+    if matches!(p, "scp" | "rsync") {
+        for x in t.iter().filter(|x| !x.starts_with('-') && remote_path(x)) {
+            match x.split_once(':').and_then(|(h, _)| host_name(h)) {
+                Some(n) if !f.remote_hosts.contains(&n) => f.remote_hosts.push(n),
+                Some(_) => {}
+                None => f.remote_odd = true,
+            }
+        }
+    }
+    f.remote_odd |= matches!(p, "mosh" | "sftp");
     f.sinks |= p == "tee";
     let words: Vec<&str> = t.iter().copied().filter(|x| !x.starts_with('-')).take(3).collect();
     let (shell, interp) = (has_word(SHELLS, p), has_word(SHELLS, p) || interpreter(p));
@@ -1268,6 +1492,7 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         f.classes.push("pipe-to-shell");
     }
     for d in dests(p, &t) {
+        f.files = true;
         dest(f, d);
     }
     // The places this command writes or deletes, against the project, and where it leaves the line's folder
@@ -1308,7 +1533,8 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         }
     }
     let rec = short(&t, &['r', 'R']) || has(&t, &["--recursive"]);
-    let mut safe = has_word(READ, p);
+    let reader = has_word(READ, p);
+    let mut safe = reader;
     match p {
         "rm" => {
             // What is below the task's own temporary folder is the task's to remove
@@ -1343,10 +1569,16 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         }
         "systemctl" => safe = words.first().is_some_and(|w| w.starts_with("list-") || w.starts_with("is-") || has_word("status show cat", w)),
         "sort" => safe = !short(&t, &['o']) && !has(&t, &["--output"]),
-        "sed" => safe = !short(&t, &['i']) && !has(&t, &["--in-place"]),
+        "sed" => safe = !short(&t, &['i']) && !has(&t, &["--in-place"]) && sed_plain(&t, u.args),
+        "fd" => safe = !has(&t, &["--exec", "--exec-batch"]) && !t.iter().any(|x| x.starts_with('-') && !x.starts_with("--") && x[1..].chars().take_while(|c| !"tedESjoc".contains(*c)).any(|c| c == 'x' || c == 'X')),
+        // a second file is the output, written
+        "uniq" => safe = operands(&t, &["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]) < 2,
+        "xxd" => safe = operands(&t, &["-c", "-g", "-l", "-n", "-o", "-s", "-cols", "-groupsize", "-len", "-name", "-offset", "-seek"]) < 2,
+        "tree" => safe = !short(&t, &['o']),
         "awk" => {
-            let prog = t.iter().find(|x| !x.starts_with('-')).copied().unwrap_or("");
-            safe = !(prog.contains("system") || prog.contains("getline") || prog.split_once("print").is_some_and(|(_, r)| r.contains(['>', '|'])));
+            // the program may follow an option's value (`-v n=1`, `-F :`) or be given with `-e`: every word is read; a program from a file, a library or an extension is not read
+            let runs = |x: &&str| x.contains("system") || x.contains("getline") || x.split_once("print").is_some_and(|(_, r)| r.contains(['>', '|']));
+            safe = !(t.iter().any(runs) || short(&t, &['f', 'i', 'l', 'E']) || has(&t, &["--file", "--include", "--load", "--exec"]));
         }
         "rg" => safe = !has(&t, &["--pre"]),
         "man" => safe = !has(&t, &["-P", "--pager", "-H", "--html"]),
@@ -1383,6 +1615,9 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
     let safe = (safe && !u.wrapped) || soft || probe;
     f.soft |= soft;
     f.bad |= !safe;
+    if reader && !safe && !f.bent.iter().any(|x| x == p) {
+        f.bent.push(p.to_string());
+    }
     f.writes |= !safe;
     if !safe {
         reach(p, &t, &u, cmd, f);
@@ -1417,7 +1652,9 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
     let ok = !u.wrapped
         && !u.dynamic
         && match p {
-            "mkdir" | "touch" | "cp" | "mv" | "tee" | "sed" | "patch" => true,
+            "mkdir" | "touch" | "cp" | "mv" | "tee" | "patch" => true,
+            // `sed -i` edits the files it is given; a script that runs a command or writes another file does more
+            "sed" => sed_plain(t, u.args),
             "rm" | "rmdir" | "unlink" => {
                 let build = !operands.is_empty() && operands.iter().all(|w| !w.dynamic && build_path(&w.text));
                 f.reach.deletes |= !build;
@@ -1753,6 +1990,12 @@ pub fn danger_scoped(cmd: &str, scope: &Scope) -> Danger {
         outside: f.outside,
         made: f.made,
         reach: Reach { odd_in_docs, ..f.reach },
+        remote_classes: ORDER.iter().chain(&["write", "read", "safe"]).filter(|c| f.remote_classes.contains(c)).map(|c| c.to_string()).collect(),
+        remote_hosts: f.remote_hosts,
+        remote_odd: f.remote_odd,
+        programs: f.programs,
+        files: f.files || f.sinks,
+        bent: f.bent,
         remote: if f.remote == Remote::No {
             Remote::No
         } else if f.sinks || f.bg || q.bg || unread {
@@ -1761,6 +2004,30 @@ pub fn danger_scoped(cmd: &str, scope: &Scope) -> Danger {
             f.remote
         },
     }
+}
+
+/// A line that starts by setting variables from what one command prints and then goes on, `eval "$(CMD)" && REST`: the head (`eval "$(CMD)"`), CMD and
+/// REST. CMD is one plain command with no quote, substitution, expansion or operator in it, judged by [`danger_scoped`] in `scope`: of the class `safe`,
+/// `read` or `write`, writing nothing outside, a program that cannot run anything, or `uv run python -m <module>`; what it prints is not read (a fetch is
+/// never a head). `None` for any other line.
+pub fn eval_head<'a>(line: &'a str, scope: &Scope) -> Option<(&'a str, &'a str, &'a str)> {
+    let start = line.len() - line.trim_start().len();
+    let body = line[start..].strip_prefix("eval \"$(")?;
+    let end = body.find(")\"")?;
+    let cmd = &body[..end];
+    if cmd.trim().is_empty() || cmd.chars().any(|c| matches!(c, '(' | ')' | '"' | '\'' | '`' | '$' | ';' | '|' | '&' | '<' | '>' | '\\' | '*' | '?' | '[' | '{' | '~') || c.is_control()) {
+        return None;
+    }
+    let head = &line[start..start + "eval \"$(".len() + end + 2];
+    let rest = line[start + head.len()..].trim_start_matches([' ', '\t']).strip_prefix("&&")?.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    let d = danger_scoped(cmd, scope);
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    let module = matches!(words.as_slice(), ["uv", "run", "python" | "python3", "-m", m, ..] if !m.starts_with('-'));
+    let fine = matches!(d.class.as_str(), "safe" | "read" | "write") && !d.outside && !d.compound && d.remote == Remote::No && (module || !d.broad);
+    fine.then_some((head, cmd, rest))
 }
 
 /// The same as a [`Value`] map (`class`, `writes`, `compound`, `broad`, `program`, `classes`), for `danger(cmd).class == 'push'`.

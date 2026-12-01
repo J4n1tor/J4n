@@ -468,7 +468,7 @@ impl Front {
 
     /// The models of `doer`'s row, and the list the election's agent is held to: those and the ones a read of it found, as kept (a page's
     /// draw never reads a list).
-    fn setup_models(&self, doer: Option<&str>) -> (Vec<String>, Vec<String>) {
+    pub(super) fn setup_models(&self, doer: Option<&str>) -> (Vec<String>, Vec<String>) {
         let Some(d) = doer else { return Default::default() };
         let row: Vec<String> = self.screen().tables.raw("connector", d).and_then(|m| m.fields.get("models").and_then(toml::Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())).unwrap_or_default();
         let own = row.iter().cloned().chain(self.cfg().models.kept(d)).collect();

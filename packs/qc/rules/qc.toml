@@ -20,7 +20,7 @@ cooldown = "10s"
 id = "qc-settle"
 doc = "A task that changed files has its whole change checked once it has settled, when no check of the project's own is coming first."
 on = "task.settled"
-when = "(fold.qc_on or (set.qc.on and not (fold.qc_on == false))) and ev.data.ok and not set.check.after and fold.tasks[task].doer != 'check' and fold.tasks[task].doer != 'qc' and fold.tasks[task].doer != 'shape' and (len(ev.data.changed.created) > 0 or len(ev.data.changed.modified) > 0 or len(ev.data.changed.deleted) > 0)"
+when = "(fold.qc_on or (set.qc.on and not (fold.qc_on == false))) and ev.data.ok and (not set.check.after or set.check.mode != 'auto') and fold.tasks[task].doer != 'check' and fold.tasks[task].doer != 'qc' and fold.tasks[task].doer != 'shape' and (len(ev.data.changed.created) > 0 or len(ev.data.changed.modified) > 0 or len(ev.data.changed.deleted) > 0)"
 then = "start"
 doer = "qc"
 detached = true

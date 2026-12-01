@@ -780,3 +780,89 @@ fn a_walk_that_ends_after_its_question_was_answered_does_not_touch_the_next_one(
     assert_eq!(rig.finished(&id).state, State::Done { ok: true }, "{}", rig.dump());
     assert_eq!(rig.tasks.book().get(&second).unwrap().state, State::Done { ok: true });
 }
+
+// ---- a grant for the lines of a task ----
+
+const HEAD: &str = r#"eval "$(uv run python -m app.hosts --file .hosts get panel --format shell)""#;
+const SSH: &str = r#"ssh -i keys/node_ed25519 -o BatchMode=yes root@"$PANEL_HOST""#;
+
+/// An approval of `line`, run in the project by task `t1` (the first task of a rig).
+fn task_ask(project: &Scratch, local: &str, line: &str) -> AskSpec {
+    run_ask(project, local, line)
+}
+
+fn operator_answers(rig: &Rig) -> usize {
+    answered(rig).into_iter().filter(|e| e.by == Actor::Operator).count()
+}
+
+// a deploy task of eleven asks: one press of `allow` on the first, then its lines like it are the grant's, a reader that is not one of them is asked,
+// and what a rule blocks is a no by the rule
+#[test]
+fn one_allow_on_the_first_deploy_card_answers_the_tasks_lines_like_it_and_leaves_the_rest_as_it_was() {
+    let project = Scratch::new("proj");
+    let lines = [
+        format!("{HEAD} && {SSH} 'systemctl restart app && systemctl is-active app'"),
+        format!("{HEAD} && {SSH} 'journalctl -u app -n 80 --no-pager | tail -40'"),
+        format!("{HEAD} && sleep 5 && {SSH} 'systemctl is-active app'"),
+        format!("{HEAD} && {SSH} bash -s <<'EOF'\ncd /opt/app\ngit pull --ff-only\nsystemctl restart app\nEOF"),
+        format!("{HEAD} && {SSH} python3 - <<'EOF'\nprint('ok')\nEOF"),
+        format!("{HEAD} && {SSH} 'cat /var/log/app/app.log' | sed -n '1,40p'"),
+        "uv run app-admin --help 2>&1 | head -40".to_string(),
+        format!("{HEAD} && cat .env.production"),
+        format!("{HEAD} && {SSH} '. /opt/app/.env; psql \"$DATABASE_URL\" -c \"select 1\"'"),
+        format!("{HEAD} && {SSH} 'psql -U app -d app -c \"select count(*) from users\"'"),
+        format!("{HEAD} && {SSH} 'tail -n 20 /var/log/app/app.log'"),
+    ];
+    let beats = lines.iter().enumerate().flat_map(|(k, l)| [Beat::Ask(task_ask(&project, &format!("q{k}"), l)), Beat::Hold]).chain([end("deployed")]).collect();
+    let (rig, gate) = gated_in(project, vec![Scripted::new("script", vec![beats])]);
+    gate.set_allow(true);
+    let id = rig.spawn("deploy", "script");
+    assert_eq!(id, "t1");
+    let first = waiting_on(&rig, &id);
+    let card = |ask: &str| rig.tasks.book().get(ask).unwrap().spec.ask().unwrap().act.map(|a| gate.offers(&a, &gate.check(&a))).unwrap();
+    assert_eq!(card(&first), vec![Scope::Once, Scope::Allow]);
+    rig.tasks.ctl(&first, Ctl::Grant(Scope::Allow), Actor::Operator).unwrap();
+    let help = wait_for(&rig, &id, "head -40");
+    assert_eq!(card(&help), vec![Scope::Once], "a reader with no host and no head is not offered it");
+    rig.tasks.ctl(&help, Ctl::Answer(Answer::Yes), Actor::Operator).unwrap();
+    assert_eq!(rig.finished(&id).state, State::Done { ok: true }, "{}", rig.dump());
+    let all = answered(&rig);
+    assert_eq!(all.len(), 11, "{}", rig.dump());
+    assert_eq!(operator_answers(&rig), 2, "the allow card and the reader: {}", rig.dump());
+    let granted = all.iter().filter(|e| e.data["by"] == "rule:gate" && e.data["answer"] == "yes").count();
+    assert_eq!(granted, 7, "{}", rig.dump());
+    let refused = all.iter().filter(|e| e.data["by"] == "rule:gate" && e.data["answer"] == "no").count();
+    assert_eq!(refused, 2, "the two secret reads are the rule's no: {}", rig.dump());
+    let grants = rig.of_kind("grant");
+    assert_eq!((grants.len(), grants[0].data["scope"].as_str()), (1, Some("allow")));
+    assert!(grants[0].data["allow"]["hosts"].as_array().is_some_and(|h| h == &[serde_json::json!("$PANEL_HOST")]), "{}", grants[0].data);
+}
+
+// a deploy that copies with rsync: the copies are still asked, each one; a second task asks again for its first line
+#[test]
+fn copies_are_still_asked_under_an_allow_and_the_next_task_asks_again() {
+    let project = Scratch::new("proj");
+    let rsync = format!("{HEAD} && rsync -az -e \"ssh -i keys/node_ed25519\" ./dist/ root@\"$PANEL_HOST\":/opt/app/");
+    let lines = [
+        format!("{HEAD} && {SSH} 'systemctl stop app'"),
+        rsync.clone(),
+        format!("{HEAD} && {SSH} 'systemctl start app'"),
+        rsync.clone(),
+        rsync,
+        format!("{HEAD} && {SSH} 'systemctl is-active app'"),
+    ];
+    let beats: Vec<Beat> = lines.iter().enumerate().flat_map(|(k, l)| [Beat::Ask(task_ask(&project, &format!("q{k}"), l)), Beat::Hold]).chain([end("copied")]).collect();
+    let (rig, gate) = gated_in(project, vec![Scripted::new("script", vec![beats])]);
+    gate.set_allow(true);
+    let id = rig.spawn("copy", "script");
+    let first = waiting_on(&rig, &id);
+    rig.tasks.ctl(&first, Ctl::Grant(Scope::Allow), Actor::Operator).unwrap();
+    for _ in 0..3 {
+        let copy = wait_for(&rig, &id, "/opt/app/");
+        rig.tasks.ctl(&copy, Ctl::Answer(Answer::Yes), Actor::Operator).unwrap();
+    }
+    assert_eq!(rig.finished(&id).state, State::Done { ok: true }, "{}", rig.dump());
+    assert_eq!(operator_answers(&rig), 4, "one allow and three copies: {}", rig.dump());
+    assert_eq!(by_gate(&rig), 2, "{}", rig.dump());
+    assert!(rig.of_kind("ask.answered").iter().filter(|e| e.data["by"] == "rule:gate").all(|e| e.data["why"].as_str().is_some_and(|w| w.starts_with("allowed by grant:g"))), "{}", rig.dump());
+}

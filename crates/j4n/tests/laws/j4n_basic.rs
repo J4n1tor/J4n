@@ -301,6 +301,11 @@ fn the_doctor_lists_what_packs_full_turned_on_and_what_it_leaves() {
         assert!(text.lines().any(|l| l.contains(id) && l.contains("on because of packs.full")), "{id}:\n{text}");
     }
     assert!(text.lines().any(|l| l.contains("packs.full leaves") && l.contains("reflexes.judge") && l.contains("each sends text or a line out of the project")), "{text}");
+    // a switch it turned on is said once, as on: never also listed off
+    let listed_off = |text: &str, id: &str| text.lines().any(|l| { let mut w = l.split_whitespace(); w.next() == Some("off") && w.next() == Some(id) });
+    for id in ["lanes", "kit.mode", "parts.mode", "reflexes.on"] {
+        assert!(!listed_off(&text, id), "{id} is on because of packs.full and listed off too:\n{text}");
+    }
     // a row of the operator's takes one back: the doctor does not claim it
     home(&d, "settings/mine.toml", "api = 1\n[[setting]]\nid = \"reflexes.on\"\nvalue = false\n");
     let out = crate::run_cases::j4n(&d, &["doctor"], None, &[]);
@@ -310,6 +315,7 @@ fn the_doctor_lists_what_packs_full_turned_on_and_what_it_leaves() {
     let b = Dirs::bare("j4n-basic-doctor-basic");
     let text = { let o = crate::run_cases::j4n(&b, &["doctor"], None, &[]); format!("{}{}", o.out, o.err) };
     assert!(!text.contains("on because of packs.full") && !text.contains("packs.full leaves"), "{text}");
+    assert!(listed_off(&text, "lanes") && listed_off(&text, "kit.mode"), "a basic home lists them off:\n{text}");
 }
 
 fn ids_of(rows: &[j4n_core::value::Value]) -> BTreeSet<String> {
@@ -404,5 +410,9 @@ fn the_doctor_under_the_word_orchestrate_says_the_word_and_does_not_list_the_swi
     home(&d, "settings/word.toml", "api = 1\n[[setting]]\nid = \"lanes\"\nvalue = \"orchestrate\"\n");
     let said = text(&d);
     assert!(!said.lines().any(|l| l.starts_with("off") && l.contains("lanes")), "the switch is not listed off under the word:\n{said}");
-    assert!(said.lines().any(|l| l.contains("lanes") && l.contains("orchestrate") && l.contains("follow the word")), "{said}");
+    assert!(said.lines().any(|l| l.contains("lanes") && l.contains("orchestrate") && l.contains("follow the word") && l.contains("the chats")), "{said}");
+    // the chats act under the word, so their switch is not listed off there; under single it is
+    let chats_off = |t: &str| t.lines().any(|l| { let mut w = l.split_whitespace(); w.next() == Some("off") && w.next() == Some("chats.on") });
+    assert!(!chats_off(&said), "the chats act under the word and are listed off:\n{said}");
+    assert!(chats_off(&text(&single)), "under single the chats are listed off");
 }

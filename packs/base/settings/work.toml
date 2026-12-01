@@ -33,16 +33,32 @@ live = false
 
 [[setting]]
 id = "check.after"
-basic = true
-doc = "Whether the project's own check (kind `check`) is run after a task that changed files, where it worked. On by default: the project's tests run unasked and may take long, so turn it off here when they do."
+doc = "Whether the project's own check (kind `check`) is run after a task that changed files, where it worked, while `check.mode` is `auto`. On by default: the project's tests run unasked and may take long, so turn it off here when they do. A plan piece's own checks follow `check.mode`, not this switch."
 brief = "Run the project's own tests after a task changed files."
 ty = "bool"
 default = true
+
+# How the project is checked: the shipped detection, by deploying it, or not at all.
+[[setting]]
+id = "check.mode"
+basic = true
+doc = "How this project is checked. `auto` (the default): the project's own check runs after a task that changed files (while `check.after` is on) and for each plan piece; the command is the first check row that applies, and a project's own command is a check row of its own, which wins. `deploy`: the project is checked by deploying it, so nothing runs here and a plan piece reads unproven, checked by deploying. `off`: no check runs here."
+brief = "How the project is checked: auto, by deploying it, or not at all."
+ty = "str"
+default = "auto"
+words = ["auto", "deploy", "off"]
 
 # The project card: on, since it takes fewer turns and tokens to the first edit, with no fewer passes.
 [[setting]]
 id = "brief.project_card"
 doc = "Whether the first turn of a session is given the project card in its Brief: the stable facts of the folder (its manifests, the top of its tree, its scripts, the titles of its docs), derived from the files with no model, each made again when its file changes, at most 300 tokens. On by default."
+ty = "bool"
+default = true
+
+# The project's notes for agents: on, since a doer that does not read them by itself would not see the project's own rules.
+[[setting]]
+id = "brief.project_notes"
+doc = "Whether the first turn of a session is given the notes the project keeps for agents, as the Brief section `guide`: AGENTS.md, CLAUDE.md, Cursor's rules, docs/agents files, Copilot's and Gemini's files at the top of the folder, with their `@` imports one level, read with no model, at most 2000 tokens (a file that does not fit is cut to its headings). What a doer reads by itself (claude reads CLAUDE.md, or AGENTS.md where there is none) is not sent to it again. On by default."
 ty = "bool"
 default = true
 
@@ -59,6 +75,13 @@ id = "brief.plain_answer"
 doc = "Whether the turn that writes your answer is asked, in one sentence, to say what a thing is in words and to add a few words when it cites an id from the project. A model doer gets the sentence in its Brief's contract; a doer that runs a program of its own gets it after its text through the wrapper that carries the kit card. Planning turns and branches never get it; nothing about formatting is ever sent. Off until it is shown not to lower the pass rate."
 ty = "bool"
 default = false
+
+# The J4n help card: on, since a doer asked how to do something in J4n itself knows nothing of J4n's commands without it, and it is about 160 tokens once a session (157 on J4n basic; the card is cut at 200).
+[[setting]]
+id = "brief.help"
+doc = "Whether the first line you type in a session gives its doer the J4n help card, as the Brief section `j4n`: one sentence saying it runs inside J4n, then the words of the commands of the packs that are on, words only (no doc, no setting's value), at most 200 tokens. It goes in the Brief of a doer that takes one, or in the text after the goal that `brief.cli` gives a doer that takes none (claude by default, every such doer under `all`); a doer given neither gets no card. The doer decides whether a line is about J4n; no word of the line decides it. Later lines, and lines J4n starts by itself, get nothing. `:help <words>` says what a command does. On by default."
+ty = "bool"
+default = true
 
 # A doer that takes no Brief (claude, codex, gemini, opencode) never saw one; this puts it after its goal as text.
 [[setting]]

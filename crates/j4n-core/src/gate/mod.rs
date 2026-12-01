@@ -216,11 +216,13 @@ pub struct Gate {
     said: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(String, String)>>>,
     /// `approval.inside`: an approval whose effect stays inside the project is taken by code, and a line code cannot read is put to a Decider.
     inside: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// `approval.allow`: the approval of a line that reaches another machine offers `allow`, the lines of the task read as the same kind.
+    allow: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gate {
     pub fn new(gates: check::Gates, grants: grant::Grants) -> Gate {
-        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default() }
+        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default(), allow: Default::default() }
     }
 
     /// Tell the Gate where the doers work, so that a read of another project's state is told from a read of their own.
@@ -277,10 +279,19 @@ impl Gate {
                 {
                     scopes.push(grant::Scope::Program);
                 }
+                // a line that reaches another machine, or sets its variables from one command first: the task's lines like it, read by code
+                if self.allow_on() && matches!(verdict, Verdict::Ask { .. } | Verdict::Allow { .. }) && grant::Allow::draft(&told, grant::Level::Run).is_ok() {
+                    scopes.push(grant::Scope::Allow);
+                }
             }
             _ => {}
         }
         scopes
+    }
+
+    /// The `Allow` grant the approval of `action` would give, when it is offered: what the card says of it.
+    pub fn allow_draft(&self, action: &Action) -> Option<grant::Allow> {
+        grant::Allow::draft(&self.told(action), grant::Level::Run).ok()
     }
 
     fn keep_made(&self, told: &Action) {
@@ -411,6 +422,15 @@ impl Gate {
 
     pub fn inside_on(&self) -> bool {
         self.inside.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Turn `approval.allow` on or off (the settings say).
+    pub fn set_allow(&self, on: bool) {
+        self.allow.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn allow_on(&self) -> bool {
+        self.allow.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// What `approval.inside` makes of `action` ([`inside::read`], with every rule that applied to it): `None` while the switch is off.

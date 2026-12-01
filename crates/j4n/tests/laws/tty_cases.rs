@@ -1622,7 +1622,7 @@ fn a_row_of_the_look_page_changes_with_its_own_key() {
     let mut t = Tty::start(&d);
     t.until_screen("the first frame", |s| s.contains("Chat") && s.contains("⌥1–9 tabs"));
     t.send(b"\x1b[18~");
-    t.until_screen("the Features page, the first of Settings", |s| s.contains("packs.full"));
+    t.until_screen("the Features page, the first of Settings", |s| s.contains("tabs.all"));
     t.send(RIGHT);
     t.until_screen("the Look page", |s| s.contains("theme.corners") && s.contains("round"));
     t.send(b"n");

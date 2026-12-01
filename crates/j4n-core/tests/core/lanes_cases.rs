@@ -531,3 +531,92 @@ fn a_secret_in_a_report_does_not_reach_the_doers_text() {
     assert!(told.contains("found it in fetch()") && !told.contains(&key), "{told}");
 }
 
+
+// ---- the lane written as words ----
+
+mod words {
+    use j4n_core::front::lanewords::{Catalog, Doer, Now, compile, is_words};
+
+    fn cat() -> Catalog {
+        let d = |id: &str, work: bool, models: &[&str]| Doer { id: id.into(), work, models: models.iter().map(|m| m.to_string()).collect() };
+        Catalog { doers: vec![d("claude", true, &["haiku", "sonnet", "opus"]), d("pi", true, &[]), d("codex", true, &["gpt-5.1-mini", "gpt-5.1-nano"]), d("test", false, &[])] }
+    }
+
+    fn single() -> Now {
+        Now { lanes: "single".into(), ..Now::default() }
+    }
+
+    fn no(text: &str, now: &Now) -> String {
+        compile(text, &cat(), now).expect_err(text)
+    }
+
+    #[test]
+    fn the_mode_the_doer_and_the_model_compile_into_the_rows_they_change() {
+        let c = compile("orchestrate on claude sonnet", &cat(), &single()).unwrap();
+        assert_eq!(c.changes, vec![("lanes", "orchestrate".into()), ("lane.doer", "claude".into()), ("lane.model", "sonnet".into())]);
+        assert!(c.notes.is_empty());
+        // a model is stored as typed once it is found among the doer's
+        let c = compile("auto on codex gpt 5.1 mini", &cat(), &single()).unwrap();
+        assert_eq!(c.to("lane.model"), Some("gpt 5.1 mini"));
+        // only what changes is written
+        let now = Now { lanes: "orchestrate".into(), doer: "claude".into(), model: "haiku".into(), account: String::new() };
+        assert_eq!(compile("orchestrate on claude sonnet", &cat(), &now).unwrap().changes, vec![("lane.model", "sonnet".into())]);
+    }
+
+    #[test]
+    fn the_words_say_the_whole_lane_so_a_doer_named_alone_runs_on_its_default_and_a_new_doer_drops_the_account() {
+        let now = Now { lanes: "single".into(), doer: "claude".into(), model: "sonnet".into(), account: "work".into() };
+        let c = compile("single on pi", &cat(), &now).unwrap();
+        assert_eq!(c.changes, vec![("lane.doer", "pi".into()), ("lane.model", String::new()), ("lane.account", String::new())]);
+        assert!(c.notes.iter().any(|n| n.contains("lane.account work was claude's")), "{:?}", c.notes);
+        // the same doer keeps its account
+        let c = compile("auto on claude sonnet", &cat(), &now).unwrap();
+        assert_eq!(c.changes, vec![("lanes", "auto".into())]);
+        // a mode with no `on` is the election's doer on its default
+        let c = compile("orchestrate ", &cat(), &Now { account: String::new(), ..now }).unwrap();
+        assert_eq!(c.changes, vec![("lanes", "orchestrate".into()), ("lane.doer", String::new()), ("lane.model", String::new())]);
+    }
+
+    #[test]
+    fn a_doer_with_no_list_takes_the_model_unchecked_and_says_so() {
+        let c = compile("orchestrate on pi deepseek", &cat(), &single()).unwrap();
+        assert_eq!(c.to("lane.model"), Some("deepseek"));
+        assert_eq!(c.notes, vec!["deepseek is not checked: pi keeps no list of its models yet".to_string()]);
+    }
+
+    #[test]
+    fn what_cannot_be_mapped_is_refused_with_the_reason() {
+        let s = single();
+        assert_eq!(no("orchestrate on claude sonet", &s), "`sonet` is not a model of claude: it has haiku, sonnet, opus");
+        assert!(no("orchestrate on claud sonnet", &s).starts_with("`claud` is not a doer J4n has: the doers for work are claude, pi, codex"));
+        assert_eq!(no("orchestrate on test", &s), "`test` is a doer, but not for work: the doers for work are claude, pi, codex");
+        assert!(no("fast please", &s).starts_with("`fast` is not a mode: the words start with one of single, auto, wide, orchestrate"));
+        assert_eq!(no("orchestrate claude sonnet", &s), "after `orchestrate` comes `on <doer> [model]`, not `claude sonnet`");
+        assert!(no("orchestrate on", &s).starts_with("`on` names no doer"));
+        assert!(no("auto on codex gpt", &s).starts_with("`gpt` names more than one model of codex"));
+        assert_eq!(no("single on", &s), no("single on", &s), "refusals are the same each time");
+        let now = Now { lanes: "orchestrate".into(), doer: "claude".into(), model: "sonnet".into(), account: String::new() };
+        assert_eq!(no("orchestrate on claude sonnet", &now), "the lane is that already: nothing changes");
+    }
+
+    #[test]
+    fn a_when_part_is_refused_as_not_built_and_a_kind_the_read_does_not_give_is_named_first() {
+        let s = single();
+        assert!(no("orchestrate on claude sonnet; pi when answer", &s).starts_with("`when` is not built: the read has no closed answer"));
+        assert!(no("orchestrate on claude sonnet;pi when one", &s).starts_with("`when` is not built"));
+        assert_eq!(no("orchestrate on claude sonnet; pi when simple", &s), "`simple` is not a kind the read gives: it gives answer, one, split");
+        assert_eq!(no("orchestrate on claude sonnet; pi", &s), "`pi`: a part after `;` is `<doer> [model] when <kind>`");
+        // a `when` with no `;` is refused the same way, never taken for a model's words
+        assert!(no("orchestrate on pi when answer", &s).starts_with("`when` is not built"));
+        assert!(no("orchestrate on claude sonnet when simple", &s).starts_with("`simple` is not a kind the read gives"));
+        assert_eq!(no("orchestrate on claude sonnet; pi when", &s), "`when` names no kind: the read gives answer, one, split");
+        // an empty part after `;` is no part
+        assert!(compile("orchestrate on claude sonnet;", &cat(), &s).is_ok());
+    }
+
+    #[test]
+    fn one_mode_word_is_not_words_and_more_than_one_or_a_semicolon_is() {
+        assert!(!is_words("auto") && !is_words(" orchestrate "));
+        assert!(is_words("auto on claude") && is_words("orchestrate;") && is_words("orchestrate on claude sonnet; pi when simple"));
+    }
+}

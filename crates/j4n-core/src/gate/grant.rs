@@ -2,7 +2,7 @@
 //! *this session* and *always here*; the last three only for a line that is plain enough that the operator saw all of it.
 //!
 //! - A grant is the operator's word for one action: the same verb on exactly the same target (a shell line, a path, a host).
-//!   There is no pattern: what the operator saw is what is allowed, never more. A shell line is covered only while it is
+//!   What the operator saw is what is allowed, never more, but for `Allow` below, which code matches. A shell line is covered only while it is
 //!   still one plain command, so a grant for `make build` never covers `make build; rm -rf ~`.
 //! - `Once` is used up by the first thing it covers; `Task` ends with its task; `Session` is the process's (a grant of another
 //!   session does not cover); `Here` is a `gate` row in the operator's own file for this project,
@@ -16,9 +16,14 @@
 //!   file inside the project allows the writes below its folder) and `Program` (a shell line of a program that was allowed in this
 //!   session, in this folder, allows the lines of that program here: [`program_of`] says which lines). Neither is ever read by
 //!   [`Covers`], so a rule that asks or blocks is not overridden; [`Grants::reaches`] answers only where no rule had a say.
+//! - One grant widens a yes by *which lines* and answers what a rule asks: `Allow`, for this task only, offered on the approval of a shell line
+//!   that reaches another machine (`ssh`) or sets its variables from one command first (`eval "$(CMD)" && …`). It names that head, the hosts and
+//!   the programs of the line, and covers a later line of the task only when code reads it as the same kind of line ([`Allow::covers`]): never
+//!   what a rule blocks, nor a task that read untrusted content, a delete, a wipe, a secret, a write outside, another host or head. What the line
+//!   runs on the granted host is not read whole (a remote script of Python is not), so the card says the doer may run any code there.
 //! - [`Grants`] is a fold (`grants`) of the events `grant`, `grant.used`, `grant.revoked` and the end of a task.
 
-use super::danger::danger;
+use super::danger::{Danger, Remote, danger, danger_scoped, eval_head};
 use super::{Action, Covers, Verb, Verdict};
 use crate::change::{Actor, Where, digest};
 use crate::fold::Fold;
@@ -47,6 +52,8 @@ pub enum Scope {
     Folder,
     /// The program of a shell line, in this folder, for this session.
     Program,
+    /// The lines of this task that are read as the one approved: its head, its hosts, its programs ([`Allow`]).
+    Allow,
 }
 
 impl Scope {
@@ -58,8 +65,153 @@ impl Scope {
             Scope::Here => "here",
             Scope::Folder => "folder",
             Scope::Program => "program",
+            Scope::Allow => "allow",
         }
     }
+}
+
+/// How much of what runs on a granted host an `Allow` grant takes: `run` any code (what J4n cannot read too), `look` only a remote script that J4n
+/// reads and that only reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    #[default]
+    Run,
+    Look,
+}
+
+/// What an `Allow` grant holds, drafted by code from the line the operator approved ([`Allow::draft`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Allow {
+    /// The exact `eval "$(CMD)"` the line starts with, if it does.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The machines the line reaches: literal names, or a `$VAR` the head sets.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub level: Level,
+    /// The programs the line runs on this machine.
+    #[serde(default)]
+    pub programs: Vec<String>,
+}
+
+/// What a remote script must never do under an `Allow` grant, at either level: these are asked about every time.
+const FLOOR: [&str; 13] = ["delete", "wipe", "secret", "handed", "elevate", "discard", "push", "kill", "power", "disk", "prune", "install", "uninstall"];
+
+impl Allow {
+    /// The grant for `action` (as the Gate tells it): a shell line of a task, whose head (if any) [`eval_head`] reads, that reaches another machine
+    /// or has a head, and that this grant would cover itself; or why not.
+    pub fn draft(action: &Action, level: Level) -> Result<Allow, String> {
+        if action.verb != Verb::Shell || action.task.is_none() {
+            return Err("only a shell line of a task is allowed for the task".into());
+        }
+        let (head, d) = Allow::read(action).ok_or("a line J4n cannot read is asked about every time")?;
+        if head.is_none() && d.remote_hosts.is_empty() {
+            return Err("only a line that reaches another machine, or starts with `eval \"$(…)\"`, is allowed for the task".into());
+        }
+        // what it allows here is `ssh` and the readers: a copy's options and another program are never read, so they are asked about every time
+        let readers = super::danger::read_programs();
+        if let Some(p) = d.programs.iter().find(|p| p.as_str() != "ssh" && !readers.contains(&p.as_str())) {
+            return Err(format!("`{p}` on the line is asked about every time"));
+        }
+        let a = Allow { head: head.map(str::to_string), hosts: d.remote_hosts.clone(), level, programs: d.programs.clone() };
+        a.why_not(action).map_or(Ok(a), Err)
+    }
+
+    /// The head of the line, and what the rest of it is (the whole line when it has no head); `None` for a line whose rest cannot be read.
+    fn read(action: &Action) -> Option<(Option<&str>, Danger)> {
+        let scope = scope_of(action);
+        let (head, rest) = match eval_head(&action.target, &scope) {
+            Some((head, _, rest)) => (Some(head), rest),
+            None => (None, action.target.as_str()),
+        };
+        let d = danger_scoped(rest, &scope);
+        (!d.classes.iter().any(|c| c == "unknown")).then_some((head, d))
+    }
+
+    /// Why this grant does not cover `action` (as the Gate tells it), in words; `None` when it does.
+    pub fn why_not(&self, action: &Action) -> Option<String> {
+        if action.verb != Verb::Shell {
+            return Some("only a shell line".into());
+        }
+        if let Some(from) = &action.taint {
+            return Some(format!("the task read content from {from}"));
+        }
+        if action.read_only != super::ReadOnly::No {
+            return Some("the task only reads".into());
+        }
+        let Some((head, d)) = Allow::read(action) else { return Some("the line cannot be read".into()) };
+        if head.is_some() && head != self.head.as_deref() {
+            return Some("another head".into());
+        }
+        // a line of the kind approved: it reaches a granted machine, or it has the granted head
+        if head.is_none() && d.remote_hosts.is_empty() {
+            return Some("a line that reaches no other machine and has no head".into());
+        }
+        if let Some(c) = d.classes.iter().find(|c| !matches!(c.as_str(), "safe" | "write")) {
+            return Some(format!("a `{c}` line"));
+        }
+        let whole = danger_scoped(&action.target, &scope_of(action));
+        if d.files {
+            return Some("it writes a file on this machine".into());
+        }
+        if d.outside || whole.outside {
+            return Some("it writes outside the project".into());
+        }
+        if d.remote == Remote::Cannot || whole.remote == Remote::Cannot {
+            return Some("what the remote side prints goes where J4n cannot redact it".into());
+        }
+        if d.remote_odd {
+            return Some("it reaches a machine J4n cannot name".into());
+        }
+        if let Some(c) = d.remote_classes.iter().find(|c| FLOOR.contains(&c.as_str())) {
+            return Some(format!("the remote side would {c}"));
+        }
+        if self.level == Level::Look && !d.remote_classes.iter().all(|c| matches!(c.as_str(), "safe" | "read")) {
+            return Some("the remote side does more than read".into());
+        }
+        for h in &d.remote_hosts {
+            let bound = h.strip_prefix('$').is_none_or(|v| head.is_some() && !sets(v, d.programs.as_slice(), &action.target));
+            if !self.hosts.contains(h) || !bound {
+                return Some(format!("another host ({h})"));
+            }
+        }
+        // a reader in a form that runs a command or writes (`awk` with `system`, `rg --pre`, `find -exec`) is code on this machine, not a reader
+        if let Some(p) = d.bent.first() {
+            return Some(format!("`{p}` in a form that does more than read"));
+        }
+        // the programs of the line approved, and the readers (`sleep`, `tail`, `sed -n` …) whose class the line's already says
+        let readers = super::danger::read_programs();
+        if let Some(p) = d.programs.iter().find(|p| !self.programs.contains(p) && !readers.contains(&p.as_str())) {
+            return Some(format!("another program ({p})"));
+        }
+        None
+    }
+
+    /// The card's words for this grant: what the task may do, in plain words.
+    pub fn says(&self) -> String {
+        let on = if self.hosts.is_empty() { "this machine".to_string() } else { self.hosts.join(", ") };
+        let via = self.head.as_deref().and_then(|h| h.strip_prefix("eval \"$(")).and_then(|h| h.strip_suffix(")\"")).map(|c| format!(" (after `{}`)", crate::text::clip(c, 40))).unwrap_or_default();
+        let what = match self.level {
+            Level::Run => format!("any code on {on} for this task, even code J4n cannot read"),
+            Level::Look => format!("reads on {on} for this task, as J4n reads them"),
+        };
+        format!("yes · {what}{via}; deletes, secrets, other hosts and writes outside still ask")
+    }
+}
+
+/// The line, as the matcher is told where the task may change things.
+fn scope_of(action: &Action) -> super::danger::Scope {
+    super::danger::Scope { site: action.site.clone(), tmp: action.tmp.clone(), access: action.access.clone(), own: action.own.clone(), state: action.state.clone() }
+}
+
+/// The line may give `var` another value after its head: an assignment, `export`, `read`, a `for` loop or `unset` of it, or a program that can set it.
+fn sets(var: &str, programs: &[String], line: &str) -> bool {
+    let words: Vec<&str> = line.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '\'' | '"')).collect();
+    words.iter().any(|w| w.starts_with(&format!("{var}=")) || w.starts_with(&format!("{var}+=")))
+        || words.windows(2).any(|p| matches!(p[0], "for" | "read" | "unset" | "export" | "declare" | "typeset" | "local" | "readonly" | "-r" | "-p" | "-a") && p[1] == var)
+        || programs.iter().any(|p| matches!(p.as_str(), "source" | "." | "eval" | "read" | "export" | "declare" | "typeset" | "local" | "readonly" | "mapfile" | "readarray" | "printf"))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,6 +230,9 @@ pub struct Grant {
     /// For a `Program` grant: the folder the lines run in.
     #[serde(default)]
     pub site: Option<String>,
+    /// For an `Allow` grant: what it covers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Allow>,
 }
 
 fn plain(t: &str) -> Result<(), String> {
@@ -208,22 +363,30 @@ impl Grants {
         if *by != Actor::Operator {
             return Err("only the operator gives a grant".into());
         }
-        // a program is judged by [`program_of`], which lets an interpreter through that [`grantable`] refuses
-        if !matches!(scope, Scope::Once | Scope::Program) {
+        // a program is judged by [`program_of`], which lets an interpreter through that [`grantable`] refuses; a task's lines by [`Allow::draft`]
+        if !matches!(scope, Scope::Once | Scope::Program | Scope::Allow) {
             grantable(action)?;
         }
         let task = action.task.clone();
+        let allow = if scope == Scope::Allow { Some(Allow::draft(action, Level::Run)?) } else { None };
         // a `Folder` or a `Program` grant is for a place, so what it names is not the line the operator saw but the folder or the program
         let (verb, target, site) = match scope {
             Scope::Folder if action.verb == Verb::Write => (Verb::Write, folder_of(&action.target).ok_or("this file has no folder to be allowed")?.to_string(), None),
             Scope::Folder => return Err("only a write has a folder".into()),
             Scope::Program => (Verb::Shell, program_of(action)?, action.site.clone()),
+            // what it names is the head, or the hosts: the lines it covers are many
+            Scope::Allow => (Verb::Shell, allow.as_ref().map(|a| a.head.clone().unwrap_or_else(|| format!("ssh {}", a.hosts.join(" ")))).unwrap_or_default(), None),
             _ => (action.verb, action.target.clone(), None),
         };
-        let id = format!("g{}", &digest(&format!("{}|{}|{}|{:?}|{}{}", scope.word(), verb.word(), target, task, self.session, site.as_ref().map(|s| format!("|{s}")).unwrap_or_default()))[..10]);
+        // two `allow` grants of one task with one head differ by what they cover
+        let what = allow.as_ref().map(|a| format!("|{}|{}", a.hosts.join(","), a.programs.join(","))).unwrap_or_default();
+        let id = format!("g{}", &digest(&format!("{}|{}|{}|{:?}|{}{}{what}", scope.word(), verb.word(), target, task, self.session, site.as_ref().map(|s| format!("|{s}")).unwrap_or_default()))[..10]);
         let mut data = json!({ "id": id, "scope": scope, "verb": verb, "target": target, "task": task, "session": self.session });
         if let (Some(site), Some(into)) = (site, data.as_object_mut()) {
             into.insert("site".into(), json!(site));
+        }
+        if let (Some(allow), Some(into)) = (allow, data.as_object_mut()) {
+            into.insert("allow".into(), json!(allow));
         }
         let mut n = New::of("grant", Actor::Operator, data);
         n.task = task;
@@ -256,8 +419,8 @@ impl Grants {
                 Scope::Task => g.task.is_some() && g.task.as_deref() == task,
                 Scope::Session => g.session == self.session,
                 Scope::Here => true,
-                // inside the project already: no more reach than the project has
-                Scope::Folder | Scope::Program => false,
+                // inside the project already: no more reach than the project has; a task's lines reach no folder
+                Scope::Folder | Scope::Program | Scope::Allow => false,
             })
             .map(|g| g.target.clone())
             .collect()
@@ -266,6 +429,10 @@ impl Grants {
 
 impl Covers for Grants {
     fn covers(&self, action: &Action) -> Option<String> {
+        // a task's lines: read by code, never by being the same text, so before the test of a plain line
+        if let Some(id) = self.allowed(action) {
+            return Some(id);
+        }
         if !matches!(action.verb, Verb::Shell | Verb::Net | Verb::Read | Verb::Spawn | Verb::Connect) || grantable(action).is_err() {
             return None;
         }
@@ -280,10 +447,22 @@ impl Covers for Grants {
                         Scope::Once => true,
                         Scope::Task => g.task.is_some() && g.task == action.task,
                         Scope::Session => g.session == self.session,
-                        Scope::Here | Scope::Folder | Scope::Program => false,
+                        Scope::Here | Scope::Folder | Scope::Program | Scope::Allow => false,
                     }
             })
             .map(|g| g.id.clone())
+    }
+}
+
+impl Grants {
+    /// The id of an `Allow` grant of `action`'s task that covers it. A line of a task that holds none costs no read.
+    fn allowed(&self, action: &Action) -> Option<String> {
+        if action.verb != Verb::Shell {
+            return None;
+        }
+        let task = action.task.as_ref()?;
+        let held: Vec<(String, Allow)> = self.lock().grants.values().filter(|g| g.scope == Scope::Allow && !g.used && g.task.as_ref() == Some(task)).filter_map(|g| g.allow.clone().map(|a| (g.id.clone(), a))).collect();
+        held.into_iter().find(|(_, a)| a.why_not(action).is_none()).map(|(id, _)| id)
     }
 }
 
@@ -305,7 +484,7 @@ impl Grants {
                     Scope::Once => g.target == action.target,
                     Scope::Task => g.task.is_some() && g.task == action.task && below(&g.target, &action.target),
                     Scope::Session | Scope::Folder => g.session == self.session && below(&g.target, &action.target),
-                    Scope::Here | Scope::Program => false,
+                    Scope::Here | Scope::Program | Scope::Allow => false,
                 })
                 .map(|g| g.id.clone()),
             Verb::Shell => {
@@ -327,7 +506,7 @@ impl Fold for Grants {
     }
 
     fn version(&self) -> u64 {
-        1
+        2
     }
 
     fn wants(&self, kind: &str) -> bool {
@@ -341,7 +520,12 @@ impl Fold for Grants {
                 let Ok(scope) = serde_json::from_value::<Scope>(ev.data.get("scope").cloned().unwrap_or_default()) else { return };
                 let Ok(verb) = serde_json::from_value::<Verb>(ev.data.get("verb").cloned().unwrap_or_default()) else { return };
                 let (Some(id), Some(target)) = (text(ev, "id"), text(ev, "target")) else { return };
-                let g = Grant { id: id.clone(), scope, verb, target, task: text(ev, "task"), session: text(ev, "session").unwrap_or_default(), at_ms: ev.at_ms, used: false, site: text(ev, "site") };
+                let allow = ev.data.get("allow").and_then(|a| serde_json::from_value::<Allow>(a.clone()).ok());
+                // a task's lines are for a task, and say what they cover
+                if scope == Scope::Allow && (allow.is_none() || text(ev, "task").is_none()) {
+                    return;
+                }
+                let g = Grant { id: id.clone(), scope, verb, target, task: text(ev, "task"), session: text(ev, "session").unwrap_or_default(), at_ms: ev.at_ms, used: false, site: text(ev, "site"), allow };
                 inner.grants.insert(id, g);
             }
             "grant.used" => {
@@ -356,7 +540,7 @@ impl Fold for Grants {
             }
             "task.settled" | "task.stopped" => {
                 if let Some(t) = &ev.task {
-                    inner.grants.retain(|_, g| !(g.scope == Scope::Task && g.task.as_ref() == Some(t)));
+                    inner.grants.retain(|_, g| !(matches!(g.scope, Scope::Task | Scope::Allow) && g.task.as_ref() == Some(t)));
                 }
             }
             _ => {}
@@ -424,6 +608,7 @@ pub fn says(scope: Scope) -> &'static str {
         Scope::Here => "always here",
         Scope::Folder => "this folder, this session",
         Scope::Program => "this program here, this session",
+        Scope::Allow => "this task",
     }
 }
 

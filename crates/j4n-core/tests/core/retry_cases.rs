@@ -124,6 +124,27 @@ fn an_escalation_is_a_new_task_on_another_doer_and_with_no_other_doer_it_is_a_st
     assert!(f.notes().iter().any(|n| n.starts_with("retry: stop — no doer other than a")), "{:?}", f.notes());
 }
 
+/// A turn J4n starts by itself is not the operator's line: the help card went with the line that failed, not with the doer it is handed to.
+#[test]
+fn an_escalation_is_given_no_help_card() {
+    let mut s = screen(true, 1.0);
+    s.set = Settings::from_pairs([("retry.auto", Set::Bool(true)), ("retry.max", Set::Num(1.0)), ("brief.help", Set::Bool(true))]).tree();
+    let briefed = |id: &str, turns: Vec<Vec<Beat>>| Scripted::with_caps(id, j4n_core::doer::Caps { live: true, resume: true, brief: true, ..Default::default() }, turns);
+    let a = briefed("a", vec![vec![Beat::Session("a-s".into()), Beat::Fail(HICCUP.into())]]);
+    let b = briefed("b", vec![vec![Beat::Session("b-s".into()), say("done"), end("done")]; 2]);
+    let f = fx_trusting_on(vec![a, b], Some("retry=escalate"), s, |c| c.doer = Some("a".into()));
+    let first = match f.say("summarise the docs folder") {
+        j4n_core::front::Said::Started { task } => f.rig.finished(&task),
+        other => panic!("{other:?}"),
+    };
+    step(&f);
+    let text = |r: &Row| r.spec.input.get("brief").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+    assert!(text(&first).contains("## j4n"), "the operator's line has it: {}", text(&first));
+    let moved = others(&f, &first.id);
+    assert_eq!(moved.len(), 1, "{}", f.rig.dump());
+    assert!(!text(&moved[0]).contains("## j4n"), "{}", text(&moved[0]));
+}
+
 #[test]
 fn a_stop_and_a_permanent_failure_are_not_retried() {
     let (f, first) = failed_turn(vec![fails("a", &[HICCUP])], "retry=stop", true, 1.0);

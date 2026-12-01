@@ -9,6 +9,7 @@ default = false
 
 [[setting]]
 id = "watch.hot_min"
+requires = ["watch.upstream"]
 doc = "Minutes between two looks at the sources of the hot tier (a tool a running task drives)."
 ty = "int"
 default = 30
@@ -17,6 +18,7 @@ max = 1440
 
 [[setting]]
 id = "watch.warm_min"
+requires = ["watch.upstream"]
 doc = "Minutes between two looks at the sources of the warm tier."
 ty = "int"
 default = 240
@@ -25,6 +27,7 @@ max = 10080
 
 [[setting]]
 id = "watch.cold_min"
+requires = ["watch.upstream"]
 doc = "Minutes between two looks at the sources of the cold tier."
 ty = "int"
 default = 1440

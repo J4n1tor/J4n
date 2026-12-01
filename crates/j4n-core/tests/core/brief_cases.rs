@@ -119,3 +119,22 @@ fn the_lines_a_new_session_carries_are_never_cut_whatever_the_window() {
     // a window too small for even that cuts nothing more
     assert_eq!(brief.render(10).sections, ["contract", "carry"]);
 }
+
+#[test]
+fn the_project_notes_stand_after_the_card_and_go_before_it_when_the_window_is_short() {
+    let brief = Brief::new().with("guide", DataClass::Project, &"g ".repeat(300)).with("contract", DataClass::Public, WORK).with("project", DataClass::Project, "p");
+    let r = brief.render(2000);
+    assert_eq!(r.sections, ["contract", "project", "guide"]);
+    let short = brief.render(tokens(WORK) + 20);
+    assert_eq!(short.cut, ["guide"], "the notes are cut before the card");
+}
+
+#[test]
+fn the_help_card_stands_last_and_is_cut_first_when_the_window_is_short() {
+    let brief = Brief::new().with("j4n", DataClass::Public, &"j ".repeat(100)).with("contract", DataClass::Public, WORK).with("project", DataClass::Project, "p").with("guide", DataClass::Project, "g");
+    let r = brief.render(2000);
+    assert_eq!(r.sections, ["contract", "project", "guide", "j4n"]);
+    let short = brief.render(tokens(WORK) + 30);
+    assert_eq!(short.cut.first(), Some(&"j4n"), "the card goes before the project's own sections: {short:?}");
+    assert!(short.sections.contains(&"project"), "{short:?}");
+}

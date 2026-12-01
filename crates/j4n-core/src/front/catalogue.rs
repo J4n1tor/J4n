@@ -155,3 +155,55 @@ impl Front {
         rows(&self.screen().packs, &roster, &self.catalogue_of(&roster), self.0.cfg().orchestrate.look)
     }
 }
+
+/// What the help card says before the words: where the doer runs, and that the words are for a question about J4n itself.
+pub const HELP_HEAD: &str = "You run inside J4n, which runs coding agents for the operator in chats. These are J4n's own commands, typed in J4n's chat; name one only when the operator asks how to do something in J4n itself (`:help <words>` there says what it does):";
+
+/// The most tokens the help card takes; the list is cut at a word past it.
+pub const HELP_CAP: usize = 200;
+
+/// One command as `:help` lists it: its first word, what it does, and the text a search of it reads (its words, id and doc, lowercase).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Help {
+    pub word: String,
+    pub doc: String,
+    seen: String,
+}
+
+impl Front {
+    /// Every command of the packs that are on that says what it does: the core's phrases, then the packs' commands, each first word once.
+    pub fn help_rows(&self) -> Vec<Help> {
+        let screen = self.screen();
+        let phrases = self.0.phrases.docs().iter().map(|(w, d)| Help { word: w.clone(), doc: d.clone(), seen: format!("{w} {d}").to_lowercase() });
+        let commands = screen.commands.all().iter().filter(|c| !c.doc.trim().is_empty() && !c.words.is_empty()).map(|c| Help { word: c.words[0].clone(), doc: c.doc.clone(), seen: format!("{} {} {}", c.id, c.words.join(" "), c.doc).to_lowercase() });
+        let mut out: Vec<Help> = Vec::new();
+        for h in phrases.chain(commands) {
+            if !out.iter().any(|o| o.word == h.word) {
+                out.push(h);
+            }
+        }
+        out
+    }
+
+    /// `:help <words>`: the rows that hold every word, those whose own word is one of them first; all of them for no words.
+    pub fn help_find(&self, words: &str) -> Vec<Help> {
+        let said = crate::brief::said(words);
+        let mut found: Vec<Help> = self.help_rows().into_iter().filter(|h| said.iter().all(|w| h.seen.contains(w.as_str()))).collect();
+        found.sort_by_key(|h| !said.iter().any(|w| h.word.trim_start_matches([':', '/']).eq_ignore_ascii_case(w)));
+        found
+    }
+
+    /// The help card a doer is given on the first line of a session: [`HELP_HEAD`], then the first word of each command of the packs that are
+    /// on, words only (no doc and no setting's value), within [`HELP_CAP`] tokens.
+    pub fn help_card(&self) -> String {
+        let mut card = HELP_HEAD.to_string();
+        for h in self.help_rows() {
+            if crate::brief::tokens(&format!("{card} {}", h.word)) > HELP_CAP {
+                break;
+            }
+            card.push(' ');
+            card.push_str(&h.word);
+        }
+        card
+    }
+}

@@ -11,8 +11,12 @@ use j4n_core::gate::grant::here_dir;
 use j4n_core::task::Mode;
 use std::fs;
 
+fn opts() -> Opts {
+    Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false }
+}
+
 fn open(d: &Dirs) -> World {
-    let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
+    let opts = opts();
     let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
@@ -203,6 +207,90 @@ fn turning_the_word_orchestrate_on_or_off_marks_mains_thread_fresh_and_the_next_
     op.type_line(":undo");
     wait("the undo of the word was not a new start", &|| fresh(&world) == 4);
     assert_eq!(world.front.lanes_now(), Switch::Auto, "back to what it was");
+    drop(op);
+    world.close();
+}
+
+fn lane_file(d: &Dirs) -> String {
+    fs::read_to_string(here_dir(&d.j4n_home(), &d.project()).join("lane.toml")).unwrap_or_default()
+}
+
+fn count(w: &World, kind: &str) -> usize {
+    w.front.log().read(0).filter(|e| e.kind == kind).count()
+}
+
+#[test]
+fn the_lane_said_as_words_is_one_edit_of_every_row_it_names_and_one_undo_takes_it_all_back() {
+    let d = Dirs::bare("lanes-words");
+    let world = open(&d);
+    let mut op = Operator::sit(&world);
+    op.type_line(":lanes orchestrate on claude sonnet");
+    op.until("said back", |s| s.contains("lanes is orchestrate") && s.contains("the main lane's doer is claude") && s.contains("its model sonnet"));
+    assert_eq!(world.front.lanes_now(), Switch::Orchestrate);
+    assert!(held(&d).contains("value = \"orchestrate\""), "{}", held(&d));
+    let lane = lane_file(&d);
+    assert!(lane.contains("id = \"lane.doer\"") && lane.contains("value = \"claude\"") && lane.contains("value = \"sonnet\""), "{lane}");
+    let edits: Vec<_> = world.front.log().read(0).filter(|e| e.kind == "edit.applied").collect();
+    assert_eq!(edits.len(), 1, "one edit");
+    let what = edits[0].data["what"].to_string();
+    for row in ["lanes", "lane.doer", "lane.model"] {
+        assert!(what.contains(&format!("setting {row}\"")), "{row} in {what}");
+    }
+    assert_eq!(edits[0].data["changes"].as_array().map(Vec::len), Some(3), "{}", edits[0].data);
+    assert_eq!((count(&world, "thread.fresh"), count(&world, "lanes.set")), (1, 1), "the word changed once");
+    op.type_line(":undo");
+    op.until("taken back", |s| s.contains("took back 3 change"));
+    assert_eq!(world.front.lanes_now(), Switch::Single);
+    assert!(!held(&d).contains("orchestrate") && !lane_file(&d).contains("claude") && !lane_file(&d).contains("sonnet"), "{} {}", held(&d), lane_file(&d));
+    assert_eq!(world.front.cfg().main.doer, None, "the doer is the election's again");
+    drop(op);
+    world.close();
+}
+
+#[test]
+fn words_that_cannot_be_mapped_are_refused_with_the_reason_and_nothing_is_written() {
+    let d = Dirs::bare("lanes-words-refused");
+    let world = open(&d);
+    // the command word from a shell, quoted: a refusal is exit 1 with the reason
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = j4n::lines::drive_word(&world, &opts(), ":lanes orchestrate on claude sonnet; pi when simple", &mut out, &mut err);
+    let err = String::from_utf8_lossy(&err);
+    assert!(status == 1 && err.contains("`simple` is not a kind the read gives"), "{status} {err}");
+    let mut op = Operator::sit(&world);
+    op.type_line(":lanes orchestrate on claude sonnet; pi when simple");
+    op.until("simple refused", |s| s.contains("simple is not a kind the read gives") && s.contains("answer, one, split"));
+    op.type_line(":lanes orchestrate on claude sonnet; pi when answer");
+    op.until("when refused", |s| s.contains("when is not built"));
+    op.type_line(":lanes orchestrate on claude sonet");
+    op.until("the model refused", |s| s.contains("sonet is not a model of claude") && s.contains("haiku, sonnet, opus"));
+    op.type_line(":lanes orchestrate on test");
+    op.until("not for work", |s| s.contains("test is a doer, but not for work"));
+    op.type_line(":lanes orchestrate claude sonnet");
+    op.until("the order refused", |s| s.contains("after orchestrate comes on <doer> [model]"));
+    assert_eq!(world.front.lanes_now(), Switch::Single);
+    assert_eq!((count(&world, "change.recorded"), count(&world, "edit.applied"), count(&world, "lanes.set")), (0, 0, 0), "nothing written");
+    assert!(held(&d).is_empty() && lane_file(&d).is_empty(), "{} {}", held(&d), lane_file(&d));
+    drop(op);
+    world.close();
+}
+
+#[test]
+fn a_doer_said_for_the_lane_while_main_is_bound_holds_for_the_next_binding_and_main_keeps_its_session() {
+    let d = Dirs::bare("lanes-words-bound");
+    let world = open(&d);
+    let mut op = Operator::sit(&world);
+    op.type_line("say hello");
+    let end = std::time::Instant::now() + crate::support::PATIENCE;
+    while world.front.binding("main").is_none() || !world.front.tasks().book().rows().iter().all(|r| r.state.is_terminal()) {
+        assert!(std::time::Instant::now() < end, "the first turn did not end");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let bound = world.front.binding("main").map(|b| b.doer);
+    op.type_line(":lanes single on claude");
+    op.until("said back", |s| s.contains("the main lane's doer is claude") && s.contains(":switch claude moves it"));
+    assert_eq!(world.front.binding("main").map(|b| b.doer), bound, "Main stays where it is");
+    assert_eq!((count(&world, "thread.fresh"), count(&world, "lanes.set")), (0, 0), "the word did not change");
+    assert!(lane_file(&d).contains("value = \"claude\""), "{}", lane_file(&d));
     drop(op);
     world.close();
 }

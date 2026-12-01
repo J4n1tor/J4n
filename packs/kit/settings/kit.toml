@@ -14,6 +14,7 @@ live = false
 
 [[setting]]
 id = "kit.judge"
+requires = ["kit.mode=on"]
 doc = "Whether code in the kit's kernel may send text to the decider Jev (`j4n.judge`, `choose`, `score`). `off` (the default) sends nothing: those calls raise an error that names this setting. `on` sends the text of the items it is asked about, after the leak check: a call with a line that looks like a secret is refused, whole. Set it per project, when its text may go to Jev. Needs kit.mode on. An unknown word is `off`."
 ty = "str"
 default = "off"

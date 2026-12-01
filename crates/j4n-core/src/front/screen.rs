@@ -220,6 +220,15 @@ impl Screen {
                     let doc = m.get("doc").cloned().unwrap_or_else(|| Value::text(""));
                     m.insert("brief".into(), doc);
                 }
+                // a setting whose links do not hold says why it has no say now, in the detail line the views already draw
+                let links = |k: &str| match m.get(k) {
+                    Some(Value::List(l)) => l.iter().filter_map(|v| if let Value::Str(s) = v { Some(s.clone()) } else { None }).collect(),
+                    _ => Vec::new(),
+                };
+                let get = |at: &str| Some(self.set.pointer(&format!("/{}", at.replace('.', "/")))).filter(|v| *v != Value::Missing);
+                if let Some(u) = crate::setting::unmet(&links("requires"), &links("only_when"), &get) {
+                    m.insert("says".into(), Value::text(u.say()));
+                }
                 // the marks' `auto` says what it comes to on this machine, and why
                 let auto = id == "theme.marks" && now == Value::text(super::fonts::AUTO);
                 m.insert("now".into(), if auto { Value::text(super::fonts::row_word(super::fonts::AUTO)) } else { now });

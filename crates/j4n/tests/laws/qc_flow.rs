@@ -282,6 +282,19 @@ fn the_check_of_the_project_runs_once_the_mark_reads_it_and_a_red_one_holds_the_
 }
 
 #[test]
+fn a_project_checked_by_deploying_gets_no_check_of_its_own_and_qc_fills_in_at_settle() {
+    let r = rig("qc-check-deploy", &[("check.after", "true"), ("check.mode", "\"deploy\""), ("qc.live", "\"off\"")], false, Some("[\"false\"]"));
+    said(&r.w, ":qc on");
+    until(&r.w, "the switch", || !events(&r.w, "qc.switch").is_empty());
+    said(&r.w, "write src/b.rs pub fn b() {}");
+    until(&r.w, "the check at settle", || !events(&r.w, "qc.run").is_empty());
+    let run = events(&r.w, "qc.run").remove(0);
+    assert_eq!(run["trigger"].as_str(), Some("settle"), "{run}");
+    assert_eq!(events(&r.w, "task.queued").iter().filter(|q| q["spec"]["doer"] == "check").count(), 0, "no check of the project's own is coming");
+    r.w.close();
+}
+
+#[test]
 fn a_dismissed_mark_is_labelled_and_lowers_its_pattern_and_is_not_shown_again() {
     let r = rig("qc-dismissed-mark-labelled", &[], false, None);
     said(&r.w, ":qc src/");

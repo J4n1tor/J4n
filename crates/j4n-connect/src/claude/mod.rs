@@ -60,6 +60,15 @@ pub enum Pick {
 }
 
 impl Pick {
+    /// Whether a task of `role` begins lean: under `lean` always, under `auto` for the roles of the row's `lean_for`, under `full` never.
+    pub fn lean(self, lean_for: &[String], role: Option<&str>) -> bool {
+        match self {
+            Pick::Full => false,
+            Pick::Lean => true,
+            Pick::Auto => role.is_some_and(|r| lean_for.iter().any(|l| l == r)),
+        }
+    }
+
     /// The setting's word; a word that is none is told, and `full` stands.
     pub fn parse(w: &str) -> Result<Pick, String> {
         match w {
@@ -180,12 +189,7 @@ impl Claude {
 
     /// The profile a task begins with: `lean` when the operator said so, or under `auto` when its role is one the row names.
     fn begins_with(&self, spec: &TaskSpec) -> profile::Which {
-        let lean = match self.cfg.pick {
-            Pick::Full => false,
-            Pick::Lean => true,
-            Pick::Auto => spec.role.as_ref().is_some_and(|r| self.cfg.lean_for.contains(r)),
-        };
-        if lean { profile::Which::Lean } else { profile::Which::Full }
+        if self.cfg.pick.lean(&self.cfg.lean_for, spec.role.as_deref()) { profile::Which::Lean } else { profile::Which::Full }
     }
 
     /// The profile a child is started with. A session is started with the one it begins with and keeps it: a line that carries on in a

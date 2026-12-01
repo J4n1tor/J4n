@@ -3,6 +3,7 @@
 //! a detector that cannot be shown to catch a violation is a wish.
 
 mod settings_override_cases;
+mod setting_links;
 mod j4n_basic;
 mod reference_docs;
 mod settings_api_cases;
@@ -59,6 +60,8 @@ mod log_only;
 mod screen_drive;
 mod nine_tabs;
 mod memory_flow;
+mod notes_flow;
+mod help_flow;
 mod models_cases;
 mod own_agent_cases;
 mod pack_author;

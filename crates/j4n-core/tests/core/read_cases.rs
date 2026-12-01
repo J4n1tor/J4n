@@ -123,6 +123,28 @@ fn a_line_typed_while_a_task_works_is_not_read_and_the_log_says_so() {
     f.rig.finished(&task);
 }
 
+#[test]
+fn a_line_typed_while_a_task_waits_says_whether_it_goes_with_the_answer() {
+    use crate::scripted::{Beat, Scripted, approval, choice, end};
+    // an approval keeps the line and gives it with the answer; a question of choice does not, and the skip row says only that it waits
+    for (ask, want) in [
+        (approval("a", "make build"), "a task waits on an approval: the line goes to it with the answer"),
+        (choice("c", "which one?", &[("a", true), ("b", false)]), "a task waits on an answer: the line is not sent"),
+    ] {
+        let asker = Scripted::new("claude", vec![vec![Beat::Session("s".into()), Beat::Ask(ask), Beat::Hold, end("done")]]);
+        let f = fx(vec![asker, chatty("cheap", &["{}"])], looking);
+        let j4n_core::front::Said::Started { task } = f.say("start the work") else { panic!("{}", f.rig.dump()) };
+        f.rig.until(&task, "waiting", |r| matches!(r.state, j4n_core::task::State::Waiting { .. }));
+        let before = looked(&f).len();
+        let _ = f.say("and also the second part");
+        let all = looked(&f);
+        assert_eq!(all.len(), before + 1, "the skipped line has its row: {}", f.rig.dump());
+        assert_eq!(all.last().unwrap()["skipped"], want);
+        let _ = f.rig.tasks.ctl(&task, j4n_core::task::Ctl::Abort, j4n_core::change::Actor::Operator);
+        f.rig.finished(&task);
+    }
+}
+
 /// What a line of the corpus is and what the scripted read says of it: the doer the line asks for (`""`: none), and the doer the line must end up on.
 fn corpus() -> Vec<(String, &'static str, &'static str)> {
     // each template is a line whose words would have fooled a word rule (a trigger word before a doer, a model name, a doer's name in prose) or that really asks for a doer

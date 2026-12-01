@@ -113,6 +113,7 @@ default = "light"
 
 [[setting]]
 id = "session.big"
+only_when = ["session.mode!=resume"]
 doc = "How many tokens a session holds before `session.mode auto` may end it: a session at or under this is resumed even when it is cold, since writing a small one to the cache again costs less than the carry-over's start."
 ty = "int"
 default = 40000
@@ -136,17 +137,16 @@ max = 100
 
 [[setting]]
 id = "packs.full"
-basic = true
-doc = "J4n full: on, every pack built in is loaded (the empty `test` pack is left out) and J4n is whole; off, the default, J4n basic loads the gate, the guard, the way to grow J4n and the connectors of the other CLI agents, plus the packs your folder already uses, and every other pack waits on Settings › Packs. A pack you turn on or off there wins over this switch. Read at the start."
-brief = "Load every pack built in (J4n full) in place of J4n basic."
+doc = "The switch for testing the whole of J4n, not a way to use it day to day. On (J4n full): every pack built in is loaded (the empty `test` pack is left out) and each pack's own switch for its feature is turned on, `lanes = auto` among them, so every part of J4n runs; the switches that send text or a line out of the project or act for you stay as you set them. Off, the default, J4n basic loads the gate, the guard, the way to grow J4n and the connectors of the other CLI agents, plus the packs your folder already uses, and every other pack waits on Settings › Packs. A pack you turn on or off there, or your own row for a switch, wins over this switch. Read at the start."
+brief = "Test the whole of J4n: load every pack built in and turn its features on."
 ty = "bool"
 default = false
 live = false
 
 [[setting]]
-basic = true
 id = "chats.on"
-doc = "On: every prompt can be a chat of its own: a chat is a thread with its own doer session (`c3`), a plan's branch is a chat under it (`c3.1`), and the first screen is the orchestrator, which has no doer and shows a pinned list of the chats and the rows of what it did with your lines. A line typed there goes to the chat it matches (a file it names, a subject it shares) and opens a new chat only when it matches none; Jev (the ask point `chats`) is asked only when code has no match, and you are asked only when more than one chat matches or the one that does is cooling or failed. `:new`, `:fresh`, `:clear`, `:chats`, `:top` act on chats, `⏎` goes into one, `esc` goes up. Off until it has been used: with it off the screen and the core are what they were, nothing is probed, asked or written. Read at the start."
+only_when = ["lanes!=orchestrate"]
+doc = "On: every prompt can be a chat of its own: a chat is a thread with its own doer session (`c3`), a plan's branch is a chat under it (`c3.1`), and the first screen is the orchestrator, which has no doer and shows a pinned list of the chats and the rows of what it did with your lines. A line typed there goes to the chat it matches (a file it names, a subject it shares) and opens a new chat only when it matches none; Jev (the ask point `chats`) is asked only when code has no match, and you are asked only when more than one chat matches or the one that does is cooling or failed. `:new`, `:fresh`, `:clear`, `:chats`, `:top` act on chats, `⏎` goes into one, `esc` goes up. Under `lanes = orchestrate` the chats act on a screen whatever this switch says; under any other word they act only with it on. Off until it has been used: with it off and another word than `orchestrate`, the screen and the core are what they were, nothing is probed, asked or written. Read at the start."
 brief = "Every line can become a chat of its own, with its own agent session."
 ty = "bool"
 default = false

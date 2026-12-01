@@ -110,6 +110,7 @@ default = ""
 
 [[setting]]
 id = "lane.account"
+requires = ["lane.doer"]
 doc = "The account the doer `lane.doer` runs as, one of its accounts (empty: its own sign-in). Agents › Setup sets it with the doer: ⏎ on `claude · claude-1`."
 ty = "str"
 default = ""

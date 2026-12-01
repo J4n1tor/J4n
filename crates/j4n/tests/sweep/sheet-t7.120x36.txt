@@ -7,16 +7,16 @@
 ├   approval.inside  auto   │                                                              │
 │   The Gate says yes by its│ ⏎        change    Change the row: a switch flips, words     │
 │   default auto · the whole│                    open their picker.                        │
-├ 󰔢 chats.on         off    │ space    flip      Flip the switch, or take the next of its  │ session.
-├ 󰔢 check.after      off    │                    words; at once, as your edit.             │
-├   cost.show        both   │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │lan, the list price, or bot…
-├   lane.doer        —      │                    Option as Meta or Alt.                    │ works).
-├   lane.model       —      │ ↑↓       move      The row above or below.                   │
-├   lanes            single │ u        undo      Take back your last change of the row     │ate.
-├ 󰔢 packs.full       off    │                    (:undo eN).                               │
-├ 󰔡 tabs.all         on     │ /        find      Find in the rows, as you type; ⏎ keeps    │ yet too.
-├   theme.marks      icons  │                    it, esc clears it.                        │or words.
-╰   theme.palette    jjj    │ ?        keys      All the keys of this page.                │
+├   check.mode       auto   │ space    flip      Flip the switch, or take the next of its  │t all.
+├   cost.show        both   │                    words; at once, as your edit.             │lan, the list price, or bot…
+├   lane.doer        —      │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │ works).
+├   lane.model       —      │                    Option as Meta or Alt.                    │
+├   lanes            single │ ↑↓       move      The row above or below.                   │ate.
+├ 󰔡 tabs.all         on     │ u        undo      Take back your last change of the row     │ yet too.
+├   theme.marks      icons  │                    (:undo eN).                               │or words.
+╰   theme.palette    jjj    │ /        find      Find in the rows, as you type; ⏎ keeps    │
+                            │                    it, esc clears it.                        │
+                            │ ?        keys      All the keys of this page.                │
                             │ ⌃g       state     Turn the bottom row over: the keys, or    │
                             │                    what the whole screen is doing (tasks,    │
                             │                    what waits for you, today's spend, a      │

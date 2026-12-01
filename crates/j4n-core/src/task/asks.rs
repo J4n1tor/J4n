@@ -183,6 +183,7 @@ impl crate::setting::Tune for Asks {
         self.probe_wait.store(wait.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
         if let Some(gate) = &self.gate {
             gate.set_inside(self.inside_allowed(settings));
+            gate.set_allow(settings.flag("approval.allow", true));
         }
     }
 }

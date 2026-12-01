@@ -14,6 +14,9 @@
 //! table knows it, one that goes on from what the doer said: any line after an answer that ended in a question, and any line that no Decider is sure stands alone
 //! (`read:goes_on`), which only the doer's own session can read (Jev is given the bare line). No word of a line decides this. `:ask <line>` sends a line to the chat's doer as it is,
 //! whatever it would weigh (it skips this, as it skips the phrase table).
+//!
+//! The project's notes for agents (the Brief section `guide`) never go to an `answer`, a `light` line, the look or an ask of a Decider: each
+//! sits on the line's path, and a light line's notes wait until `weigh` or the profile `auto` is measured on.
 
 use super::{Front, Said, named};
 use crate::ask::Opt;

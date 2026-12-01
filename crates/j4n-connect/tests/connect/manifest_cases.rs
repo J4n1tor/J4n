@@ -399,3 +399,27 @@ fn a_key_that_is_there_and_refused_says_why_and_one_that_is_nowhere_says_nothing
     let (list, _) = load(vec![rows(&row("/no/such/key/file"))]);
     assert_eq!(list.get("m").unwrap().read_key(&read), Err(None));
 }
+
+#[test]
+fn each_row_says_which_notes_its_program_reads_by_itself_and_a_lean_claude_reads_none() {
+    use j4n_connect::claude::Pick;
+    let (mut list, said) = load(vec![pack("base", "base-data"), pack("connect", "connect")]);
+    assert!(said.is_empty(), "{said:?}");
+    let reads = list.reads();
+    let claude = reads("claude", Some("work"));
+    assert_eq!(claude.files, ["CLAUDE.md|AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/*"]);
+    assert!(claude.imports);
+    assert_eq!(reads("pi", Some("work")).files, ["AGENTS.md|CLAUDE.md"]);
+    assert!(!reads("pi", None).imports);
+    assert_eq!(reads("codex", None).files, ["AGENTS.override.md|AGENTS.md"]);
+    assert_eq!(reads("gemini", None).files, ["GEMINI.md"]);
+    // a doer no row names (a model doer, the scripted one) reads nothing
+    assert!(reads("test", None).files.is_empty() && reads("own-model", None).files.is_empty());
+    // a chore under `auto`, or every task under `lean`, is a lean child: memory files off, so it reads none of them
+    list.set_profile(Pick::Auto);
+    let reads = list.reads();
+    assert!(reads("claude", Some("chore")).files.is_empty());
+    assert_eq!(reads("claude", Some("work")).files.len(), 4);
+    list.set_profile(Pick::Lean);
+    assert!(list.reads()("claude", Some("work")).files.is_empty());
+}

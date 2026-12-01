@@ -19,6 +19,8 @@ secrets = { OPENAI_API_KEY = "kept:openai" }
 # the key variables codex reads by itself
 pass = ["OPENAI_API_KEY", "CODEX_API_KEY"]
 modes = { read = ["--sandbox", "read-only"], write = ["--sandbox", "workspace-write"] }
+# the notes it loads by itself, from its docs and not checked here
+reads = ["AGENTS.override.md|AGENTS.md"]
 
 # As an account (pack `accounts`): the callback is a fixed port, 127.0.0.1:1455, so one codex sign-in runs at a time. `login status`
 # exits 1 when signed out, so a yes is an exit of 0.

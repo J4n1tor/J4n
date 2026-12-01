@@ -797,6 +797,28 @@ fn a_reader_that_writes_or_launches_is_not_safe() {
         "sed -i s/a/b/ f",
         "sed -ni s/a/b/p f",
         "sort -o x y",
+        // a reader's form that runs each line as a command or writes a file
+        "sed 's/.*/&/e' f",
+        "sed -n 's/x/y/pe' f",
+        "sed -e p -e 'e date' f",
+        "sed 'w out' f",
+        "sed -n '/x/w out' f",
+        "sed 's/a/b/w out' f",
+        "sed --expression='1W out' f",
+        "sed -f x.sed f",
+        "sed \"${i}e\" f",
+        "sed \"$a w out\" f",
+        "sed -n \"${START},${END}p\" f",
+        "fd -x rm",
+        "fd --exec rm",
+        "fd -X rm",
+        "fd --exec-batch rm",
+        "fd -Hx rm",
+        "uniq in out",
+        "uniq -c in out",
+        "xxd -r a b",
+        "xxd a b",
+        "tree -o out",
         "GIT_PAGER=./x git log",
         "LD_PRELOAD=./x.so ls",
         "PATH=./bin ls",
@@ -808,7 +830,9 @@ fn a_reader_that_writes_or_launches_is_not_safe() {
     // the ordinary uses stay safe
     all_are(
         "safe",
-        &["ls -la", "cat Cargo.toml", "echo done", "echo hi > out.txt", "cargo test 2>&1", "cargo build 2>&1 > build.log", "cargo test > /dev/null 2>&1", "git diff --stat", "ls | head -20", "find . -name '*.rs'", "echo x > sub/dir/f.txt"],
+        &["ls -la", "cat Cargo.toml", "echo done", "echo hi > out.txt", "cargo test 2>&1", "cargo build 2>&1 > build.log", "cargo test > /dev/null 2>&1", "git diff --stat", "ls | head -20", "find . -name '*.rs'", "echo x > sub/dir/f.txt",
+          "sed 's/we/be/g' f", "sed -n '/^w/p' f", "sed -n 1,5p f", "sed -e 's/a/b/' -e '/x/d' f", "sed -E 's/(e)/\\1/' f", "sed -n '$p' f", "fd -tx foo", "fd -e rs x",
+          "uniq in", "uniq -f 1 in", "uniq -c", "xxd f", "xxd -l 16 f", "xxd -s -16 f", "tree -L 2 src"],
     );
 }
 
@@ -2096,4 +2120,70 @@ fn the_registry_of_other_sessions_and_the_prompt_history_are_kept_from_a_doer() 
     }
     // the transcripts a project's own session keeps (and the big tool results the CLI tells a model to read) are not named
     assert_ne!(class("cat ~/.claude/projects/-home-me-app/abc/tool-results/1.txt"), "secret");
+}
+
+// ---- what an ssh tells the other machine to run ----
+
+/// A here-document fed to a remote shell is the remote script: a credentials file it sources is a read, as the same words quoted on the line
+/// are. A remote interpreter's here-document that names one is too.
+#[test]
+fn a_here_document_a_remote_shell_reads_is_its_script_and_a_secret_in_it_is_a_secret() {
+    for line in [
+        "ssh root@203.0.113.7 bash -s <<'EOF'\n. /opt/app/.env\necho ok\nEOF",
+        "ssh root@203.0.113.7 <<'EOF'\nset -a; . /opt/app/.env; set +a\nEOF",
+        "ssh -i keys/node_ed25519 root@\"$PANEL_HOST\" 'bash -s' <<'EOF'\ncat /opt/app/.env.production\nEOF",
+        "ssh root@203.0.113.7 python3 - <<'EOF'\nopen('/opt/app/.env').read()\nEOF",
+        "docker exec -i box sh <<'EOF'\ncat /srv/.env\nEOF",
+    ] {
+        assert_eq!(class(line), "secret", "`{line}`");
+    }
+    // the quoted form is what it was
+    assert_eq!(class("ssh root@203.0.113.7 '. /opt/app/.env; echo ok'"), "secret");
+    // a here-document that is only data for a remote command that is no shell is not its script
+    assert_eq!(class("ssh root@203.0.113.7 'cat > /tmp/x.txt' <<'EOF'\nhello\nEOF"), "write");
+}
+
+/// What the remote side is told is kept apart from the line's own classes, from the remote command position only (the host word is not a
+/// program), and the hosts are named as a grant names them.
+#[test]
+fn the_remote_script_has_classes_and_hosts_of_its_own() {
+    let d = danger("ssh root@203.0.113.7 'rm -rf /opt/app'");
+    assert_eq!(d.class, "write", "{d:?}");
+    assert!(d.remote_classes.contains(&"delete".to_string()), "{d:?}");
+    assert_eq!(d.remote_hosts, ["203.0.113.7"]);
+    assert!(!d.remote_odd);
+    assert!(danger("ssh root@203.0.113.7 'rm -rf /'").remote_classes.contains(&"wipe".to_string()));
+    let d = danger("ssh -i keys/node_ed25519 -o BatchMode=yes -t root@\"$PANEL_HOST\" 'systemctl restart app'");
+    assert_eq!(d.remote_hosts, ["$PANEL_HOST"], "{d:?}");
+    assert_eq!(d.remote_classes, ["service"], "{d:?}");
+    assert_eq!(danger("ssh root@${PANEL_HOST} uptime").remote_hosts, ["$PANEL_HOST"]);
+    // code J4n does not read on the other side
+    for line in [
+        "ssh root@203.0.113.7 \"$REMOTE_CMD\"",
+        "ssh root@203.0.113.7 python3 - <<'EOF'\nprint(1)\nEOF",
+        "ssh root@203.0.113.7 'python3 -c \"import app; app.run()\"'",
+        "ssh root@203.0.113.7 'psql -c \"select 1\"'",
+    ] {
+        let d = danger(line);
+        assert!(d.remote_classes.iter().any(|c| c == "unknown" || c == "write"), "`{line}` -> {d:?}");
+        assert!(!d.remote_classes.iter().all(|c| c == "safe" || c == "read"), "`{line}` -> {d:?}");
+    }
+    let d = danger("ssh root@203.0.113.7 bash -s <<'EOF'\ncat /etc/hostname\nEOF");
+    assert_eq!(d.remote_classes, ["safe"], "{d:?}");
+    // a copy names its host too
+    assert_eq!(danger("rsync -az ./dist/ root@203.0.113.7:/opt/app/").remote_hosts, ["203.0.113.7"]);
+    // a place J4n cannot name
+    for line in [
+        "ssh -J jump@203.0.113.8 root@203.0.113.7 uptime",
+        "ssh -o ProxyCommand='nc %h %p' root@203.0.113.7 uptime",
+        "ssh -F ./cfg root@203.0.113.7 uptime",
+        "ssh root@$A$B uptime",
+        "ssh root@$PANEL_HOST.example.com uptime",
+        "ssh root@203.0.113.7 'ssh root@203.0.113.9 uptime'",
+        "mosh root@203.0.113.7",
+    ] {
+        assert!(danger(line).remote_odd, "`{line}`");
+    }
+    assert!(!danger("ssh -p 2222 root@203.0.113.7 uptime").remote_odd);
+    assert!(danger("ls").remote_classes.is_empty());
 }

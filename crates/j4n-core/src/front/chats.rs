@@ -819,7 +819,8 @@ impl Front {
             if !self.0.binds.said(&key) {
                 let said = r.answer.as_deref().or(r.reason.as_deref()).unwrap_or_default().trim();
                 let verdict = match r.state {
-                    State::Done { ok: true } if !said.contains("not run") => "passed",
+                    // a check that ended well without running (none applies, the mode says nothing runs here) is no pass
+                    State::Done { ok: true } if r.not_run.is_none() && !said.contains("not run") => "passed",
                     State::Done { ok: false } => "failed",
                     _ => "not run",
                 };

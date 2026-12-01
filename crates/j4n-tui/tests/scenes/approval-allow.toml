@@ -1,0 +1,33 @@
+doc = "The approval card of a remote deploy line offers `allow`: what the task may do is said by the core in plain words (any code on that host, even what J4n cannot read; what still asks), and the key is pressed twice because it widens."
+sizes = [[100, 28], [60, 20]]
+
+[[step]]
+down = "hello"
+api = 1
+name = "j4n"
+version = "0.0.0"
+project = "demo"
+
+[[step]]
+down = "tree"
+node = { id = "root", title = "", present = "stack", children = [{ id = "pages", title = "", present = "tabs", children = [{ id = "chat", title = "Chat", icon = "chat", field = { kind = "chat", bind = "chat:main", props = { placeholder = "ask for something" } } }] }, { id = "ask", title = "", field = { kind = "ask", bind = "asks:open", props = { one = "popup", many = "tray" } } }, { id = "bar", title = "", field = { kind = "bar", bind = "bar:main" } }] }
+
+[[step]]
+down = "rows"
+bind = "chat:main"
+total = 2
+rev = 1
+rows = [{ key = "t", cells = [{ text = "restart the app on the panel host" }, { text = "", tone = "dim" }, { text = "12:29", tone = "dim" }] }, { key = "b", cells = [{ text = "B claude", icon = "ask" }, { text = "sonnet", tone = "dim" }], parent = "t" }]
+
+[[step]]
+down = "asks"
+open = [{ ask = "a1", asker = "b", question = "eval \"$(uv run python -m app.hosts --file .hosts get panel --format shell)\" && ssh -i keys/node_ed25519 root@\"$PANEL_HOST\" 'systemctl restart app'", shape = "approval", risk = 60, grants = ["allow"], wait = "0:04", why = "this line cannot be read safely (an unclosed quote, a program only known after expansion, a control character)", facts = [{ text = "demo", icon = "folder", tone = "dim" }], options = [{ id = "allow", widens = true, by = "core", label = "yes · any code on $PANEL_HOST for this task, even code J4n cannot read (after `uv run python -m app.hosts --file .hosts g…`); deletes, secrets, other hosts and writes outside still ask" }] }]
+
+[[step]]
+shot = "offer"
+
+[[step]]
+text = "3"
+
+[[step]]
+shot = "armed"

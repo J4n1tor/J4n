@@ -5,7 +5,8 @@ api = 1
 # `true` or `false` in an older file reads as `on` or `off`.
 [[setting]]
 id = "orchestrate.look"
-doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: a plain line is first read, once: the Deciders answer what they are sure of (what the line is, whether it goes on from the last answer, which open chat it is about, which doer it asks for), a cheap model with no tools is asked only what they left open, and where nothing settles a question the line goes to Main as typed; the read is written to the Log and Main's row says what the line was taken as, by whom, and why a question stayed open. When it says split, Main's own model (read-only) writes a brief for each part and J4n opens a chat for each brief that passes its checks (a chat that writes waits for your yes, as `orchestrate.ask` says); a part that is not opened stays with Main, and the Log says why. Commands, `@c3` and `@claude` (a doer named in exact syntax, with its model after it), and a line typed while a task works are not read, and the Log says why for the last. Off: the line goes to Main as typed."
+only_when = ["lanes=orchestrate"]
+doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only under `orchestrate`: an `on` you set under another word has no say, and its row says so; `off` you set wins. On: a plain line is first read, once: the Deciders answer what they are sure of (what the line is, whether it goes on from the last answer, which open chat it is about, which doer it asks for), a cheap model with no tools is asked only what they left open, and where nothing settles a question the line goes to Main as typed; the read is written to the Log and Main's row says what the line was taken as, by whom, and why a question stayed open. When it says split, Main's own model (read-only) writes a brief for each part and J4n opens a chat for each brief that passes its checks (a chat that writes waits for your yes, as `orchestrate.ask` says); a part that is not opened stays with Main, and the Log says why. Commands, `@c3` and `@claude` (a doer named in exact syntax, with its model after it), and a line typed while a task works are not read, and the Log says why for the last. Off: the line goes to Main as typed."
 ty = "str"
 default = "auto"
 words = ["auto", "on", "off"]
@@ -55,6 +56,7 @@ max = 4
 
 [[setting]]
 id = "orchestrate.review"
+only_when = ["lanes=orchestrate"]
 doc = "On (the default): under `orchestrate`, when Main works a line itself and changes files, another doer reads the change with a clean context and names its concerns; they go back to Main, at most three rounds (`plan.sends`), and what is left after that is yours to decide. The reviewer is `plan.review_doer` and `plan.review_model`, or the election. A split's chats are reviewed either way. Off: Main's own lane is not reviewed."
 ty = "bool"
 default = true
@@ -68,12 +70,14 @@ words = ["main", "operator"]
 
 [[setting]]
 id = "orchestrate.chat_top"
+only_when = ["lanes=orchestrate"]
 doc = "The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `tiers.prices` runs on this word instead, and the chat says so. Empty (the default): Main's brief names the model, as it planned."
 ty = "str"
 default = ""
 
 [[setting]]
 id = "orchestrate.way"
+only_when = ["lanes=orchestrate"]
 doc = "When the read of a line is unsure of the way of working (it said split and named no parts): `ask` (the default) shows one choice before any work starts, one lane or split into chats, with the read's way recommended and a row for your own words; `decide` takes the read's way, one lane, with no question. A run with nobody to ask always takes the read's way, and the Log says so."
 ty = "str"
 default = "ask"
@@ -81,6 +85,7 @@ words = ["ask", "decide"]
 
 [[setting]]
 id = "orchestrate.writers"
+only_when = ["lanes=orchestrate"]
 doc = "How many chats that write may work at once (2 by default); a brief past it is worked by Main itself. Each writes in a worktree of its own, held until its work is checked."
 ty = "int"
 default = 2
@@ -89,6 +94,7 @@ max = 4
 
 [[setting]]
 id = "orchestrate.ask"
+only_when = ["lanes=orchestrate"]
 doc = "Which chats wait for your yes before they start: `writes` (the default) the ones that write, `always` every one, `never` none, so a split starts at once. The card shows each brief, its doer, its model and what it may spend."
 ty = "str"
 default = "writes"
@@ -96,6 +102,7 @@ words = ["writes", "always", "never"]
 
 [[setting]]
 id = "orchestrate.digest"
+only_when = ["lanes=orchestrate"]
 doc = "The most tokens the digest of one chat may take: what it came to (done, sent back, blocked), what it cost, the claims of its report as the checks found them, the files, the checks it ran, how sure it was and what it left open. Never its transcript."
 ty = "int"
 default = 400
@@ -104,6 +111,7 @@ max = 5000
 
 [[setting]]
 id = "orchestrate.digests"
+only_when = ["lanes=orchestrate"]
 doc = "How many of the newest digests Main's next turn is shown (3 by default), with a line for each chat it started. Older ones stay in the Log, so what Main holds does not grow with the chats it starts."
 ty = "int"
 default = 3
@@ -112,7 +120,8 @@ max = 20
 
 [[setting]]
 id = "orchestrate.access"
-doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: each chat of a split that writes is given read-only copies, in its own worktree and at the paths they have in the project, of the files of another chat that its brief reads (as that chat has them now) and of the folder's build files and the files Main's line wrote there; each copy is kept as its source is, and the chat is told when one changes. A chat asks for more with the tool `access`: the plan answers first, then the Deciders, then Main (`access <id>: yes` or `no`); the guard refuses secrets, keys, a doer's own state, paths outside the project and in `.git` whatever was said. A copy is never the chat's work: it is not laid into your folder, and J4n makes no commit in your project. Off: each chat sees the project as last committed and its own files, and tests against stand-ins."
+only_when = ["lanes=orchestrate"]
+doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only under `orchestrate`: an `on` you set under another word has no say, and its row says so; `off` you set wins. On: each chat of a split that writes is given read-only copies, in its own worktree and at the paths they have in the project, of the files of another chat that its brief reads (as that chat has them now) and of the folder's build files and the files Main's line wrote there; each copy is kept as its source is, and the chat is told when one changes. A chat asks for more with the tool `access`: the plan answers first, then the Deciders, then Main (`access <id>: yes` or `no`); the guard refuses secrets, keys, a doer's own state, paths outside the project and in `.git` whatever was said. A copy is never the chat's work: it is not laid into your folder, and J4n makes no commit in your project. Off: each chat sees the project as last committed and its own files, and tests against stand-ins."
 ty = "str"
 default = "auto"
 words = ["auto", "on", "off"]

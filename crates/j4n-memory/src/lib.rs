@@ -11,11 +11,13 @@
 
 mod card;
 mod doers;
+mod notes;
 mod recall;
 mod tools;
 
 pub use card::{CARD_TOKENS, Fact, ProjectCard};
 pub use doers::{DOERS, doers};
+pub use notes::{NOTES_TOKENS, NoteFile, Notes, NotesReader, check_guess, imports};
 pub use recall::{RECALL_TOKENS, Recall};
 pub use tools::MemoryTools;
 

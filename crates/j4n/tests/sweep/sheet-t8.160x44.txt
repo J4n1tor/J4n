@@ -7,16 +7,16 @@
 ├   approval.inside  auto    —
 │   The Gate says yes by itself to edits and tests that stay inside the project.
 │   default auto · the whole text: Settings › All
-├ 󰔢 chats.on         off     —   Every line can ╭─ keys · Features ────────────────────────────────────────────╮
-├ 󰔢 check.after      off     —   Run the project│                                                              │
-├   cost.show        both    —   The money shown│ ⏎        change    Change the row: a switch flips, words     │ or both.
-├   lane.doer        —       —   The agent a new│                    open their picker.                        │
-├   lane.model       —       —   The model of th│ space    flip      Flip the switch, or take the next of its  │
-├   lanes            single  —   How much J4n do│                    words; at once, as your edit.             │
-├ 󰔢 packs.full       off     —   Load every pack│ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │
-├ 󰔡 tabs.all         on      —   Show every tab │                    Option as Meta or Alt.                    │
-├   theme.marks      icons   —   What the marks │ ↑↓       move      The row above or below.                   │
-╰   theme.palette    jjj     —   The colours of │ u        undo      Take back your last change of the row     │
+├   check.mode       auto    —   How the project╭─ keys · Features ────────────────────────────────────────────╮
+├   cost.show        both    —   The money shown│                                                              │ or both.
+├   lane.doer        —       —   The agent a new│ ⏎        change    Change the row: a switch flips, words     │
+├   lane.model       —       —   The model of th│                    open their picker.                        │
+├   lanes            single  —   How much J4n do│ space    flip      Flip the switch, or take the next of its  │
+├ 󰔡 tabs.all         on      —   Show every tab │                    words; at once, as your edit.             │
+├   theme.marks      icons   —   What the marks │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │
+╰   theme.palette    jjj     —   The colours of │                    Option as Meta or Alt.                    │
+                                                │ ↑↓       move      The row above or below.                   │
+                                                │ u        undo      Take back your last change of the row     │
                                                 │                    (:undo eN).                               │
                                                 │ /        find      Find in the rows, as you type; ⏎ keeps    │
                                                 │                    it, esc clears it.                        │

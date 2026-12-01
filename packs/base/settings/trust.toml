@@ -50,3 +50,11 @@ doc = "The key variables of the environment J4n was started in that every agent 
 ty = "str"
 default = "GH_TOKEN GITHUB_TOKEN"
 live = false
+
+# The approval of a line that reaches another machine offers to allow the task's lines like it.
+[[setting]]
+id = "approval.allow"
+doc = "On, the default: the approval card of a shell line that reaches another machine (`ssh`), or that first sets its variables from one command of the project (`eval \"$(CMD)\" && …`), offers `allow`. Pressed (twice, as every answer that widens), it lets the rest of that task's lines of the same kind go on without a card: the same head, the same hosts, the programs of the line or a reader, read by code each time. The doer may then run any code on those hosts for that task, also code J4n cannot read (a remote script of Python); a delete, a wipe, a secret read, elevated rights, a push, a write outside the project, another host or head, what a rule blocks, and any line of a task that read content from the web still ask or are refused. It ends with the task. Off: the card offers what it offered before."
+brief = "The approval of a remote line offers to allow the task's lines like it."
+ty = "bool"
+default = true

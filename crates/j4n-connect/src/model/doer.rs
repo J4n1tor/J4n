@@ -131,6 +131,8 @@ pub struct Config {
 #[derive(Default)]
 struct Convo {
     msgs: Vec<Msg>,
+    /// The Brief's sections given on the first line of the session only (the project card, its notes): said again beside each later line's.
+    once: String,
 }
 
 pub struct ModelDoer {
@@ -255,6 +257,7 @@ impl Doer for ModelDoer {
             backoff: self.backoff.clone(),
             cap: cx.spec.limits.visits.map_or(TURNS_MAX, |v| (v as usize).clamp(1, TURNS_MAX)),
             brief: cx.spec.input.get("brief").and_then(|b| b.as_str()).unwrap_or_default().to_string(),
+            once: cx.spec.input.get("brief_once").and_then(|b| b.as_str()).map(String::from),
         };
         std::thread::spawn(move || run.go());
         Ok(Box::new(ModelRun { tx, stop }))
@@ -319,6 +322,8 @@ struct Turns {
     backoff: Vec<Duration>,
     /// What the front says of this line, beside the system prompt; it is not part of the conversation.
     brief: String,
+    /// Of a session's first line, the sections of `brief` given once a session; `None` on a later line.
+    once: Option<String>,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -377,7 +382,16 @@ impl Turns {
             self.push(Msg::User(self.text.clone()));
         }
         let specs: Vec<Tool> = self.tools.specs().into_iter().filter(|t| self.offered(&t.name)).collect();
+        // a later line of the session carries no first-line section: those the first line gave are said after its own
+        let kept = self.convo(|c| match &self.once {
+            Some(once) => {
+                c.once = once.clone();
+                String::new()
+            }
+            None => c.once.clone(),
+        });
         let system = if self.brief.is_empty() { self.cfg.system.clone() } else { format!("{}\n\n{}", self.cfg.system, self.brief) };
+        let system = if kept.is_empty() { system } else { format!("{system}\n\n{kept}") };
         let mut steers = Vec::new();
         // the last reply's words and calls, to see one that says the same again: its reasoning is not part of it
         let mut last: Option<(String, Vec<(String, String)>)> = None;

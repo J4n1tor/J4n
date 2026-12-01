@@ -2,4 +2,5 @@
 
 mod card_cases;
 mod index_cases;
+mod notes_cases;
 mod recall_cases;

@@ -38,6 +38,11 @@ impl Front {
         self.0.chores.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The main lane's doer as an edit of the words just said it: what the next thread that is not bound yet is bound to.
+    pub(super) fn pick_said(&self, doer: &str) {
+        self.chores().pick = Some(Some(doer.to_string()).filter(|d| !d.is_empty()));
+    }
+
     /// What `:offload` and `:setup doer` said while J4n ran is what the settings say now (after an edit or an `:undo` the settings
     /// are read again, so the overlay goes).
     pub(super) fn chores_reset(&self) {

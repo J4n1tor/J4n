@@ -41,7 +41,7 @@ command = "status"
 
 [[phrase]]
 id = "help"
-doc = "List the commands."
+doc = "List every command of the packs that are on, with what it does; `:help <words>` lists those that hold the words."
 words = [":help", ":?"]
 command = "help"
 

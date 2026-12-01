@@ -11,7 +11,7 @@ core = "pack"
 
 [[command]]
 id = "lanes"
-doc = "Say what acts on its own, or set it: `single` (a line is a task), `auto` (the plan keeper and scout and review branches), `wide` (also pieces in held worktrees) or `orchestrate` (Main, its chats and the crew: the one switch). Settings › All › lanes does the same, and `u` there takes it back."
+doc = "Say what acts on its own, or set it: `single` (a line is a task), `auto` (the plan keeper and scout and review branches), `wide` (also pieces in held worktrees) or `orchestrate` (Main, its chats and the crew: the one switch). `:lanes orchestrate on claude sonnet` writes the mode, the main lane's doer and its model as one edit that one `:undo` takes back; nothing runs to check the words, and words that cannot be mapped are refused with the reason. A part `; <doer> when <kind>` is refused: it is not built, because the read of a line cannot tell that it needs none of Main's session. From a shell, quote the words (`j4n lanes \"auto on claude\"`), since `;` ends a shell command. Settings › All › lanes does the same, and `u` there takes it back."
 words = [":lanes"]
 core = "lanes"
 

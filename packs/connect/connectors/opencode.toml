@@ -12,6 +12,8 @@ program = "opencode"
 login = ["~/.config/opencode", "~/.local/share/opencode"]
 probe = { argv = ["opencode", "--version"] }
 start = ["run", "--format", "json", "{prompt}"]
+# the notes it loads by itself, from its docs and not checked here: AGENTS.md, else CLAUDE.md
+reads = ["AGENTS.md|CLAUDE.md"]
 # the providers' common key variables: opencode takes its list of them from models.dev while it runs, so the row cannot name them all
 pass = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"]
 model = ["--model", "{model}"]
@@ -111,6 +113,8 @@ program = "opencode"
 login = ["~/.config/opencode", "~/.local/share/opencode"]
 probe = { argv = ["opencode", "--version"] }
 start = ["acp"]
+# the notes it loads by itself, from its docs and not checked here: AGENTS.md, else CLAUDE.md
+reads = ["AGENTS.md|CLAUDE.md"]
 # the providers' common key variables: opencode takes its list of them from models.dev while it runs, so the row cannot name them all
 pass = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"]
 

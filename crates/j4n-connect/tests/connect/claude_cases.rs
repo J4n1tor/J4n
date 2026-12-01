@@ -446,8 +446,8 @@ fn rows(text: &str) -> (j4n_connect::manifest::Connectors, Vec<j4n_core::table::
 
 fn profiled(pick: Pick) -> impl FnOnce(&mut j4n_connect::claude::Config) {
     move |cfg| {
-        cfg.full = Profile { args: vec![], env: [("WHO".to_string(), "full".to_string())].into() };
-        cfg.lean = Profile { args: vec!["--safe-mode".into(), "--tools".into(), "Read".into()], env: [("WHO".to_string(), "lean".to_string())].into() };
+        cfg.full = Profile { args: vec![], env: [("WHO".to_string(), "full".to_string())].into(), reads: None };
+        cfg.lean = Profile { args: vec!["--safe-mode".into(), "--tools".into(), "Read".into()], env: [("WHO".to_string(), "lean".to_string())].into(), reads: None };
         cfg.lean_for = vec!["chore".into(), "answer".into()];
         cfg.pick = pick;
     }
@@ -1373,7 +1373,7 @@ fn the_claude_child_does_not_see_the_apps_socket_token_and_session_and_does_see_
 /// profile's; with the scope off (`user`, the default of a bare config) the argv is what it was.
 #[test]
 fn the_project_scope_adds_its_flags_and_environment_to_every_child_and_off_adds_nothing() {
-    let project = Profile { args: vec!["--setting-sources".into(), "project,local".into(), "--strict-mcp-config".into()], env: [("SCOPE".to_string(), "project".to_string())].into() };
+    let project = Profile { args: vec!["--setting-sources".into(), "project,local".into(), "--strict-mcp-config".into()], env: [("SCOPE".to_string(), "project".to_string())].into(), reads: None };
     let started = |scoped: bool| {
         let rig = Rig::playing_with("two-turns.jsonl", |cfg| {
             (cfg.scoped, cfg.project) = (scoped, project.clone());

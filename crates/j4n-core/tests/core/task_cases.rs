@@ -534,11 +534,13 @@ fn a_steer_to_a_doer_that_cannot_hear_stops_its_run_and_starts_it_again_on_its_s
 }
 
 #[test]
-fn a_task_that_waits_is_steered_by_answering_and_a_task_that_is_over_by_resuming() {
+fn a_task_that_waits_is_steered_with_its_answer_and_a_task_that_is_over_by_resuming() {
     let rig = Rig::new(vec![Scripted::new("d", vec![vec![Beat::Ask(approval("q", "make")), Beat::Hold, end("x")], vec![end("one")]])]);
     let id = rig.spawn("go", "d");
     let ask = waiting_on(&rig, &id);
-    assert!(rig.tasks.ctl(&id, Ctl::Steer("hurry".into()), Actor::Operator).unwrap_err().msg.contains("answer its question first"));
+    // words for a task that waits on an approval are kept for the answer
+    rig.tasks.ctl(&id, Ctl::Steer("hurry".into()), Actor::Operator).unwrap();
+    assert_eq!(rig.of_kind("task.steered")[0].data["queued"], json!(true));
     assert!(rig.tasks.ctl(&id, Ctl::Retune(Tune::default()), Actor::Operator).unwrap_err().msg.contains("only a running task"));
     assert!(rig.tasks.resume(&id, None, Actor::Operator).unwrap_err().msg.contains("still going"));
     let q = rig.tasks.ctl(&ask, Ctl::Steer("hurry".into()), Actor::Operator).unwrap_err();
@@ -1033,5 +1035,63 @@ fn the_words_before_an_open_call_are_settled_as_it_opens() {
     assert_eq!(said, Some(json!("let me write ")), "settled while the call was still being written");
     assert!(rig.of_kind("run.tool_call").is_empty(), "the call was never run");
     rig.tasks.ctl(&id, Ctl::Abort, Actor::Operator).unwrap();
+    rig.finished(&id);
+}
+
+/// Words the operator typed while an approval waits are kept (`task.steered` with `queued`) and go with the answer: after it to a doer in a live session,
+/// in the same words as the answer to one that is started again.
+#[test]
+fn words_typed_while_an_approval_waits_go_to_the_doer_with_the_answer() {
+    let live = Scripted::new("d", vec![vec![Beat::Session("s-1".into()), Beat::Ask(approval("q", "make build")), Beat::Hold, Beat::Hold, end("built")]]);
+    let rig = Rig::new(vec![live.clone()]);
+    let id = rig.spawn("build it", "d");
+    let ask = waiting_on(&rig, &id);
+    rig.tasks.ctl(&id, Ctl::Steer("and keep the old file".into()), Actor::Operator).unwrap();
+    let kept = rig.of_kind("task.steered");
+    assert_eq!((kept.len(), kept[0].data["queued"].as_bool()), (1, Some(true)), "{}", rig.dump());
+    assert!(live.ctls().is_empty(), "nothing is said while it waits: {:?}", live.ctls());
+    rig.tasks.ctl(&ask, Ctl::Answer(Answer::Yes), Actor::Operator).unwrap();
+    rig.until_event("the words", |_| live.ctls().iter().any(|c| matches!(c, RunCtl::Steer(_))));
+    let ctls = live.ctls();
+    assert!(matches!(&ctls[..], [RunCtl::Answer { .. }, RunCtl::Steer(t)] if t == "and keep the old file"), "{ctls:?}");
+    rig.tasks.ctl(&id, Ctl::Abort, Actor::Operator).unwrap();
+    rig.finished(&id);
+
+    let mut q = approval("q", "make build");
+    q.inband = false;
+    let again = Scripted::new("d", vec![vec![Beat::Session("s-1".into()), Beat::Ask(q), nothing()], vec![end("built")]]);
+    let rig = Rig::new(vec![again.clone()]);
+    let id = rig.spawn("build it", "d");
+    let ask = waiting_on(&rig, &id);
+    rig.tasks.ctl(&id, Ctl::Steer("and keep the old file".into()), Actor::Operator).unwrap();
+    rig.tasks.ctl(&ask, Ctl::Answer(Answer::No), Actor::Operator).unwrap();
+    rig.finished(&id);
+    let starts = again.starts();
+    assert_eq!(starts.len(), 2, "{}", rig.dump());
+    assert_eq!(starts[1].text.as_deref(), Some("no\n\nand keep the old file"));
+}
+
+/// A task that is stopped while words wait for its answer ends; the words stay in the Log and reach no doer.
+#[test]
+fn words_kept_for_an_answer_that_never_comes_end_with_the_task() {
+    let doer = Scripted::new("d", vec![vec![Beat::Session("s-1".into()), Beat::Ask(approval("q", "make build")), Beat::Hold, end("built")]]);
+    let rig = Rig::new(vec![doer.clone()]);
+    let id = rig.spawn("build it", "d");
+    waiting_on(&rig, &id);
+    rig.tasks.ctl(&id, Ctl::Steer("and keep the old file".into()), Actor::Operator).unwrap();
+    rig.tasks.ctl(&id, Ctl::Abort, Actor::Operator).unwrap();
+    rig.finished(&id);
+    assert!(doer.ctls().iter().all(|c| !matches!(c, RunCtl::Steer(_))), "{:?}", doer.ctls());
+    assert_eq!(rig.of_kind("task.steered").len(), 1);
+}
+
+/// A choice is answered, not steered: words for a task that waits on one are refused, as before.
+#[test]
+fn words_for_a_task_that_waits_on_a_choice_are_refused() {
+    let rig = Rig::new(vec![Scripted::new("d", vec![vec![Beat::Ask(choice("db", "which?", &[("a", false), ("b", false)])), Beat::Hold, end("x")]])]);
+    let id = rig.spawn("go", "d");
+    let ask = waiting_on(&rig, &id);
+    assert!(rig.tasks.ctl(&id, Ctl::Steer("hurry".into()), Actor::Operator).unwrap_err().msg.contains("answer its question first"));
+    rig.tasks.ctl(&ask, Ctl::Answer(pick("a")), Actor::Operator).unwrap();
     rig.finished(&id);
 }

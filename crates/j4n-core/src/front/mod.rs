@@ -20,6 +20,7 @@ pub mod accounts;
 pub mod archive;
 pub mod chat;
 pub mod chats;
+pub mod checkmode;
 pub mod messages;
 pub mod compact;
 pub mod context;
@@ -32,6 +33,7 @@ pub mod keys;
 pub mod library;
 mod keyfile;
 pub mod lane;
+pub mod lanewords;
 pub mod live;
 pub mod ready;
 pub mod librarian;
@@ -174,6 +176,8 @@ pub struct Cfg {
     pub checks: Vec<String>,
     /// The same checks as the command lines they run: what a charter's `checks` is compared with (a shell approval is a line, not a name).
     pub check_lines: Vec<String>,
+    /// The names and lines of the check rows the tables hold: read again with the settings after an edit, so a saved row is known.
+    pub check_rows: Option<CheckRowsOf>,
     /// How often a plan's approach is revised (`plan.revisions`), and how many items a replan may add (`plan.grow`), before the operator is asked.
     pub revisions: u32,
     pub grow: u32,
@@ -195,6 +199,8 @@ pub struct Cfg {
     pub session_big: u64,
     /// The project card: the Brief of a session's first turn carries it; none, or off by its setting, and it carries nothing.
     pub card: Option<Arc<dyn ProjectFacts>>,
+    /// What a doer reads of the project's notes by itself, for a task of a role (its connector row); none: every doer reads nothing.
+    pub reads: Option<ReadsOf>,
     /// What an earlier report of the same task claimed: the first turn's Brief carries it as the section `remembered`.
     pub recall: Option<Arc<dyn Remembered>>,
     /// Where the look's pass keeps what it made (`~/.j4n/cache/look.generated.toml`); none: no pass runs.
@@ -260,6 +266,42 @@ pub struct Pin {
 /// The stable facts of the project folder as text, derived from its files; none when the switch is off or there is nothing to say.
 pub trait ProjectFacts: Send + Sync {
     fn text(&self) -> Option<String>;
+
+    /// The notes the project keeps for agents, less what the doer reads by itself (`reads`); none when the switch is off or there are none.
+    fn guide(&self, _reads: &Reads) -> Option<Guide> {
+        None
+    }
+
+    /// The command the project's notes say it is checked with, if they name one (a suggestion only a person may take).
+    fn check_hint(&self) -> Option<checkmode::Hint> {
+        None
+    }
+}
+
+/// The names and the command lines of the check rows in some tables.
+pub type CheckRowsOf = Arc<dyn Fn(&crate::table::Tables) -> (Vec<String>, Vec<String>) + Send + Sync>;
+
+/// What a doer (by id) reads of the project's notes by itself, for a task of a role.
+pub type ReadsOf = Arc<dyn Fn(&str, Option<&str>) -> Reads + Send + Sync>;
+
+/// What a doer reads of the project's notes by itself, as its connector row says: each entry a path, `a|b` the first of them that is
+/// there, a `*` any name in the last part; `imports`: it follows the `@path` imports of what it reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reads {
+    pub files: Vec<String>,
+    pub imports: bool,
+    /// The task is a lean child (a chore, a light line): it is given a pointer to the notes, not their text.
+    pub lean: bool,
+}
+
+/// The project's notes as the Brief's section `guide`: the text, the files it carries (whole or cut to their headings), those left
+/// out because the doer reads them itself, and those of another tool (Cursor, Copilot, Gemini) left out because it reads notes of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Guide {
+    pub text: String,
+    pub files: Vec<String>,
+    pub skipped: Vec<String>,
+    pub others: Vec<String>,
 }
 
 /// The claims of an earlier report of the same goal, whose files are as they were, worded as the old report's and not as facts; none
@@ -318,6 +360,7 @@ impl Cfg {
             lay_retry: false,
             checks: Vec::new(),
             check_lines: Vec::new(),
+            check_rows: None,
             revisions: crate::branch::REVISIONS,
             grow: crate::branch::GROW,
             planner: Pin::default(),
@@ -331,6 +374,7 @@ impl Cfg {
             session: Default::default(),
             session_big: 40_000,
             card: None,
+            reads: None,
             recall: None,
             look_made: None,
             gateways: Vec::new(),
@@ -498,6 +542,8 @@ struct Core {
     waits: std::sync::Mutex<wait::Waits>,
     /// The failed tasks the point `retry` was asked about: once for each.
     retried: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// The question of how the project is checked was put in this run: it is put once.
+    how_asked: std::sync::atomic::AtomicBool,
     /// The session a change left and the one `:resume` asked for, per thread.
     moves: std::sync::Mutex<session::Moves>,
     /// The question of which chat takes a line, per thread, while it waits; one chat is opened or numbered at a time.
@@ -554,7 +600,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default() }));
         front.pin_main();
         front
     }
@@ -945,7 +991,8 @@ impl Front {
                     "here" => Scope::Here,
                     "folder" => Scope::Folder,
                     "program" => Scope::Program,
-                    other => return self.refuse(thread, format!("`{other}` is not something a yes can be kept for (once, task, session, here, folder, program)")),
+                    "allow" => Scope::Allow,
+                    other => return self.refuse(thread, format!("`{other}` is not something a yes can be kept for (once, task, session, here, folder, program, allow)")),
                 };
                 return match self.0.tasks.ctl(ask, Ctl::Grant(scope), Actor::Operator) {
                     Ok(()) => Said::Answered { ask: ask.into() },
@@ -1006,11 +1053,22 @@ impl Front {
                     Err(_) if self.0.tasks.book().get(&row.id).is_some_and(|r| r.state.is_terminal()) => return self.turn_as(thread, text, b, keys, (item, compact, operator)), // it ended between the look and the order: the line is the next turn
                     Err(p) => self.refuse(thread, p.msg),
                 },
-                State::Waiting { .. } => self.refuse(thread, self.waiting_words(&row.id)),
+                // words typed while an approval waits go to the doer with its answer; a bare answer word is never sent as words, and a choice or a
+                // question of words is answered, not steered
+                State::Waiting { .. } if answer_word(text) || !self.waits_on_approval(&row.id) => self.refuse(thread, self.waiting_words(&row.id)),
+                State::Waiting { .. } => match self.0.tasks.ctl(&row.id, Ctl::Steer(text.into()), Actor::Operator) {
+                    Ok(()) => Said::Steered { task: row.id.clone() },
+                    Err(_) => self.refuse(thread, self.waiting_words(&row.id)),
+                },
                 _ => self.busy(thread, &row.id, ""),
             };
         }
         self.begin(thread, text, b, keys, Turn { item, compact, fresh: false, carry: None, operator, brief: None, input: None })
+    }
+
+    /// The question `task` waits on is an approval.
+    fn waits_on_approval(&self, task: &str) -> bool {
+        self.0.tasks.book().open_asks().iter().any(|a| (a.asker == task || a.ask == task) && matches!(a.shape, crate::ask::AskShape::Approval { .. }))
     }
 
     /// What a line typed with no card is told while a question of `task` waits: the question and the keys that answer it, not the id of the task.
@@ -1057,6 +1115,10 @@ impl Front {
         spec.account = b.account.clone();
         for (k, v) in turn.input.iter().flat_map(|i| i.as_object()).flatten() {
             spec.input[k] = v.clone();
+        }
+        // the J4n help card goes with a line the operator typed, on the first line of its session (`briefed` takes the mark out)
+        if operator {
+            spec.input["help"] = json!(true);
         }
         // what waits for this chat is carried in this turn's Brief (a side item is in no session and takes none)
         let mail = if turn.fresh { Vec::new() } else { self.mail_attach(thread, &mut spec) };
@@ -1190,6 +1252,10 @@ impl Front {
         let voice = if caps.brief || !in_session { voice } else { String::new() };
         // the messages that wait for this chat, as a quoted block (a doer that takes no Brief reads them after the goal, with the reports)
         let mail = spec.input.as_object_mut().and_then(|o| o.remove("mail")).and_then(|v| v.as_str().map(String::from));
+        // the J4n help card: on the operator's own first line of a session, words only, the doer decides whether the line is about J4n; as the
+        // contract, it goes in a Brief or the text after the goal, never in the notes of a doer given no text
+        let asked = spec.input.as_object_mut().and_then(|o| o.remove("help")).is_some_and(|v| v == json!(true));
+        let help = if asked && !in_session && matches!(self.screen().set.pointer("/brief/help"), crate::value::Value::Bool(true)) { self.help_card() } else { String::new() };
         // the skills that fit the line: in the Brief of a doer that takes one, else in a folder of the task's own for a doer that reads one (claude)
         // the librarian is on, and Jev is asked only where two skills fit equally and there is room for one; how it went is said in the row of the start
         let on = self.0.cfg().librarian.on;
@@ -1221,10 +1287,12 @@ impl Front {
                 spec.input["cli_text"] = json!(format!("A skill that fits this task:
 {text}"));
             }
-            // the notes the operator kept under the line (and the parts) are read after the goal too, as the sections they are in a Brief
+            // the notes the operator kept under the line (and the parts) are read after the goal too, as the sections they are in a Brief; the
+            // project's notes are not, as the contract and the card are not: such a doer reads its own, and its goal is no place for them
             let notes = Brief::new().with("seat", DataClass::Public, &voice).with("shape", DataClass::Project, shape.unwrap_or_default()).with("parts", DataClass::Project, parts.unwrap_or_default()).with("digests", DataClass::Project, &self.digests_section(thread).unwrap_or_default()).render(WINDOW).text;
             return self.reports_in_text(thread, spec, &notes, mail.as_deref());
         }
+        let guide = self.guide_for(spec, line, in_session);
         // a new session's carry-over is a section of the Brief of a doer that takes one; a doer that is given the Brief as text reads it from the engine
         let carry = if to_text { None } else { spec.input.as_object_mut().and_then(|o| o.remove("carry")) };
         let read_only = spec.tune.mode == Mode::Read;
@@ -1281,6 +1349,10 @@ impl Front {
                 brief = brief.with("project", DataClass::Project, &text);
             }
         }
+        // the project's notes go to a branch whatever its context: a `clean` one still works by the project's rules
+        if let Some((text, _)) = guide.as_ref() {
+            brief = brief.with("guide", DataClass::Project, text);
+        }
         if !in_session && !clean && spec.role.as_deref() != Some("plan") && let Some(text) = self.0.cfg().recall.as_ref().and_then(|r| r.text(&spec.goal)) {
             brief = brief.with("remembered", DataClass::Project, &text);
         }
@@ -1303,7 +1375,8 @@ impl Front {
         if !told.is_empty() {
             brief = brief.with("branches", DataClass::Project, &told.iter().map(|(task, r)| r.text(task)).collect::<Vec<_>>().join("\n"));
         }
-        let brief = brief.render(WINDOW);
+        let full = brief.with("j4n", DataClass::Public, &help);
+        let brief = full.render(WINDOW);
         if !told.is_empty() && brief.sections.contains(&"branches") {
             self.write(thread, "report.sent", Actor::Core, json!({ "tasks": told.iter().map(|(t, _)| t).collect::<Vec<_>>() }));
         }
@@ -1316,6 +1389,12 @@ impl Front {
             }
         } else {
             spec.input["brief"] = json!(brief.text);
+            // the sections given once a session, as they went: a doer that sends the Brief with each request (a model J4n runs) keeps them
+            // for the later lines of the session, which carry none
+            if !in_session {
+                let once: Vec<&str> = ["carry", "project", "guide", "remembered", "j4n"].into_iter().filter(|n| brief.sections.contains(n)).collect();
+                spec.input["brief_once"] = json!(full.only(&once).render(usize::MAX).text);
+            }
         }
         if on {
             spec.input["held"] = json!(held.iter().map(|(w, _)| w).collect::<Vec<_>>());
@@ -1323,7 +1402,30 @@ impl Front {
                 self.library_said(thread, &spec.doer, &spec.goal, "brief", &librarian::Picked { held, jev: jev.into_inner() }, spec.input.get("skills").and_then(Json::as_array).map_or(0, Vec::len));
             }
         }
-        self.write(thread, "brief.rendered", Actor::Core, json!({ "doer": spec.doer, "tokens": brief.tokens, "sections": brief.sections, "cut": brief.cut, "in_session": in_session, "as": if to_text { "text" } else { "brief" } }));
+        let mut rendered = json!({ "doer": spec.doer, "tokens": brief.tokens, "sections": brief.sections, "cut": brief.cut, "in_session": in_session, "as": if to_text { "text" } else { "brief" } });
+        if let Some((_, told)) = guide {
+            rendered["guide"] = told;
+        }
+        self.write(thread, "brief.rendered", Actor::Core, rendered);
+    }
+
+    /// The project's notes for a task on the first line of its session: the section, or for a chore or a lean child one line that
+    /// names them (it can read them), less what its doer reads by itself; and what `brief.rendered` says of them. None on a line in a
+    /// session, on a short first line, and where the project keeps none or the switch is off.
+    fn guide_for(&self, spec: &TaskSpec, line: &str, in_session: bool) -> Option<(String, Json)> {
+        if in_session || brief::is_short(line) {
+            return None;
+        }
+        let reads = self.0.cfg().reads.as_ref().map(|r| r(&spec.doer, spec.role.as_deref())).unwrap_or_default();
+        let g = self.0.cfg().card.as_ref()?.guide(&reads)?;
+        let pointer = reads.lean || spec.role.as_deref() == Some("chore");
+        let text = match pointer {
+            true if g.files.is_empty() => String::new(),
+            true => format!("project notes: {}; read them if the task touches them", g.files.join(", ")),
+            false => g.text.clone(),
+        };
+        let told = json!({ "files": g.files, "tokens": brief::tokens(&text), "skipped": g.skipped, "others": g.others, "pointer": pointer });
+        Some((text, told))
     }
 
     /// What a line of a bench case is given: the Brief a line of `j4n run` gets for that doer, in `spec`, so that skills, recall and the
@@ -2006,8 +2108,12 @@ impl Front {
                 self.note(thread, &state, "dim");
             }
             "help" => {
-                let lines: Vec<String> = self.0.phrases.docs().iter().map(|(w, d)| format!("{w}  {d}")).collect();
-                self.note(thread, &lines.join("\n"), "dim");
+                let found = self.help_find(&cmd.args.join(" "));
+                let text = match found.is_empty() {
+                    true => format!("no command holds `{}`; `:help` lists them all", cmd.args.join(" ")),
+                    false => found.iter().map(|h| format!("{}  {}", h.word, h.doc)).chain(std::iter::once("`:help <words>` finds one".to_string())).collect::<Vec<_>>().join("\n"),
+                };
+                self.note(thread, &text, "dim");
             }
             _ => return self.refuse(thread, format!("`{}` is not a command this version has", cmd.name)),
         }
@@ -2165,4 +2271,11 @@ impl Front {
         }
         Ok(Said::Command("switch".into()))
     }
+}
+
+/// A line that is only an answer to a card (`y`, `yes`, `n`, `no`, a number): typed while a question waits, it is refused with the card's keys, never
+/// sent to the doer as words.
+fn answer_word(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    matches!(t.as_str(), "y" | "yes" | "n" | "no") || (!t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
 }

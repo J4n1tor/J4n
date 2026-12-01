@@ -45,6 +45,10 @@ pub struct SettingRow {
     /// that word (`lanes=orchestrate`: on while the word is `orchestrate`, off else), `on` and `off` are the operator's own say and win, and a `true` or `false`
     /// that an older file holds reads as `on` and `off`. The row is read as a switch (`flag`) after the settings are loaded.
     pub auto: Option<String>,
+    /// What it needs, each `setting`, `setting=word|word` or `setting!=word|word`, all of them: unmet, it has no say and its row says why.
+    pub requires: Option<Vec<String>>,
+    /// The state it acts in, in the same words; unmet, it has no say and its row says why. Neither refuses a value nor changes one.
+    pub only_when: Option<Vec<String>>,
 }
 
 impl SettingRow {
@@ -88,6 +92,69 @@ impl SettingRow {
         };
         self.check(&parsed).map(|_| parsed)
     }
+}
+
+/// One clause of a link: the setting it names and the words it must hold (none: it must be on), or must not hold when `not`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clause {
+    pub id: String,
+    pub words: Vec<String>,
+    pub not: bool,
+}
+
+impl Clause {
+    /// `id`, `id=a|b` or `id!=a|b`; none for anything else.
+    pub fn parse(s: &str) -> Option<Clause> {
+        let (id, words, not) = match (s.split_once("!="), s.split_once('=')) {
+            (Some((id, w)), _) => (id, Some(w), true),
+            (None, Some((id, w))) => (id, Some(w), false),
+            _ => (s, None, false),
+        };
+        let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
+        let words: Vec<String> = words.map(|w| w.split('|').map(str::to_string).collect()).unwrap_or_default();
+        (id.split('.').all(word) && words.iter().all(|w| word(w))).then(|| Clause { id: id.into(), words, not })
+    }
+
+    /// Why it does not hold, with `get` reading a setting as it is now; none: it holds.
+    fn fails(&self, get: &dyn Fn(&str) -> Option<Value>) -> Option<String> {
+        let Some(v) = get(&self.id) else { return Some(format!("{} is not loaded: its pack is off", self.id)) };
+        let now = match &v {
+            Value::Bool(b) => (if *b { "on" } else { "off" }).to_string(),
+            Value::Str(s) if s.is_empty() => "empty".into(),
+            Value::Str(s) => s.clone(),
+            Value::Num(n) => n.to_string(),
+            _ => "set".into(),
+        };
+        if self.words.is_empty() {
+            let on = !matches!(&v, Value::Bool(false)) && !matches!(now.as_str(), "off" | "empty" | "0");
+            return (!on).then(|| format!("{} is {now}", self.id));
+        }
+        if self.words.contains(&now) != self.not {
+            return None;
+        }
+        Some(format!("{} is {now} (it acts when it is {}{})", self.id, if self.not { "not " } else { "" }, self.words.join(" or ")))
+    }
+}
+
+/// The first link of a row that does not hold: whether it is a `requires`, its clause, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unmet {
+    pub needs: bool,
+    pub clause: Clause,
+    pub why: String,
+}
+
+impl Unmet {
+    /// What the row says: `has no say now: lanes is single (it acts when it is orchestrate)`.
+    pub fn say(&self) -> String {
+        format!("has no say now: {}", self.why)
+    }
+}
+
+/// The first of `requires`, then `only_when`, that does not hold, with `get` reading a setting as it is now. A link that cannot be read is left out.
+pub fn unmet(requires: &[String], only_when: &[String], get: &dyn Fn(&str) -> Option<Value>) -> Option<Unmet> {
+    let all = requires.iter().map(|l| (true, l)).chain(only_when.iter().map(|l| (false, l)));
+    all.filter_map(|(needs, l)| Clause::parse(l).map(|c| (needs, c))).find_map(|(needs, clause)| clause.fails(get).map(|why| Unmet { needs, clause, why }))
 }
 
 impl Kind for SettingRow {
@@ -139,6 +206,10 @@ impl Settings {
                 problems.push(Problem::refused(at, "an id is words joined by single dots"));
                 continue;
             }
+            // a link that cannot be read is left out, and the row loads; one whose setting is not loaded is not a problem here (its pack may be off)
+            for l in row.requires.iter().chain(&row.only_when).flatten().filter(|l| Clause::parse(l).is_none()) {
+                problems.push(Problem::refused(&at, format!("its link `{l}` is not `setting`, `setting=word` or `setting!=word`, so it is left out")));
+            }
             let default = match read(&row, &row.default) {
                 Ok(v) => v,
                 Err(m) => {
@@ -189,6 +260,16 @@ impl Settings {
 
     pub fn get(&self, id: &str) -> Option<&Value> {
         self.flat.get(id)
+    }
+
+    /// The first link of `row` that does not hold now; none: it has its say.
+    pub fn unmet(&self, row: &SettingRow) -> Option<Unmet> {
+        unmet(row.requires.as_deref().unwrap_or_default(), row.only_when.as_deref().unwrap_or_default(), &|id| self.get(id).cloned())
+    }
+
+    /// The ids `was` held too whose value is not what it held (a setting of a pack just turned on is not one).
+    pub fn changed<'a>(&'a self, was: &'a Settings) -> impl Iterator<Item = &'a str> + 'a {
+        self.flat.iter().filter(move |(k, v)| was.flat.get(*k).is_some_and(|w| w != *v)).map(|(k, _)| k.as_str())
     }
 
     /// A setting that holds words (`ty = "str"`).

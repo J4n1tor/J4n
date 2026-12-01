@@ -262,7 +262,7 @@ fn lane_check_holds(plan: Value) -> bool {
     let when = j4n_core::expr::Expr::parse(rule["when"].as_str().unwrap()).unwrap();
     let scope = Scope::new()
         .with("ev", V::from_json(&json!({ "data": { "ok": true, "changed": { "created": ["core.py"], "modified": [], "deleted": [] } } })))
-        .with("set", V::from_json(&json!({ "check": { "after": true } })))
+        .with("set", V::from_json(&json!({ "check": { "after": true, "mode": "auto" } })))
         .with("task", V::text("t2"))
         .with("fold", V::from_json(&json!({ "tasks": { "t2": { "doer": "claude", "applied": false, "thread": "main" } }, "plan": plan })));
     when.holds(&scope)

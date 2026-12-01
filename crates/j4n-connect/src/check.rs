@@ -17,6 +17,11 @@
 //! here (the clock ran out, the program is not there, its output says so) is no evidence either way, and the task ends well
 //! saying that, so a missing toolchain does not read as a red project. It ends with `RunEv::NotRun`, so that `task.settled` carries `not_run` and no
 //! screen draws it as a tick.
+//!
+//! **The mode**: the setting `check.mode` is `auto` (the rows above), `deploy` (the project is checked by deploying it: nothing runs here) or
+//! `off`; under the last two every check the doer is given ends at once, not run, and says why. Before a command runs its task is told
+//! which command, in which folder, from which row of which file. A row written to the operator's own folders while J4n runs is read
+//! before the next check.
 
 use crate::proc;
 use j4n_core::doer::{Caps, Doer, Emit, Probe, Run, RunCtl, RunEv, StartCx};
@@ -26,7 +31,7 @@ use j4n_core::table::{Kind, Problem, Tables};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub const ID: &str = "check";
@@ -170,13 +175,110 @@ fn short(id: &str) -> String {
     id.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches('-').to_string()
 }
 
+/// The files of the folders a check row may be written to while J4n runs, as they are now.
+type Stamp = Vec<(std::path::PathBuf, std::time::SystemTime, u64)>;
+
+/// How the rows are read again: the tables as the files are now, and the folders whose files are watched.
+struct Reload {
+    fresh: Arc<dyn Fn() -> Tables + Send + Sync>,
+    watch: Vec<std::path::PathBuf>,
+    seen: Mutex<Stamp>,
+}
+
+/// The rows, and the layer and file each was read from (`home:checks/project.toml`).
+#[derive(Default)]
+struct Rows {
+    list: Vec<CheckRow>,
+    from: BTreeMap<String, String>,
+}
+
+/// What the project's notes say it is checked with, read when a check starts.
+pub type HintOf = Arc<dyn Fn() -> Option<j4n_core::front::checkmode::Hint> + Send + Sync>;
+
 pub struct Check {
-    rows: Vec<CheckRow>,
+    rows: RwLock<Rows>,
+    settings: Option<j4n_core::setting::Live>,
+    reload: Option<Reload>,
+    hint: Option<HintOf>,
+    /// Nobody is there to say how the project is checked: J4n's own rows run, and nothing is asked.
+    headless: bool,
+}
+
+fn stamp(watch: &[std::path::PathBuf]) -> Stamp {
+    let mut out: Stamp = watch.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| e.metadata().ok().map(|m| (e.path(), m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))).collect();
+    out.sort();
+    out
 }
 
 impl Check {
     /// The rows of the Table, in the order of their ids. A row that cannot be used is a problem and no row.
     pub fn load(tables: &Tables) -> (Check, Vec<Problem>) {
+        let (rows, problems) = Check::read(tables);
+        (Check { rows: RwLock::new(rows), settings: None, reload: None, hint: None, headless: false }, problems)
+    }
+
+    /// The setting `check.mode` is read from `settings` at each start; without it the mode is `auto`.
+    pub fn with_settings(mut self, settings: impl Into<j4n_core::setting::Live>) -> Check {
+        self.settings = Some(settings.into());
+        self
+    }
+
+    /// The rows are read again from `fresh` before a check starts when a file in one of `watch` changed since they were read.
+    pub fn with_reload(mut self, fresh: Arc<dyn Fn() -> Tables + Send + Sync>, watch: Vec<std::path::PathBuf>) -> Check {
+        let seen = Mutex::new(stamp(&watch));
+        self.reload = Some(Reload { fresh, watch, seen });
+        self
+    }
+
+    /// What the project's notes name as its check; `headless`: no one can be asked, so a check that differs runs J4n's own row.
+    pub fn with_hint(mut self, hint: HintOf, headless: bool) -> Check {
+        (self.hint, self.headless) = (Some(hint), headless);
+        self
+    }
+
+    /// Why the check is not run: nobody set `check.mode` for this project or above the packs, no row of the operator's applies,
+    /// and the command the notes name is not the one that would run. None when it may run.
+    fn undecided(&self, row: Option<&CheckRow>, from: Option<&String>) -> Option<String> {
+        if self.headless {
+            return None;
+        }
+        let hint = (self.hint.as_ref()?)()?;
+        let theirs = from.is_some_and(|f| f.starts_with("here:") || f.starts_with("home:"));
+        // the notes' words in the row's, in order (`cargo test` is `cargo test --quiet`, `pytest` is `python3 -m pytest -q`): the same check
+        let same = |r: &CheckRow| {
+            let mut words = r.argv.iter();
+            hint.argv.iter().all(|h| words.any(|w| w == h))
+        };
+        if theirs || row.is_some_and(same) {
+            return None;
+        }
+        let tables = (self.reload.as_ref()?.fresh)();
+        let set = [j4n_core::change::Where::User, j4n_core::change::Where::Home, j4n_core::change::Where::Session].into_iter().any(|w| tables.layer_entry(w, "setting", "check.mode").is_some());
+        (!set).then(|| j4n_core::front::checkmode::undecided(&hint, row.map(|r| r.argv.join(" ")).as_deref()))
+    }
+
+    /// The rows as they are now: read again first when a watched file changed. A row that does not load leaves the rows as they were.
+    fn now(&self) -> std::sync::RwLockReadGuard<'_, Rows> {
+        if let Some(r) = &self.reload {
+            let now = stamp(&r.watch);
+            let mut seen = r.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if *seen != now {
+                *seen = now;
+                let (rows, problems) = Check::read(&(r.fresh)());
+                if problems.is_empty() {
+                    *self.rows.write().unwrap_or_else(|e| e.into_inner()) = rows;
+                }
+            }
+        }
+        self.rows.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `auto`, `deploy` or `off`.
+    fn mode(&self) -> String {
+        self.settings.as_ref().map_or_else(|| "auto".into(), |s| s.word("check.mode", "auto"))
+    }
+
+    fn read(tables: &Tables) -> (Rows, Vec<Problem>) {
         let (mut rows, mut problems) = (Vec::new(), Vec::new());
         for id in tables.ids(CheckRow::NAME) {
             match tables.get::<CheckRow>(id) {
@@ -189,28 +291,36 @@ impl Check {
                 Err(p) => problems.push(p),
             }
         }
-        (Check { rows }, problems)
+        let from = rows.iter().filter_map(|r| tables.said_in(CheckRow::NAME, &r.id, "").map(|f| (r.id.clone(), f))).collect();
+        (Rows { list: rows, from }, problems)
     }
 
     /// The check that applies to the folder.
-    pub fn row_for<'a>(&'a self, dir: &'a std::path::Path) -> Option<&'a CheckRow> {
-        self.rows_in(dir, true).find(|r| !r.named)
+    pub fn row_for(&self, dir: &std::path::Path) -> Option<CheckRow> {
+        rows_in(&self.now().list, dir, true).find(|r| !r.named).cloned()
     }
 
-    /// The rows that apply in `dir`; `top`: it is the folder the check is given, not one found above a write.
-    fn rows_in<'a>(&'a self, dir: &'a std::path::Path, top: bool) -> impl Iterator<Item = &'a CheckRow> + 'a {
-        self.rows.iter().filter(move |r| {
-            (top || !r.top)
-                && r.files.iter().any(|f| present(dir, f))
-                && r.also.iter().all(|f| present(dir, f))
-                && (!r.if_found || found(r, dir))
-                && r.needs.as_ref().is_none_or(|n| std::fs::read_to_string(dir.join(&n.file)).is_ok_and(|t| t.contains(&n.contains)))
-        })
+    /// The layer and file a row was read from (`home:checks/project.toml`).
+    pub fn from(&self, id: &str) -> Option<String> {
+        self.now().from.get(id).cloned()
     }
+}
 
+/// The rows that apply in `dir`; `top`: it is the folder the check is given, not one found above a write.
+fn rows_in<'a>(rows: &'a [CheckRow], dir: &'a std::path::Path, top: bool) -> impl Iterator<Item = &'a CheckRow> + 'a {
+    rows.iter().filter(move |r| {
+        (top || !r.top)
+            && r.files.iter().any(|f| present(dir, f))
+            && r.also.iter().all(|f| present(dir, f))
+            && (!r.if_found || found(r, dir))
+            && r.needs.as_ref().is_none_or(|n| std::fs::read_to_string(dir.join(&n.file)).is_ok_and(|t| t.contains(&n.contains)))
+    })
+}
+
+impl Check {
     /// The folder a plan item's check runs in. The nearest folder at or above each of its `writes` (inside `root`) where a row applies,
     /// the first write that has one first; else `root`, as it was before. A path that leaves `root` is not looked at.
-    fn project_dir(&self, root: &std::path::Path, writes: &[String]) -> std::path::PathBuf {
+    fn project_dir(rows: &[CheckRow], root: &std::path::Path, writes: &[String]) -> std::path::PathBuf {
         for w in writes.iter().filter(|w| !w.starts_with('/') && !w.split('/').any(|c| c == "..")) {
             // a write that is a folder (`cli`, as a brief names the folder a chat makes) is looked in first, a file from its folder on
             let mut dir = root.join(w);
@@ -218,7 +328,7 @@ impl Check {
                 dir.pop();
             }
             while dir != root && dir.starts_with(root) {
-                if self.rows_in(&dir, false).next().is_some() {
+                if rows_in(rows, &dir, false).next().is_some() {
                     return dir;
                 }
                 dir.pop();
@@ -231,7 +341,7 @@ impl Check {
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         // the rows that name the project's own interpreter share the name of the row they come before
-        for n in self.rows.iter().filter(|r| !r.named).map(|r| short(&r.id)) {
+        for n in self.now().list.iter().filter(|r| !r.named).map(|r| short(&r.id)) {
             if !names.contains(&n) {
                 names.push(n);
             }
@@ -242,7 +352,7 @@ impl Check {
     /// The command line of each row a folder has by default, as a line of words: what a shell approval for one of the project's checks reads as.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
-        for l in self.rows.iter().filter(|r| !r.named).map(|r| r.argv.join(" ")) {
+        for l in self.now().list.iter().filter(|r| !r.named).map(|r| r.argv.join(" ")) {
             if !lines.contains(&l) {
                 lines.push(l);
             }
@@ -294,7 +404,7 @@ impl Doer for Check {
     }
 
     fn probe(&self) -> Probe {
-        Probe { installed: true, version: None, authed: true, detail: format!("{} checks described", self.rows.len()) }
+        Probe { installed: true, version: None, authed: true, detail: format!("{} checks described", self.now().list.len()) }
     }
 
     fn caps(&self) -> Caps {
@@ -308,28 +418,51 @@ impl Doer for Check {
     fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
         let (tx, rx) = mpsc::channel::<Msg>();
         let out = cx.out.clone();
+        // the project is checked by deploying it, or not at all: nothing runs here, and the piece reads unproven
+        let mode = self.mode();
+        if mode != "auto" {
+            let what = if mode == "deploy" { "checked by deploying (check.mode = deploy): nothing runs here".to_string() } else { "not checked here (check.mode = off): nothing runs".to_string() };
+            not_run(out, what);
+            return Ok(Box::new(CheckRun { tx }));
+        }
+        let rows = self.now();
         // a plan item names its check; the row of that name wins where it applies, else the first row that does
         let named = cx.spec.input.get("check").and_then(|c| c.as_str()).unwrap_or_default();
         let writes: Vec<String> = cx.spec.input.get("writes").and_then(|w| w.as_array()).into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
-        let dir = self.project_dir(&cx.site.dir, &writes);
+        let dir = Check::project_dir(&rows.list, &cx.site.dir, &writes);
         // a chore says `strict`: the check it names, or none, and never the folder's tests in its place
         let strict = cx.spec.input.get("strict").and_then(|c| c.as_bool()).unwrap_or(false);
         // a row for the top of a folder applies in the folder the check is given only
         let top = dir == cx.site.dir;
-        let Some(row) = self.rows_in(&dir, top).find(|r| is_named(r, named)).or_else(|| self.rows_in(&dir, top).find(|r| !r.named).filter(|_| !strict)).cloned() else {
+        let found = rows_in(&rows.list, &dir, top).find(|r| is_named(r, named)).or_else(|| rows_in(&rows.list, &dir, top).find(|r| !r.named).filter(|_| !strict)).cloned();
+        // the notes name another command and nobody said which is this project's: not run until a person picks
+        if let Some(why) = (!strict).then(|| self.undecided(found.as_ref(), found.as_ref().and_then(|r| rows.from.get(&r.id)))).flatten() {
+            not_run(out, why);
+            return Ok(Box::new(CheckRun { tx }));
+        }
+        let Some(row) = found else {
             let dir = cx.site.dir.display().to_string();
             let what = if strict { format!("no `{named}` check applies in {dir}") } else { format!("no check applies in {dir}: none of the described projects is there") };
-            std::thread::spawn(move || {
-                out.send(RunEv::NotRun(what.clone()));
-                out.send(RunEv::End { answer: Some(what), todo_left: 0 });
-            });
+            not_run(out, what);
             return Ok(Box::new(CheckRun { tx }));
         };
+        // what is about to run is said before it runs, not only after
+        let from = rows.from.get(&row.id).map(|f| format!(", from {f}")).unwrap_or_default();
+        out.send(RunEv::Notice(format!("runs `{}` in {} (row {}{from})", row.argv.join(" "), dir.display(), row.id)));
+        drop(rows);
         let launch = self.launch(&row, &cx, dir, top);
         let exit_tx = tx.clone();
         std::thread::spawn(move || run(&row, &launch, &rx, exit_tx, &out));
         Ok(Box::new(CheckRun { tx }))
     }
+}
+
+/// The check ends at once, not run, saying why.
+fn not_run(out: Emit, what: String) {
+    std::thread::spawn(move || {
+        out.send(RunEv::NotRun(what.clone()));
+        out.send(RunEv::End { answer: Some(what), todo_left: 0 });
+    });
 }
 
 fn run(row: &CheckRow, launch: &Launch, rx: &mpsc::Receiver<Msg>, exit_tx: Sender<Msg>, out: &Emit) {
@@ -385,10 +518,10 @@ fn run(row: &CheckRow, launch: &Launch, rx: &mpsc::Receiver<Msg>, exit_tx: Sende
     let verdict = judge(row, exit.code, timed_out, &text);
     out.send(RunEv::Shell { cmd: row.argv.join(" "), out: tail(&text, TAIL), exit: exit.code.unwrap_or(-1) });
     match verdict {
-        Verdict::Pass => out.send(RunEv::End { answer: Some(format!("{}: passed", row.id)), todo_left: 0 }),
+        Verdict::Pass => out.send(RunEv::End { answer: Some(format!("`{}` ({}): passed", row.argv.join(" "), row.id)), todo_left: 0 }),
         Verdict::Unrunnable(why) => {
             out.send(RunEv::NotRun(why.clone()));
-            out.send(RunEv::End { answer: Some(format!("{}: not run — {why}; that is no evidence either way", row.id)), todo_left: 0 })
+            out.send(RunEv::End { answer: Some(format!("`{}` ({}): not run — {why}; that is no evidence either way", row.argv.join(" "), row.id)), todo_left: 0 })
         }
         Verdict::Fail(code) => out.send(RunEv::Error(format!("{} check failed (exit {code}):\n{}", row.id, tail(&text, TAIL)))),
     };

@@ -24,6 +24,7 @@ default = true
 
 [[setting]]
 id = "look.misses"
+requires = ["look.generate"]
 doc = "How many misses start a pass (else a day with any); never more than one pass an hour, never while a task works."
 ty = "int"
 default = 12
@@ -59,6 +60,7 @@ default = true
 
 [[setting]]
 id = "complete.decider"
+requires = ["complete.on"]
 doc = "A Decider puts first the suggestion you most likely mean, marked ~, after a pause in typing: it picks among what code found and writes nothing. It acts only where a Decider is set up and has passed its cases, at most complete.decider_day times a day; off, or with none, code's order alone."
 ty = "bool"
 default = true

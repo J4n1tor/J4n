@@ -55,9 +55,10 @@ fn settings() -> String {
     let count: usize = all.iter().map(|(_, r)| r.len()).sum();
     out += &format!("# Settings\n\nEvery setting J4n has: {count}, from {} packs. A setting of a pack that is off does nothing. ", all.len());
     out += "*Live* no: an edit takes effect at the next start. *Shown*: under Settings › Features (else only under All). ";
-    out += "*Follows*: the value `auto` means what that other setting says. Under each table, the full text of every setting whose first sentence is not all of it.\n\n";
+    out += "*Links*: `follows` is what the value `auto` means, `needs` what it needs to have a say, `acts only when` the state it acts in, `packs.full` what it holds under that switch; a setting whose links do not hold keeps its value and its row says why it has no say now. ";
+    out += "Under each table, the full text of every setting whose first sentence is not all of it.\n\n";
     for (pack, rs) in &all {
-        out += &format!("## {pack}\n\n| Setting | Type | Default | Words | Live | Shown | Follows | What it does |\n|---|---|---|---|---|---|---|---|\n");
+        out += &format!("## {pack}\n\n| Setting | Type | Default | Words | Live | Shown | Links | What it does |\n|---|---|---|---|---|---|---|---|\n");
         let mut rs = rs.clone();
         rs.sort_by_key(|r| text(r.get("id")));
         for r in &rs {
@@ -75,7 +76,7 @@ fn settings() -> String {
                 cell(if words.is_empty() { &range } else { &words }),
                 if r.get("live").and_then(Value::as_bool) == Some(false) { "no" } else { "yes" },
                 if r.get("basic").and_then(Value::as_bool) == Some(true) { "yes" } else { "" },
-                text(r.get("auto")).replace('|', "\\|"),
+                links(r),
                 cell(&doc)
             );
         }
@@ -89,6 +90,18 @@ fn settings() -> String {
         out += "\n";
     }
     out
+}
+
+/// What a setting follows, needs and acts under, and what `packs.full` gives it, as one cell.
+fn links(r: &Value) -> String {
+    let list = |k: &str| r.get(k).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let mut said = Vec::new();
+    for (word, have) in [("follows", r.get("auto").and_then(Value::as_str).map(|a| format!("`{a}`")).unwrap_or_default()), ("needs", list("requires")), ("acts only when", list("only_when")), ("packs.full:", r.get("full").map(shown).unwrap_or_default())] {
+        if !have.is_empty() {
+            said.push(format!("{word} {have}"));
+        }
+    }
+    said.join("; ").replace('|', "\\|")
 }
 
 /// The first sentence of a doc: up to the first `. ` that is not inside backticks.
@@ -132,7 +145,8 @@ fn packs_doc() -> String {
     let mut out = String::from(HEAD);
     out += "# Packs\n\nEverything J4n does beyond its core is a pack: TOML rows for settings, rules, gates, flows, connectors, pages and commands ";
     out += "(see [PACKS-GUIDE](../PACKS-GUIDE.md)). *On* yes: on when nothing was set; the others are turned on with `:pack on <id>`.\n\n";
-    out += "| Pack | On | Stability | Needs | What it adds | What it is |\n|---|---|---|---|---|---|\n";
+    out += "*Sets when turned on*: what the pack's ready card offers to set as it is turned on.\n\n";
+    out += "| Pack | On | Stability | Needs | What it adds | Sets when turned on | What it is |\n|---|---|---|---|---|---|---|\n";
     let mut kinds: BTreeMap<String, String> = BTreeMap::new();
     for (id, _) in packs() {
         let dir = root().join("packs").join(&id);
@@ -143,15 +157,22 @@ fn packs_doc() -> String {
     for (id, m) in packs() {
         let needs = m.get("needs").and_then(Value::as_array).map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
         out += &format!(
-            "| `{id}` | {} | {} | {} | {} | {} |\n",
+            "| `{id}` | {} | {} | {} | {} | {} | {} |\n",
             if on.contains(&id.as_str()) { "yes" } else { "" },
             text(m.get("stability")),
             needs,
             kinds.get(&id).cloned().unwrap_or_default(),
+            ready_set(&m),
             cell(&text(m.get("summary")))
         );
     }
     out
+}
+
+/// What a pack's `[ready.set]` sets: `lanes = orchestrate`.
+fn ready_set(m: &Value) -> String {
+    let set = m.get("ready").and_then(|r| r.get("set")).and_then(Value::as_table);
+    set.map(|t| t.iter().map(|(k, v)| format!("`{k} = {}`", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default().replace('|', "\\|")
 }
 
 #[test]

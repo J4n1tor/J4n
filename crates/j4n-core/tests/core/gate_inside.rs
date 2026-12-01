@@ -277,6 +277,10 @@ fn what_stays_inside_is_taken_and_a_build_folder_may_be_removed() {
     ] {
         assert_eq!(g.inside(&shell(line)).unwrap().word(), "inside", "`{line}` -> {:?}", g.inside(&shell(line)));
     }
+    // `sed -i` edits the files it is given and no other: a script that runs each line as a command or writes another file, or one from a file, is not inside
+    for line in ["sed -i 's/.*/&/e' src/a.py", "sed -i 's/a/b/w /home/user/out' src/a.py", "sed -i -e p -e 'w out' src/a.py", "sed -i -f x.sed src/a.py"] {
+        assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "`{line}`");
+    }
     // a loop over written-out literals binds its names to them, and an f-string of such names is each path it makes: read, and asked when one leaves
     let spelled = |dir: &str| format!("python3 - <<'EOF'\nfor f, lab in (('en', 'a'), ('he', 'b')):\n    p = f'{dir}/{{f}}.py'\n    s = open(p).read()\n    open(p, 'w').write(s + lab)\nEOF");
     assert_eq!(g.inside(&shell(&spelled("src/locales"))).unwrap().word(), "inside");

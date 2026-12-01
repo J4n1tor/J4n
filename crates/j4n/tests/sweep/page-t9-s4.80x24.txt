@@ -4,21 +4,21 @@
 Features Look This Session All Keys Loop Gates 󰏖 Packs Commands
 ───────────────────────────━━━──────────────────────────────────────────────────
   setting                   now                               what it does
-├   approval.inside         auto
-│   auto (the default): on while lanes is orchestrate, off else; on and off
-│   that you set win. On: an approval no rule has a say about (or that only the
-│   rule for an unreadable line asks, for invisible characters inside the text
-│   a here-document gives Python) is said yes to by the Gate when its effect
-│   stays inside the project, a chat's worktree or the task's own temporary
-│   folder: an edit, a test run (cargo test, uv run pytest, npm test), a
-│   linter, a script of the project named for a check (scripts/verify.sh), a
-│   remove of build folders, Python on the line that opens only files it names
-│   inside the project. A line that is inside but for the paths of some Python,
-│   built while it runs, is put to a Decider (the point inside), which may say
-│   inside or ask; no Decider, or an unsure one, asks you. You are still asked
-│   for anything outside the project, the network, credentials, a delete that
-│   is not of build folders, git push, a deploy and a remote line, and for what
-│   a rule of yours asks. The Log says who said yes: rule:gate ("inside the
-│   project: …") or decider:<id> ("inside, harmless: …"). A run that denies
-│   every ask keeps it off.
+├ 󰔡 approval.allow          on
+│   On, the default: the approval card of a shell line that reaches another
+│   machine (ssh), or that first sets its variables from one command of the
+│   project (eval "$(CMD)" && …), offers allow. Pressed (twice, as every answer
+│   that widens), it lets the rest of that task's lines of the same kind go on
+│   without a card: the same head, the same hosts, the programs of the line or
+│   a reader, read by code each time. The doer may then run any code on those
+│   hosts for that task, also code J4n cannot read (a remote script of Python);
+│   a delete, a wipe, a secret read, elevated rights, a push, a write outside
+│   the project, another host or head, what a rule blocks, and any line of a
+│   task that read content from the web still ask or are refused. It ends with
+│   the task. Off: the card offers what it offered before.
+│   default on
+├   approval.inside         auto                              auto (the default…
+├ 󰔡 box.net                 on                                Whether a boxed t…
+├   box.unavailable         refuse                            When no box can r…
+├   box.use                 auto                              Which box row a t…
  1 waits for you  today $0.1200  󰗑 Decider on · no key  project         ⌃g keys

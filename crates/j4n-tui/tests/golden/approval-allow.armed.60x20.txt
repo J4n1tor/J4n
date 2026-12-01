@@ -1,0 +1,20 @@
+
+  󰍩 Chat                                         j4n 0.0.0
+ ━━━━━━━━──────────────────────────────────────────────────
+▌ restart the app on the panel host                  12:29 ▐
+  ╰─ 󰘥  B claude sonnet
+╭──────────────────────────────────────────────────────────╮
+│ 󰘥 B claude                                        󰔛 0:04 │
+│ eval "$(uv run python -m app.hosts --file .hosts get     │
+│ panel --format shell)" && ssh -i keys/node_ed25519       │
+│ root@"$PANEL_HOST" 'systemctl restart app'               │
+│ ▕████▊░░░▏ 60   󰉖 demo                                   │
+│   1  󰄬 yes                                               │
+│   2  󰅖 no                                                │
+│   3  󰄬 yes · any code on $PANEL_HOST for this …  3 again │
+│   4  󰙧 stop B                                            │
+╰──────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────╮
+│ ask for something                                  → 󰘥 B │
+╰──────────────────────────────────────────────────────────╯
+

@@ -559,3 +559,32 @@ fn a_tool_list_leaves_out_what_the_model_is_offered_and_a_call_to_a_tool_it_was_
         assert_eq!(offered, want);
     }
 }
+
+#[test]
+fn a_later_line_of_the_session_keeps_the_sections_the_first_line_gave_once_and_drops_the_others() {
+    let mock = Mock::start(|_, _| answer("ok"));
+    let b = bench(ModelDoer::new(config(&mock)));
+    let mut spec = TaskSpec::new("hello", "gpt");
+    let first = "## contract\nWork.\n\n## inbox\nan old line\n\n## guide\nRun ./scripts/verify.sh first.";
+    spec.input = json!({ "brief": first, "brief_once": "## guide\nRun ./scripts/verify.sh first." });
+    let mut id = b.tasks.spawn(spec, Actor::Operator).unwrap();
+    b.end(&id);
+    assert_eq!(mock.seen()[0].json()["messages"][0]["content"], format!("You are brief.\n\n{first}"), "the first line's Brief is said once");
+    // the second and third lines carry the contract alone: the guide stays, the line's own sections are its own
+    for (n, brief) in [(1, "## contract\nMore."), (2, "## contract\nLast.")] {
+        let mut again = TaskSpec::new("more", "gpt");
+        again.input = json!({ "brief": brief });
+        again.resume = b.tasks.book().get(&id).unwrap().session;
+        id = b.tasks.spawn(again, Actor::Operator).unwrap();
+        b.end(&id);
+        let system = mock.seen()[n].json()["messages"][0]["content"].as_str().unwrap().to_string();
+        assert_eq!(system, format!("You are brief.\n\n{brief}\n\n## guide\nRun ./scripts/verify.sh first."));
+        assert!(!system.contains("an old line") && !system.contains("Work."), "{system}");
+    }
+    // a new session keeps nothing of another
+    let mut fresh = TaskSpec::new("new", "gpt");
+    fresh.input = json!({ "brief": "## contract\nNew." });
+    let id = b.tasks.spawn(fresh, Actor::Operator).unwrap();
+    b.end(&id);
+    assert_eq!(mock.seen()[3].json()["messages"][0]["content"], "You are brief.\n\n## contract\nNew.");
+}

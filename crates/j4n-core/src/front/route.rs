@@ -48,6 +48,8 @@ impl Front {
         self.second_step(thread);
         // what the orchestrator is told of the chat (its turn that ended, its plan), and what Main is told of the chats it started
         self.orch_step(thread);
+        // a check that ended not run because nobody said how the project is checked: the one card that asks
+        self.check_how_step(thread);
         self.digest_step(thread);
         self.held_step(thread);
         self.access_main_step(thread);

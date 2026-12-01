@@ -20,7 +20,7 @@ What a line can start with, per pack. A command of a pack that is off leads to t
 | `:stop` `:abort` | Stop the task of the thread; its session is kept, so the next line carries on in it. |
 | `:kill` | Stop the task of the thread and take its process down. |
 | `:status` | Say which doer and model the thread is bound to, and what it is doing. |
-| `:help` `:?` | List the commands. |
+| `:help` `:?` | List every command of the packs that are on, with what it does; `:help <words>` lists those that hold the words. |
 | `:quit` `:q` `:exit` | Leave J4n. |
 | `:restart` | Restart: J4n is the build on disk now, with the chat where it was; if that build does not come up, the one before it comes back. A row that says `⟳ next start` has `r` for it, and the note of such an edit `⏎`. |
 | `:probe` | Put the probe cases to the deciders and models that answer for the ask points, and say how each did: `:probe` or `:probe decider:jev`. One that has not passed does not answer a question. |
@@ -30,7 +30,7 @@ What a line can start with, per pack. A command of a pack that is off leads to t
 | `:tips` | List what J4n has proposed for itself, and what became of it, in the chat. |
 | `:ask` | Send the line after it to the model as it is: `:ask show me the usage` is not taken for `/usage`. |
 | `:pack` `:packs` | List the packs: which are on, which were left out and why. |
-| `:lanes` | Say what acts on its own, or set it: `single` (a line is a task), `auto` (the plan keeper and scout and review branches), `wide` (also pieces in held worktrees) or `orchestrate` (Main, its chats and the crew: the one switch). Settings › All › lanes does the same, and `u` there takes it back. |
+| `:lanes` | Say what acts on its own, or set it: `single` (a line is a task), `auto` (the plan keeper and scout and review branches), `wide` (also pieces in held worktrees) or `orchestrate` (Main, its chats and the crew: the one switch). `:lanes orchestrate on claude sonnet` writes the mode, the main lane's doer and its model as one edit that one `:undo` takes back; nothing runs to check the words, and words that cannot be mapped are refused with the reason. A part `; <doer> when <kind>` is refused: it is not built, because the read of a line cannot tell that it needs none of Main's session. From a shell, quote the words (`j4n lanes "auto on claude"`), since `;` ends a shell command. Settings › All › lanes does the same, and `u` there takes it back. |
 | `:grant` `:grants` | The grants you gave that still count (once, this task, this session, always here): `:grant` lists them, `:grant back <id>` takes one back, and the thing is asked again. Settings › Gates `x` does the same. |
 | `:key` | Remove a provider's key that J4n keeps: `:key remove own`. Agents › Providers `x` does the same, on the card. A key is typed on its row there (`⏎`), never on a line: a line is kept in the Log. |
 | `:calibrate` | Say what a request has to cost to teach J4n what a window of your plan is worth, and, with `yes`, run it. It spends part of the window, so it never runs by itself. |

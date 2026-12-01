@@ -313,6 +313,9 @@ pub struct Profile {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// In place of the row's `reads` while a task has this profile (`lean` reads no notes of its own).
+    #[serde(default)]
+    pub reads: Option<Vec<String>>,
 }
 
 /// The two profiles of a CLI doer, `full` (work in the project: what the tool loads by itself) and `lean` (a chore, a light line, a
@@ -367,6 +370,13 @@ pub struct Connector {
     /// For `claude-stream`: the profiles a task is started with.
     #[serde(default)]
     pub profile: Profiles,
+    /// The project's notes for agents the program reads by itself, so that J4n does not send them again: each a path at the top of the
+    /// project, `a|b` the first of them there, a `*` any name in the last part.
+    #[serde(default)]
+    pub reads: Vec<String>,
+    /// Whether it follows the `@path` imports of what it reads.
+    #[serde(default)]
+    pub imports: bool,
     /// For a program with permission rules of its own: the config J4n makes for each task, and the arguments that go with it.
     #[serde(default)]
     pub guard: Option<GuardSpec>,
@@ -1001,13 +1011,18 @@ impl Connectors {
     /// The doers a task of `role` is started lean for, and whose `lean` profile says something: the places a `light` line may go to. With the
     /// setting `profile` at `full`, or a `lean` that is empty, none.
     pub fn lean_doers(&self, role: &str) -> Vec<String> {
-        use crate::claude::Pick;
-        let used = |c: &Connector| match c.pick {
-            Pick::Full => false,
-            Pick::Lean => true,
-            Pick::Auto => c.profile.lean_for.iter().any(|r| r == role),
-        };
-        self.list.iter().filter(|c| c.dialect == Dialect::ClaudeStream && !(c.profile.lean.args.is_empty() && c.profile.lean.env.is_empty()) && used(c)).map(|c| c.id.clone()).collect()
+        self.list.iter().filter(|c| c.dialect == Dialect::ClaudeStream && !(c.profile.lean.args.is_empty() && c.profile.lean.env.is_empty()) && c.pick.lean(&c.profile.lean_for, Some(role))).map(|c| c.id.clone()).collect()
+    }
+
+    /// What each doer reads of the project's notes by itself, for a task of a role, as the rows say now: a lean task reads what its
+    /// profile says. A doer no row names reads nothing.
+    pub fn reads(&self) -> impl Fn(&str, Option<&str>) -> j4n_core::front::Reads + Send + Sync + 'static {
+        let rows: Vec<Connector> = self.list.clone();
+        move |doer, role| {
+            let Some(c) = rows.iter().find(|c| c.id == doer) else { return j4n_core::front::Reads::default() };
+            let lean = c.profile.lean.reads.as_ref().filter(|_| c.pick.lean(&c.profile.lean_for, role));
+            j4n_core::front::Reads { files: lean.unwrap_or(&c.reads).clone(), imports: c.imports, lean: lean.is_some() }
+        }
     }
 
     /// Say that the program of `id` is `program` (the operator's own, from the environment).

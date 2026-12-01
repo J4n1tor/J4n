@@ -1131,8 +1131,22 @@ fn the_project_check_is_run_where_the_work_was_done_by_default_and_not_when_the_
     assert_eq!((queued[0]["data"]["spec"]["place"].as_str(), queued[0]["by"]["rule"].as_str()), (Some("@t1"), Some("lane-check")));
     let check = queued[0]["task"].as_str().unwrap();
     let settled: Vec<&serde_json::Value> = of_kind(&events, "task.settled").into_iter().filter(|e| e["task"] == check).collect();
-    assert_eq!(settled[0]["data"]["answer"], "7-make: passed", "{}", o.err);
+    assert_eq!(settled[0]["data"]["answer"], "`make test` (7-make): passed", "{}", o.err);
     assert_eq!(read(&d.project().join("checked-in.txt")).trim(), d.project().canonicalize().unwrap().display().to_string(), "it ran in the folder the work was done in");
+}
+
+#[test]
+fn a_project_checked_by_deploying_or_not_at_all_queues_no_check_after_a_change() {
+    for mode in ["deploy", "off"] {
+        let d = Dirs::new("check-mode");
+        repo(&d, "test:\n\tpwd > checked-in.txt\n");
+        d.defaults_as_shipped(); // check.after on, as it ships
+        setting(&d, "check.mode", &format!("\"{mode}\""));
+        let o = j4n(&d, &["run", "write a.txt two; say changed", "--doer", "test", "--approval", "full"], None, &[]);
+        assert_eq!((o.rc, o.out.as_str()), (0, "changed\n"), "{}", o.err);
+        assert!(of_kind(&log_events(&d), "task.queued").iter().all(|e| e["data"]["spec"]["doer"] != "check"), "{mode}: {}", o.err);
+        assert!(!d.project().join("checked-in.txt").exists());
+    }
 }
 
 #[test]

@@ -52,9 +52,10 @@ fn change(act: &Action) -> Vec<Row> {
     }
 }
 
-/// What a grant of `scope` says on its row for `act`, when it says more than its word: the program, or the folder, it is for.
-fn grant_label(scope: grant::Scope, act: &Action) -> String {
+/// What a grant of `scope` says on its row for `act`, when it says more than its word: the program, or the folder, it is for, or what the task may do.
+fn grant_label(scope: grant::Scope, act: &Action, gate: &crate::gate::Gate) -> String {
     match scope {
+        grant::Scope::Allow => gate.allow_draft(act).map(|a| a.says()).unwrap_or_default(),
         grant::Scope::Program => format!("yes · allow `{} …` in this folder for this session", grant::program_of(act).unwrap_or_default()),
         grant::Scope::Folder => format!("yes · allow writes in {} for this session", grant::folder_of(&act.target).unwrap_or_default()),
         _ => String::new(),
@@ -74,7 +75,7 @@ pub fn view(front: &Front, o: &OpenAsk, now_ms: u64) -> Option<AskView> {
             // the grants a yes could be kept for each widen what is allowed; the core says so, and the screen asks for the key twice
             let scopes: Vec<_> = verdict.as_ref().zip(gate).map(|((act, v), gate)| gate.offers(act, v)).unwrap_or_default().into_iter().filter(|s| *s != grant::Scope::Once).collect();
             let act = spec.act.as_deref();
-            let options = scopes.iter().map(|s| Choice { id: s.word().into(), label: act.map(|a| grant_label(*s, a)).unwrap_or_default(), by: By::Core, widens: true, ..Choice::default() }).collect();
+            let options = scopes.iter().map(|s| Choice { id: s.word().into(), label: act.zip(gate).map(|(a, g)| grant_label(*s, a, g)).unwrap_or_default(), by: By::Core, widens: true, ..Choice::default() }).collect();
             (Shape::Approval, options, *risk, scopes.iter().map(|s| s.word().to_string()).collect())
         }
         AskShape::Choice { options } => {

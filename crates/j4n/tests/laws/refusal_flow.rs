@@ -1,5 +1,5 @@
 //! A refusal leads somewhere. The note that says why carries the act that mends it, and `⏎` on
-//! an empty composer does it while the note is the chat's newest row. `:chats` while the chats are off offers the Features switch, so
+//! an empty composer does it while the note is the chat's newest row. `:chats` while the chats are off offers their switch, so
 //! the first refusal a new user meets leads on; a command of a pack that is off turns the pack on; the first start's row, a line no agent can take and the
 //! Setup card each open Agents › Setup, and the card asks once per J4n home.
 //! The real front, Serve, proposer and TUI, with keys only.

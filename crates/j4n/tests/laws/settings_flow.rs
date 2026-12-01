@@ -52,7 +52,7 @@ fn the_basic_switches_are_the_features_rows_and_every_switch_is_flipped_in_all_f
     // Features lists the settings marked `basic` and no other: the switches an operator changes, each with its one plain line
     let features = rows(&mut serve, "settings-features");
     let keys: Vec<&str> = features.iter().map(|r| r.key.as_str()).collect();
-    assert_eq!(keys, ["approval.inside", "chats.on", "check.after", "cost.show", "lane.doer", "lane.model", "lanes", "packs.full", "tabs.all", "theme.marks", "theme.palette"]);
+    assert_eq!(keys, ["approval.inside", "check.mode", "cost.show", "lane.doer", "lane.model", "lanes", "tabs.all", "theme.marks", "theme.palette"]);
     for r in &features {
         let brief = &r.cells[3].text;
         assert!(!brief.is_empty() && brief.chars().count() <= 100 && !brief.contains('`'), "{}: one plain line: {brief:?}", r.key);
@@ -263,5 +263,45 @@ fn keys_hold_off_keeps_todays_two_flags_and_its_row_says_it_waits_for_the_next_s
     // what the screen reads as it starts
     assert!(!j4n::keys_hold(&world.front), "off: {:?}", notes(&world));
     assert_eq!(j4n_tui::term::key_flags(false).bits(), 0b0011, "off: disambiguate and event types, as before");
+    world.close();
+}
+
+/// The notes of the Log that say a setting has no say, with the act each offers.
+fn no_say(w: &World) -> Vec<(String, Json)> {
+    w.front.log().sync();
+    w.front.log().read(0).filter(|e| e.kind == "chat.note" && e.data["text"].as_str().is_some_and(|t| t.contains("has no say"))).map(|e| (e.data["text"].as_str().unwrap_or_default().to_string(), e.data["act"].clone())).collect()
+}
+
+#[test]
+fn an_edit_that_turns_on_a_setting_with_no_say_says_so_once_and_offers_what_it_needs_and_writes_nothing_else() {
+    let d = Dirs::new("settings-no-say");
+    let world = open(&d);
+    let mut serve = Serve::new(world.front.clone());
+    serve.up(Up::Hello { api: j4n_proto::API });
+    let set = |serve: &mut Serve, id: &str, value: Json| send(serve, Intent::Set { kind: "setting".into(), id: id.into(), field: "value".into(), value });
+    set(&mut serve, "crew.envoys", json!("on"));
+    let said = no_say(&world);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, "crew.envoys is on, and has no say now: crew.on is off · ⏎ turns crew.on on", "it says the key in words");
+    let lead: Intent = serde_json::from_value(said[0].1["intent"].clone()).unwrap();
+    assert_eq!(lead, Intent::Set { kind: "setting".into(), id: "crew.on".into(), field: "value".into(), value: json!(true) }, "it leads to what it needs");
+    assert!(!world.front.cfg().crew.on, "the note offers; nothing is written by itself");
+    // an edit of another setting says nothing more, and neither does the word whose followers turn off with it
+    let keys = row(&mut serve, "settings", "look.keys_row");
+    send(&mut serve, act(&keys, " ").unwrap());
+    set(&mut serve, "lanes", json!("orchestrate"));
+    assert_eq!(world.front.cfg().lanes, j4n_core::branch::Switch::Orchestrate, "the word was said");
+    set(&mut serve, "lanes", json!("single"));
+    assert_eq!(world.front.cfg().lanes, j4n_core::branch::Switch::Single);
+    assert_eq!(no_say(&world).len(), 1, "{:?}", no_say(&world));
+    // the crew turned off by hand: the word turns the envoys on through `auto`, which was not the operator's edit of them, so nothing is said
+    set(&mut serve, "crew.envoys", json!("auto"));
+    set(&mut serve, "crew.on", json!("off"));
+    set(&mut serve, "lanes", json!("orchestrate"));
+    assert!(world.front.cfg().crew.envoys && !world.front.cfg().crew.on, "the envoys follow the word, the crew stays off");
+    assert_eq!(no_say(&world).len(), 1, "{:?}", no_say(&world));
+    // the settings page says the same in the row's detail
+    let envoys = row(&mut serve, "settings", "crew.envoys");
+    assert!(envoys.detail.iter().any(|l| l.text == "has no say now: crew.on is off"), "{:?}", envoys.detail);
     world.close();
 }

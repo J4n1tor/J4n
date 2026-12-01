@@ -85,12 +85,7 @@ impl Hands {
 
     /// Put a pick row worded by its asker and wait: the answer, or `None` for the fallback (Esc, a ready answer that leaves it to J4n, or no key within the wait).
     pub fn ask_as(&self, a: &Asking) -> Option<Picked> {
-        let mut options = a.options.to_vec();
-        // the suggested one first
-        options.sort_by_key(|o| !o.recommended);
-        let id = format!("hand:{}", self.n.fetch_add(1, Ordering::SeqCst) + 1);
-        let held = Held { id: id.clone(), asker: a.asker.into(), question: a.question.into(), why: a.why.into(), line: crate::text::line(a.line, SHOWN), options, words: a.words, done: None };
-        self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(held);
+        let id = self.put(a);
         let end = Instant::now() + a.wait;
         let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
@@ -106,6 +101,33 @@ impl Hands {
             }
             open = self.woke.wait_timeout(open, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
         }
+    }
+
+    /// Put a pick row and return at once with its id, for [`Hands::taken`]: whoever put it waits on nothing.
+    pub fn put(&self, a: &Asking) -> String {
+        let mut options = a.options.to_vec();
+        // the suggested one first
+        options.sort_by_key(|o| !o.recommended);
+        let id = format!("hand:{}", self.n.fetch_add(1, Ordering::SeqCst) + 1);
+        let held = Held { id: id.clone(), asker: a.asker.into(), question: a.question.into(), why: a.why.into(), line: crate::text::line(a.line, SHOWN), options, words: a.words, done: None };
+        self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(held);
+        id
+    }
+
+    /// The answer to a row [`Hands::put`] put, once it has one, and the row goes: `Some(None)` is the fallback (Esc, or the row is gone).
+    /// `give_up`: the row is taken away unanswered. `None`: it still waits.
+    pub fn taken(&self, id: &str, give_up: bool) -> Option<Option<Picked>> {
+        let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(at) = open.iter().position(|h| h.id == id) else { return Some(None) };
+        if let Some(done) = open[at].done.clone() {
+            open.remove(at);
+            return Some(done);
+        }
+        if give_up {
+            open.remove(at);
+            return Some(None);
+        }
+        None
     }
 
     /// The pick rows that wait, as the screen is sent them.

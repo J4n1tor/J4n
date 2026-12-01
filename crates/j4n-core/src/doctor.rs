@@ -206,7 +206,7 @@ pub fn report(f: &Facts) -> Report {
     }
     // a pack that is on and is not basic says so and why: the folder uses it, an `enable` row, `packs.full`; it is not listed off
     if f.full {
-        rows.push(row("kept", "packs.full", "good", "on".into(), "every built-in pack but test is loaded · Settings › Features › packs.full turns it off"));
+        rows.push(row("kept", "packs.full", "good", "on".into(), "every built-in pack but test is loaded · Settings › All › packs.full turns it off"));
         // what it turned on, one row for each; the ones it leaves to the operator are named once, with the reason
         for (id, v) in &f.full_sets {
             rows.push(row("kept", id, "good", v.clone(), "on because of packs.full · your own row for it wins, Settings › Features shows it"));
@@ -222,16 +222,16 @@ pub fn report(f: &Facts) -> Report {
     }
     let kept = |id: &str| f.kept.iter().any(|(k, _)| id == format!("pack {k}"));
     for (id, what) in BASIC_OFF.iter().filter(|(id, _)| !kept(&format!("pack {id}"))) {
-        rows.push(row("off", &format!("pack {id}"), "dim", "off".into(), &format!("{what}; not in J4n basic · Settings › Packs › {id}: ⏎, or Settings › Features › packs.full for all")));
+        rows.push(row("off", &format!("pack {id}"), "dim", "off".into(), &format!("{what}; not in J4n basic · Settings › Packs › {id}: ⏎, or Settings › All › packs.full for all")));
     }
     // a key that is set while the pack that would use it is off: said once, with the key that turns the pack on
     if f.key && !kept("pack jev") {
         rows.push(row("key", "jev key", "warn", "key set, pack off".into(), &format!("the Decider would use your OpenRouter key · {SPAN}: o turns it on for every project")));
     }
     if f.orchestrating {
-        rows.push(row("kept", "lanes", "good", "orchestrate".into(), "the quick look, the crew's seats and the envoys follow the word (`auto`) · `:lanes single` turns them off"));
+        rows.push(row("kept", "lanes", "good", "orchestrate".into(), "the quick look, the chats, the crew's seats and the envoys follow the word (`auto`) · `:lanes single` turns them off"));
     }
-    for (id, why, how) in OFF.iter().filter(|(id, ..)| !kept(id) && !(f.orchestrating && *id == "lanes") && !(f.full && *id == "packs.full")) {
+    for (id, why, how) in OFF.iter().filter(|(id, ..)| !kept(id) && !(f.orchestrating && matches!(*id, "lanes" | "chats.on")) && !(f.full && (*id == "packs.full" || f.full_sets.iter().any(|(s, _)| s == id)))) {
         rows.push(row("off", id, "dim", "off".into(), &format!("{why} · {how}")));
     }
     Report { rows, default, checking: !waiting.is_empty() }
@@ -283,7 +283,7 @@ const OFF: [(&str, &str, &str); 28] = [
     ("pack bench", "runs cases that spend money; yours to start", "Settings › Packs › bench: ⏎"),
     ("pack terminal", "gives a model your tmux panes; a pack to choose", "Settings › Packs › terminal: ⏎"),
     ("pack test", "empty: the scripted test doer is in base (never for work)", "Settings › Packs › test: ⏎"),
-    ("packs.full", "J4n basic is the default; J4n full loads every pack built in, to try the whole of J4n", "Settings › Features › packs.full"),
+    ("packs.full", "J4n basic is the default; J4n full loads every pack built in, to try the whole of J4n", "Settings › All › packs.full"),
     ("connect.auto", "/connect takes the best guess instead of asking what a program is; off until the lab shows the guess is right", "Settings › All › connect.auto"),
     ("lanes", "single: auto planning did not beat it in our benchmarks; `orchestrate` is the one switch of Main, the chats, the crew and the envoys", "Settings › All › lanes"),
     ("inbox.mode", "off until the tags are measured; a line steers the task at once", "Settings › All › inbox.mode"),

@@ -301,3 +301,24 @@ fn a_chats_end_a_merge_and_a_plan_hang_from_no_line_of_the_top_chat() {
     let route = all.iter().find(|r| r.cells[0].text.starts_with('→')).unwrap_or_else(|| panic!("no route row: {all:?}"));
     assert_eq!(route.parent.as_deref(), Some(line.key.as_str()), "the route still answers the line it is for");
 }
+
+#[test]
+fn a_check_that_ended_well_without_running_is_not_said_to_have_passed_whatever_its_words() {
+    // the doer's own not-run fact decides, not its words: no check applies here, or the project is checked by deploying it
+    for words in ["no check applies in /home/user/p: none of the described projects is there", "checked by deploying (check.mode = deploy): nothing runs here"] {
+        let check = Scripted::new("check", vec![vec![Beat::NotRun(words.into()), end(words)]]);
+        let f = fx_deciding(vec![doer(1), check], Some("absent"), |c| {
+            on(c);
+            c.doer = Some("claude".into());
+        });
+        let first = f.turn("fix trailing commas in parser.rs");
+        let mut spec = j4n_core::task::TaskSpec::new(&format!("check what {} changed", first.id), "check");
+        spec.thread = first.spec.thread.clone();
+        let id = f.rig.tasks.spawn(spec, Actor::Core).expect("the check starts");
+        f.rig.finished(&id);
+        f.front.plan_step("c1");
+        let checked = f.rig.of_kind("chat.checked");
+        assert_eq!(checked.len(), 1, "{}", f.rig.dump());
+        assert_eq!(checked[0].data["verdict"].as_str(), Some("not run"), "{words}: {}", checked[0].data);
+    }
+}

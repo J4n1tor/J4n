@@ -104,6 +104,12 @@ struct Loopy {
 
 impl Loopy {
     fn new(rows: &str) -> Loopy {
+        let (check, problems) = Check::load(&tables(rows));
+        assert!(problems.is_empty(), "{problems:?}");
+        Loopy::of(check)
+    }
+
+    fn of(check: Check) -> Loopy {
         let (project, home) = (Scratch::new("check-p"), Scratch::new("check-h"));
         let clock = Arc::new(ManualClock::at(1_000));
         let opts = Opts { segment_bytes: 8 << 20, max_line: 1 << 20, checkpoint_every: 1000, clock };
@@ -112,8 +118,6 @@ impl Loopy {
         let folds = Folds::new(&project.join(".j4n/folds"));
         folds.attach(&log).expect("attaches");
         let timers = Arc::new(Timers::start(&log));
-        let (check, problems) = Check::load(&tables(rows));
-        assert!(problems.is_empty(), "{problems:?}");
         let mut lp = Loop::new(&log, &folds, &timers, project.path(), home.path());
         lp.doers = vec![Arc::new(check) as Arc<dyn Doer>];
         let (tasks, problems) = Tasks::start(lp).expect("starts");
@@ -144,7 +148,7 @@ fn a_check_that_passes_ends_well_and_a_shell_event_carries_its_real_exit() {
     let l = Loopy::new(&rows("argv = [\"sh\", \"-c\", \"echo fine; exit 0\"]"));
     l.project.put("go", "");
     let row = l.run();
-    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("c: passed")), "{}", l.dump());
+    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("`sh -c echo fine; exit 0` (c): passed")), "{}", l.dump());
     let shell: Vec<Ev> = l.events().into_iter().filter(|e| e.kind == "run.shell").collect();
     assert_eq!((shell[0].data["cmd"].as_str(), shell[0].data["exit"].as_i64(), shell[0].data["out"].as_str()), (Some("sh -c echo fine; exit 0"), Some(0), Some("fine")));
 }
@@ -165,7 +169,7 @@ fn a_check_that_cannot_run_here_ends_well_and_says_it_is_no_evidence() {
     let l = Loopy::new(&rows("argv = [\"sh\", \"-c\", \"echo cannot reach the registry; exit 1\"]\nunrunnable = [\"the registry\"]"));
     l.project.put("go", "");
     let row = l.run();
-    assert_eq!((row.state.clone(), row.answer.clone().unwrap_or_default()), (State::Done { ok: true }, "c: not run — its output says `the registry`; that is no evidence either way".to_string()), "{}", l.dump());
+    assert_eq!((row.state.clone(), row.answer.clone().unwrap_or_default()), (State::Done { ok: true }, "`sh -c echo cannot reach the registry; exit 1` (c): not run — its output says `the registry`; that is no evidence either way".to_string()), "{}", l.dump());
     let l = Loopy::new(&rows("argv = [\"/no/such/program\"]"));
     l.project.put("go", "");
     assert!(l.run().answer.unwrap().contains("not run — the program could not be run (exit 127)"), "{}", l.dump());
@@ -178,7 +182,7 @@ fn a_check_that_outlives_its_clock_is_killed_and_is_no_evidence() {
     let t = std::time::Instant::now();
     let row = l.run();
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
-    assert_eq!(row.answer.as_deref(), Some("c: not run — it did not finish in 1s; that is no evidence either way"), "{}", l.dump());
+    assert_eq!(row.answer.as_deref(), Some("`sleep 30` (c): not run — it did not finish in 1s; that is no evidence either way"), "{}", l.dump());
 }
 
 #[test]
@@ -252,8 +256,8 @@ fn a_python_tests_folder_whose_tests_need_a_pytest_that_is_not_there_is_not_run_
     let row = check.row_for(dir.path()).expect("a tests folder has a check");
     assert_eq!(row.id, "6-unittest");
     let out = "E\n======\nERROR: test_board (unittest.loader._FailedTest.test_board)\nImportError: Failed to import test module: test_board\n  File \"tests/test_board.py\", line 9, in <module>\n    import pytest\nModuleNotFoundError: No module named 'pytest'\n\nRan 1 test in 0.000s\n\nFAILED (errors=1)";
-    assert_eq!(judge(row, Some(1), false, out), Verdict::Unrunnable("its output says `no module named 'pytest'`".into()));
-    assert_eq!(judge(row, Some(1), false, "FAIL: test_score (test_board.TestBoard)\nAssertionError: 1 != 2\n\nRan 3 tests\n\nFAILED (failures=1)"), Verdict::Fail(1));
+    assert_eq!(judge(&row, Some(1), false, out), Verdict::Unrunnable("its output says `no module named 'pytest'`".into()));
+    assert_eq!(judge(&row, Some(1), false, "FAIL: test_score (test_board.TestBoard)\nAssertionError: 1 != 2\n\nRan 3 tests\n\nFAILED (failures=1)"), Verdict::Fail(1));
 }
 
 #[test]
@@ -281,7 +285,7 @@ fn python_test_files_at_the_top_of_a_flat_folder_have_unittest_as_their_check_an
     l.project.put("engine.py", "def add(a, b):\n    return a + b\n");
     l.project.put("test_engine.py", "import unittest\nimport engine\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(engine.add(1, 2), 3)\n");
     let row = l.run_with(serde_json::json!({ "check": "unittest", "writes": ["engine.py", "test_engine.py"] }));
-    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("65-unittest: passed")), "{}", l.dump());
+    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("`python3 -m unittest -q` (65-unittest): passed")), "{}", l.dump());
 }
 
 #[test]
@@ -293,7 +297,7 @@ fn a_row_for_the_top_of_a_folder_is_not_found_in_a_folder_above_a_write() {
     l.project.put("src/pkg/mod.py", "");
     l.project.put("src/pkg/test_mod.py", "");
     let row = l.run_with(serde_json::json!({ "check": "", "writes": ["src/pkg/mod.py"] }));
-    assert_eq!(row.answer.as_deref(), Some("2-project: passed"), "{}", l.dump());
+    assert_eq!(row.answer.as_deref(), Some("`true` (2-project): passed"), "{}", l.dump());
     // without `top` the package's folder is the nearest that a row applies in
     let l = Loopy::new(&text(false));
     l.project.put("project.toml", "");
@@ -366,7 +370,7 @@ fn a_plan_items_check_is_a_row_name_without_its_order_digits_and_the_row_of_that
     spec.input = serde_json::json!({ "check": "second" });
     let id = l.tasks.spawn(spec, Actor::Operator).unwrap();
     let row = l.tasks.book().wait(&id, |r| r.state.is_terminal(), Duration::from_secs(20)).unwrap();
-    assert_eq!(row.answer.as_deref(), Some("2-second: passed"), "{}", l.dump());
+    assert_eq!(row.answer.as_deref(), Some("`sh -c exit 0` (2-second): passed"), "{}", l.dump());
     let mut spec = TaskSpec::new("check", "check");
     spec.input = serde_json::json!({ "check": "nothing-of-that-name" });
     let id = l.tasks.spawn(spec, Actor::Operator).unwrap();
@@ -450,10 +454,10 @@ fn a_chore_runs_the_check_it_names_and_a_strict_one_never_falls_back_to_the_test
     let row = l.run_with(serde_json::json!({ "check": "build", "strict": true }));
     assert_eq!((row.state.clone(), row.answer.clone().unwrap_or_default()), (State::Done { ok: true }, "no `build` check applies in ".to_string() + &l.project.path().display().to_string()), "{}", l.dump());
     let row = l.run_with(serde_json::json!({ "check": "build" }));
-    assert_eq!(row.answer.as_deref(), Some("1-t: passed"), "not strict: the old behaviour");
+    assert_eq!(row.answer.as_deref(), Some("`sh -c exit 0` (1-t): passed"), "not strict: the old behaviour");
     // the tests chore names none, and the default is the tests, never a named row
     let row = l.run_with(serde_json::json!({ "check": "", "strict": false }));
-    assert_eq!(row.answer.as_deref(), Some("1-t: passed"));
+    assert_eq!(row.answer.as_deref(), Some("`sh -c exit 0` (1-t): passed"));
 }
 
 // ---- the project's own interpreter, and a check that did not run is not a pass ----
@@ -481,7 +485,7 @@ fn a_project_with_its_own_venv_runs_that_interpreter_and_the_answer_is_passed() 
     // a venv's python: it is run as `.venv/bin/python -m pytest -q` from the folder, with nothing of the operator's environment
     script(&l.project, ".venv/bin/python", "echo \"venv python: $*, VIRTUAL_ENV=${VIRTUAL_ENV-unset}\"; exit 0");
     let row = l.run();
-    assert_eq!((row.state.clone(), row.answer.as_deref()), (State::Done { ok: true }, Some("3-pytest-project: passed")), "{}", l.dump());
+    assert_eq!((row.state.clone(), row.answer.as_deref()), (State::Done { ok: true }, Some("`.venv/bin/python -m pytest -q` (3-pytest-project): passed")), "{}", l.dump());
     let shell = l.events().into_iter().find(|e| e.kind == "run.shell").unwrap();
     assert_eq!((shell.data["cmd"].as_str(), shell.data["exit"].as_i64()), (Some(".venv/bin/python -m pytest -q"), Some(0)));
     assert!(shell.data["out"].as_str().unwrap().contains("venv python: -m pytest -q, VIRTUAL_ENV=unset"), "{}", shell.data["out"]);
@@ -525,7 +529,7 @@ fn a_check_that_could_not_run_ends_well_with_a_state_of_its_own_and_a_pass_has_n
     script(&l.project, ".venv/bin/python", "echo 'No module named pytest' >&2; exit 1");
     let row = l.run();
     assert_eq!(row.state, State::Done { ok: true }, "{}", l.dump());
-    assert_eq!(row.answer.as_deref(), Some("3-pytest-project: not run — its output says `no module named pytest`; that is no evidence either way"));
+    assert_eq!(row.answer.as_deref(), Some("`.venv/bin/python -m pytest -q` (3-pytest-project): not run — its output says `no module named pytest`; that is no evidence either way"));
     assert_eq!(row.not_run.as_deref(), Some("its output says `no module named pytest`"), "the book keeps it for the gate: a plan item's check that did not run is not `checked` by it");
     let end = settled(&l);
     assert_eq!((end.data["ok"].clone(), end.data["not_run"].as_str()), (true.into(), Some("its output says `no module named pytest`")), "{}", l.dump());
@@ -556,7 +560,7 @@ fn a_package_whose_tests_folder_is_found_above_a_write_is_imported_by_its_own_na
             l.project.put("chess/tests/__init__.py", "");
         }
         let row = l.run_with(serde_json::json!({ "check": "unittest", "writes": ["chess/screen.py", "chess/tests/test_screen.py"] }));
-        assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("6-unittest: passed")), "with __init__.py: {init}\n{}", l.dump());
+        assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("`python3 -m unittest discover -s tests -q` (6-unittest): passed")), "with __init__.py: {init}\n{}", l.dump());
     }
     // the parent goes on the path only below the folder the check is given: at its top, nothing outside it does
     let text = "api = 1\n[[check]]\nid = \"1-py\"\nfiles = [\"tests\"]\nenv = { PYTHONPATH = \".\" }\nargv = [\"sh\", \"-c\", \"echo \\\"[$PYTHONPATH]\\\"; exit 3\"]\n";
@@ -568,4 +572,90 @@ fn a_package_whose_tests_folder_is_found_above_a_write_is_imported_by_its_own_na
     };
     assert_eq!(said(serde_json::json!(["pkg/mod.py"]), "pkg/"), "[.:..]");
     assert_eq!(said(serde_json::json!(["mod.py"]), ""), "[.]");
+}
+
+/// The shipped rows, with the operator's own `here` folder over them holding `here` (a check file's text).
+fn with_here(here: &str) -> Tables {
+    let mode = "api = 1\n[[setting]]\nid = \"check.mode\"\ndoc = \"how\"\nty = \"str\"\ndefault = \"auto\"\nwords = [\"auto\", \"deploy\", \"off\"]\n";
+    let pack = Layer::new(LayerKind::Pack, "checks", vec![SourceFile { path: "checks/detect.toml".into(), text: SHIPPED.into() }, SourceFile { path: "settings/check.toml".into(), text: mode.into() }]);
+    let mine = Layer::new(LayerKind::User, "here", vec![SourceFile { path: "checks/project.toml".into(), text: here.into() }]);
+    let (tables, problems) = Tables::load(vec![pack, mine]);
+    assert!(problems.is_empty(), "{problems:?}");
+    tables
+}
+
+const PROJECT_ROW: &str = "api = 1\n[[check]]\nid = \"0-project\"\nfiles = [\"pyproject.toml\"]\nargv = [\"sh\", \"-c\", \"echo verified; exit 0\"]\n";
+
+#[test]
+fn a_project_row_of_the_operators_wins_over_detection_and_is_named_before_it_runs() {
+    let (check, _) = Check::load(&with_here(PROJECT_ROW));
+    let l = Loopy::of(check);
+    l.project.put("pyproject.toml", "[tool.pytest.ini_options]\n");
+    let row = l.run();
+    assert_eq!(row.answer.as_deref(), Some("`sh -c echo verified; exit 0` (0-project): passed"), "{}", l.dump());
+    let ev = l.events();
+    let notice = ev.iter().position(|e| e.kind == "run.notice" && e.data["text"].as_str().is_some_and(|t| t.starts_with("runs `sh -c echo verified; exit 0` in ") && t.ends_with("(row 0-project, from here:checks/project.toml)"))).unwrap_or_else(|| panic!("{}", l.dump()));
+    let shell = ev.iter().position(|e| e.kind == "run.shell").unwrap();
+    assert!(notice < shell, "the command is said before it runs");
+}
+
+#[test]
+fn under_deploy_or_off_a_check_ends_at_once_not_run_and_runs_nothing() {
+    for (mode, says) in [("deploy", "checked by deploying (check.mode = deploy): nothing runs here"), ("off", "not checked here (check.mode = off): nothing runs")] {
+        let settings = j4n_core::setting::Settings::from_pairs([("check.mode", j4n_core::value::Value::text(mode))]);
+        let l = Loopy::of(Check::load(&tables(&rows("argv = [\"sh\", \"-c\", \"touch ran\"]"))).0.with_settings(settings));
+        l.project.put("go", "");
+        let row = l.run();
+        assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some(says)), "{}", l.dump());
+        // a chore's named check too: nothing runs here
+        let row = l.run_with(serde_json::json!({ "check": "c", "strict": true }));
+        assert_eq!(row.answer.as_deref(), Some(says));
+        let ev = l.events();
+        assert!(!ev.iter().any(|e| e.kind == "run.shell") && !l.project.join("ran").exists(), "{}", l.dump());
+        assert!(ev.iter().any(|e| e.kind == "task.settled" && e.data["not_run"].as_str() == Some(says)), "{}", l.dump());
+    }
+}
+
+#[test]
+fn a_row_written_after_the_start_is_the_one_the_next_check_runs() {
+    let watched = Scratch::new("check-here");
+    let held = Arc::new(std::sync::Mutex::new(String::from("api = 1\n")));
+    let read = held.clone();
+    let fresh: Arc<dyn Fn() -> Tables + Send + Sync> = Arc::new(move || with_here(&read.lock().unwrap()));
+    let check = Check::load(&fresh()).0.with_reload(fresh, vec![watched.path().to_path_buf()]);
+    let l = Loopy::of(check);
+    l.project.put("pyproject.toml", "[project]\nname = \"x\"\n");
+    // no row applies yet: a pyproject that does not name pytest is not a pytest project
+    assert!(l.run().answer.unwrap().starts_with("no check applies"), "{}", l.dump());
+    *held.lock().unwrap() = PROJECT_ROW.to_string();
+    watched.put("project.toml", PROJECT_ROW);
+    assert_eq!(l.run().answer.as_deref(), Some("`sh -c echo verified; exit 0` (0-project): passed"), "{}", l.dump());
+}
+
+/// A check over the shipped rows and the operator's `here` folder (`here` its settings and check rows), whose notes name `notes`.
+fn noted(here: &'static str, notes: &'static [&'static str], headless: bool) -> Loopy {
+    let fresh: Arc<dyn Fn() -> Tables + Send + Sync> = Arc::new(move || with_here(here));
+    let hint: j4n_connect::check::HintOf = Arc::new(move || Some(j4n_core::front::checkmode::Hint { argv: notes.iter().map(ToString::to_string).collect(), path: "AGENTS.md".into(), line: 3, deploy: false }));
+    Loopy::of(Check::load(&fresh()).0.with_reload(fresh, Vec::new()).with_hint(hint, headless))
+}
+
+#[test]
+fn while_nobody_said_how_the_project_is_checked_and_the_notes_name_another_command_nothing_runs() {
+    let l = noted("api = 1\n", &["./scripts/verify.sh"], false);
+    l.project.put("Makefile", "test:\n\ttouch ran\n");
+    let row = l.run();
+    assert_eq!(row.answer.as_deref(), Some("how this project is checked is not set: the notes name `./scripts/verify.sh` (AGENTS.md:3), J4n would run `make test`"), "{}", l.dump());
+    assert!(!l.events().iter().any(|e| e.kind == "run.shell") && !l.project.join("ran").exists());
+    // with no one to ask, J4n's own detection runs, and nothing is decided
+    let l = noted("api = 1\n", &["./scripts/verify.sh"], true);
+    l.project.put("Makefile", "test:\n\ttrue\n");
+    assert_eq!(l.run().answer.as_deref(), Some("`make test` (7-make): passed"), "{}", l.dump());
+    // the notes say what J4n would run: nothing to ask
+    let l = noted("api = 1\n", &["make", "test"], false);
+    l.project.put("Makefile", "test:\n\ttrue\n");
+    assert_eq!(l.run().answer.as_deref(), Some("`make test` (7-make): passed"), "{}", l.dump());
+    // the operator said it, for this project
+    let l = noted("api = 1\n[[setting]]\nid = \"check.mode\"\nvalue = \"auto\"\n", &["./scripts/verify.sh"], false);
+    l.project.put("Makefile", "test:\n\ttrue\n");
+    assert_eq!(l.run().answer.as_deref(), Some("`make test` (7-make): passed"), "{}", l.dump());
 }

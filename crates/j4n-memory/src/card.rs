@@ -19,7 +19,7 @@ const SKIP: [&str; 9] = ["target", "node_modules", "dist", "build", "vendor", "v
 /// The files a manifest line is made from, and the targets of a `Makefile` that say how the work is run.
 const MANIFESTS: [&str; 5] = ["Cargo.toml", "package.json", "pyproject.toml", "go.mod", "Makefile"];
 const TARGETS: [&str; 6] = ["build", "test", "check", "lint", "all", "run"];
-const READ_MAX: u64 = 256 * 1024;
+pub(crate) const READ_MAX: u64 = 256 * 1024;
 
 /// One fact and where it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub struct ProjectCard {
     /// The settings as they are now.
     settings: j4n_core::setting::Live,
     facts: Mutex<Vec<Fact>>,
+    notes: crate::notes::NotesReader,
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -106,7 +107,7 @@ fn said(text: &str, heading: bool) -> Option<String> {
 
 impl ProjectCard {
     pub fn new(root: &Path, settings: impl Into<j4n_core::setting::Live>) -> ProjectCard {
-        ProjectCard { root: root.to_path_buf(), settings: settings.into(), facts: Mutex::new(Vec::new()) }
+        ProjectCard { root: root.to_path_buf(), settings: settings.into(), facts: Mutex::new(Vec::new()), notes: crate::notes::NotesReader::new(root) }
     }
 
     /// Every source as it is now: `(source, what it holds, rank)`, in the order the card has them.
@@ -183,5 +184,13 @@ impl ProjectCard {
 impl ProjectFacts for ProjectCard {
     fn text(&self) -> Option<String> {
         self.settings.flag("brief.project_card", false).then(|| self.card()).flatten()
+    }
+
+    fn check_hint(&self) -> Option<j4n_core::front::checkmode::Hint> {
+        self.notes.check_hint()
+    }
+
+    fn guide(&self, reads: &j4n_core::front::Reads) -> Option<j4n_core::front::Guide> {
+        self.settings.flag("brief.project_notes", false).then(|| self.notes.guide(reads, crate::notes::NOTES_TOKENS)).flatten()
     }
 }

@@ -559,7 +559,7 @@ fn the_options_of_intake_in_the_code_and_in_the_pack_are_the_same() {
 // ---- a line while the task works ----
 
 #[test]
-fn a_line_typed_while_the_task_works_steers_it_and_one_typed_while_it_waits_is_refused() {
+fn a_line_typed_while_the_task_works_steers_it_and_one_typed_while_it_waits_goes_with_the_answer() {
     let doer = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Hold, end("done")]]);
     let f = fx(vec![doer.clone()], |_| {});
     let Said::Started { task } = f.say("start") else { panic!() };
@@ -570,13 +570,35 @@ fn a_line_typed_while_the_task_works_steers_it_and_one_typed_while_it_waits_is_r
     assert!(f.rig.tasks.ctl(&task, Ctl::Abort, Actor::Operator).is_ok());
     f.rig.finished(&task);
 
-    let asker = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Ask(approval("a", "make build")), Beat::Hold, end("built")]]);
-    let g = fx(vec![asker], |_| {});
+    let asker = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Ask(approval("a", "make build")), Beat::Hold, Beat::Hold, end("built")]]);
+    let g = fx(vec![asker.clone()], |_| {});
     let Said::Started { task } = g.say("build it") else { panic!() };
-    g.rig.until(&task, "waiting", |r| matches!(r.state, State::Waiting { .. }));
-    let Said::Refused(why) = g.say("also run the tests afterwards") else { panic!("{}", g.rig.dump()) };
-    assert!(why.contains("asks \"may I run `make build`?\"") && why.contains("y yes · n no"), "{why}");
+    let row = g.rig.until(&task, "waiting", |r| matches!(r.state, State::Waiting { .. }));
+    let State::Waiting { ask } = row.state else { unreachable!() };
+    // words are kept for the answer, and said after it
+    assert_eq!(g.say("also run the tests afterwards"), Said::Steered { task: task.clone() }, "{}", g.rig.dump());
+    let steered = g.rig.until_event("the kept line", |e| e.kind == "task.steered");
+    assert_eq!((steered.data["queued"].as_bool(), steered.data["text"].as_str()), (Some(true), Some("also run the tests afterwards")));
+    assert!(asker.ctls().iter().all(|c| !matches!(c, j4n_core::doer::RunCtl::Steer(_))), "nothing is said before the answer");
+    // a bare answer word is no line for the doer
+    for word in ["7", "12"] {
+        let Said::Refused(why) = g.say(word) else { panic!("{word}: {}", g.rig.dump()) };
+        assert!(why.contains("asks \"may I run `make build`?\"") && why.contains("y yes · n no"), "{why}");
+    }
     assert!(g.notes().iter().any(|n| n.contains("y yes · n no")), "the operator is told in the chat too");
+    g.rig.tasks.ctl(&ask, Ctl::Answer(j4n_core::ask::Answer::Yes), Actor::Operator).unwrap();
+    for _ in 0..500 {
+        if asker.ctls().iter().any(|c| matches!(c, j4n_core::doer::RunCtl::Steer(_))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let ctls = asker.ctls();
+    let answer = ctls.iter().position(|c| matches!(c, j4n_core::doer::RunCtl::Answer { .. }));
+    let said = ctls.iter().position(|c| matches!(c, j4n_core::doer::RunCtl::Steer(t) if t == "also run the tests afterwards"));
+    assert!(answer.is_some() && said > answer, "the answer, then the words: {ctls:?}");
+    assert!(g.rig.tasks.ctl(&task, Ctl::Abort, Actor::Operator).is_ok());
+    g.rig.finished(&task);
 }
 
 // ---- answering ----
@@ -1274,4 +1296,13 @@ fn a_line_held_by_a_stalled_decider_waits_its_deadline_and_the_late_words_go_to_
     assert_eq!(j4n_core::answer::StateView::state(&fx.front.asks().state, "decider:jev", now), j4n_core::answer::State::Active, "four timeouts and their four late failures leave the breaker closed");
     let failures = j4n_core::fold::Fold::read(&fx.front.asks().state, &[j4n_core::value::Key::Name("decider:jev".into()), j4n_core::value::Key::Name("failures".into())], now);
     assert_eq!(failures, j4n_core::value::Value::num(1.0), "the four count once");
+}
+
+/// `:grant all` makes no grant: it says where a task's lines are allowed.
+#[test]
+fn grant_all_makes_nothing_and_points_to_the_cards_allow() {
+    let f = fx(vec![Scripted::new("alpha", vec![vec![end("x")]])], |_| {});
+    let Said::Refused(why) = f.say(":grant all") else { panic!("{}", f.rig.dump()) };
+    assert!(why.contains("approval card") && why.contains("allow"), "{why}");
+    assert!(f.rig.of_kind("grant").is_empty());
 }

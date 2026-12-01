@@ -103,6 +103,7 @@ pub fn options(a: &AskView, who: &str) -> Vec<Opt> {
                         "task" => "yes · this task".to_string(),
                         "session" => "yes · this session".to_string(),
                         "here" => "yes · always here".to_string(),
+                        "allow" => "yes · this task's lines like it".to_string(),
                         other => format!("yes · {other}"),
                     };
                     out.push(fixed(a, g, "yes", label, true, Send::Reply(Reply::Grant { scope: g.clone() })));

@@ -21,7 +21,9 @@ max = 4000
 
 [[setting]]
 id = "crew.envoys"
-doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On, with `crew.on` and `lanes` set to `orchestrate`: the operator may open an envoy (the command `envoy`), a chat that interviews them, drafts a charter that they sign in its chat, and sends Main their request while the charter holds. Every question of the work shows in the envoy's chat. An envoy acts only under a charter you signed in its chat. Needs a screen: a run with no one to ask has no envoy."
+requires = ["crew.on"]
+only_when = ["lanes=orchestrate"]
+doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only with `crew.on` on and under `orchestrate`: an `on` you set without them has no say, and its row says so; `off` you set wins. On: the operator may open an envoy (the command `envoy`), a chat that interviews them, drafts a charter that they sign in its chat, and sends Main their request while the charter holds. Every question of the work shows in the envoy's chat. An envoy acts only under a charter you signed in its chat. Needs a screen: a run with no one to ask has no envoy."
 ty = "str"
 default = "auto"
 words = ["auto", "on", "off"]
@@ -35,6 +37,7 @@ default = "model effort tools.allow tools.deny personality"
 
 [[setting]]
 id = "crew.goal"
+requires = ["crew.on"]
 doc = "What the crew works for: `cost` (the default) leaves everything as it is; `quality` aims at a steady outcome nearest to what was asked. Under `quality`: a writing chat's review is made by the `reviewer` seat, a critic reads the whole change against your own words when a plan ends, `orchestrate.chats` is its hard 4 (writers stay as set), reviews at once are held to `crew.checkers`, and a doer is picked by its record (how often its work passed and how steady it was; the public board's scores while it has too little of one) and not by cost. Needs `crew.on`."
 ty = "str"
 default = "cost"
@@ -42,6 +45,8 @@ words = ["cost", "quality"]
 
 [[setting]]
 id = "crew.checkers"
+requires = ["crew.on"]
+only_when = ["crew.goal=quality"]
 doc = "Under `crew.goal = quality`: how many reviews of a plan may run at once (2 by default); a review that has no place waits for one to end. They are counted apart from `orchestrate.chats`."
 ty = "int"
 default = 2
@@ -50,6 +55,8 @@ max = 4
 
 [[setting]]
 id = "crew.record_min"
+requires = ["crew.on"]
+only_when = ["crew.goal=quality"]
 doc = "Under `crew.goal = quality`: how many results of a doer for a role make its own record count (5 by default); with fewer, the public board's score for that doer stands in for it, if the seeds have one."
 ty = "int"
 default = 5

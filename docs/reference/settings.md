@@ -2,19 +2,22 @@
 
 # Settings
 
-Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does nothing. *Live* no: an edit takes effect at the next start. *Shown*: under Settings › Features (else only under All). *Follows*: the value `auto` means what that other setting says. Under each table, the full text of every setting whose first sentence is not all of it.
+Every setting J4n has: 211, from 16 packs. A setting of a pack that is off does nothing. *Live* no: an edit takes effect at the next start. *Shown*: under Settings › Features (else only under All). *Links*: `follows` is what the value `auto` means, `needs` what it needs to have a say, `acts only when` the state it acts in, `packs.full` what it holds under that switch; a setting whose links do not hold keeps its value and its row says why it has no say now. Under each table, the full text of every setting whose first sentence is not all of it.
 
 ## base
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
-| `approval.inside` | str | `auto` | auto, on, off | yes | yes | lanes=orchestrate | The Gate says yes by itself to edits and tests that stay inside the project. |
+| `approval.allow` | bool | `true` |  | yes |  |  | The approval of a remote line offers to allow the task's lines like it. |
+| `approval.inside` | str | `auto` | auto, on, off | yes | yes | follows `lanes=orchestrate` | The Gate says yes by itself to edits and tests that stay inside the project. |
 | `box.net` | bool | `true` |  | no |  |  | Whether a boxed task may use the network. |
 | `box.unavailable` | str | `refuse` | refuse, here | no |  |  | When no box can run here (a container has no user namespaces): `refuse` stops the task and says the way out; `here` runs it unboxed and says so. |
 | `box.use` | str | `auto` |  | no |  |  | Which `box` row a task in the place `box` is put behind: `auto` is the first whose probe passes. |
 | `brief.cli` | str | `claude` | off, claude, all | yes |  |  | Whether a doer that takes no Brief is given one anyway, as text after its goal: the sections that fit (the contract and the project card on the first line of a session; the plan line, the files this line touched, notes you kept, what earlier tasks remember, messages and the reports of branches on every line), and nothing for a section with nothing in it. |
+| `brief.help` | bool | `true` |  | yes |  |  | Whether the first line you type in a session gives its doer the J4n help card, as the Brief section `j4n`: one sentence saying it runs inside J4n, then the words of the commands of the packs that are on, words only (no doc, no setting's value), at most 200 tokens. |
 | `brief.plain_answer` | bool | `false` |  | yes |  |  | Whether the turn that writes your answer is asked, in one sentence, to say what a thing is in words and to add a few words when it cites an id from the project. |
 | `brief.project_card` | bool | `true` |  | yes |  |  | Whether the first turn of a session is given the project card in its Brief: the stable facts of the folder (its manifests, the top of its tree, its scripts, the titles of its docs), derived from the files with no model, each made again when its file changes, at most 300 tokens. |
+| `brief.project_notes` | bool | `true` |  | yes |  |  | Whether the first turn of a session is given the notes the project keeps for agents, as the Brief section `guide`: AGENTS.md, CLAUDE.md, Cursor's rules, docs/agents files, Copilot's and Gemini's files at the top of the folder, with their `@` imports one level, read with no model, at most 2000 tokens (a file that does not fit is cut to its headings). |
 | `brief.recall` | bool | `false` |  | yes |  |  | Whether the first turn of a task whose goal is the goal of an earlier task is shown what that task's report claimed, as the Brief section `remembered`: only claims that were checked, whose files are as they were (a claim is dropped when its file's hash changed), worded as an old report's claims and not as facts, at most 150 tokens. |
 | `chats.archive.auto` | bool | `true` |  | yes |  |  | On: a chat whose plan is done, every item shown to hold by its check or its review (none left `unproven`), is archived by itself once it has been done for half an hour, the time the list waits before it folds it. |
 | `chats.archive.idle` | dur | `1d` |  | yes |  |  | How long a chat is left alone before `/archive` takes it: its turns over and ok, nothing waiting, cooling or queued, no open plan item, and no line or turn for this long. |
@@ -22,11 +25,12 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 | `chats.message.chars` | int | `2000` | 1–2000 | yes |  |  | The most characters of a message between chats: a longer one is cut and the row says so. |
 | `chats.message.hops` | int | `3` | 1–3 | yes |  |  | How long a cause chain of messages may be: a message sent because of a message is one hop, and the one past this is held, and you are asked `hold their messages?`. |
 | `chats.message.rate` | int | `6` | 1–6 | yes |  |  | How many messages one sender may send in a minute: the next is held and you are asked `hold their messages?`; nothing is dropped. |
-| `chats.on` | bool | `false` |  | no | yes |  | Every line can become a chat of its own, with its own agent session. |
-| `check.after` | bool | `true` |  | yes | yes |  | Run the project's own tests after a task changed files. |
+| `chats.on` | bool | `false` |  | no |  | acts only when `lanes!=orchestrate` | Every line can become a chat of its own, with its own agent session. |
+| `check.after` | bool | `true` |  | yes |  |  | Run the project's own tests after a task changed files. |
+| `check.mode` | str | `auto` | auto, deploy, off | yes | yes |  | How the project is checked: auto, by deploying it, or not at all. |
 | `compact.at` | num | `0.7` | 0.1–1.0 | yes |  |  | How full a doer's context may be (0 to 1) before the session is shrunk at the next boundary. |
 | `compact.max` | int | `3` | 0–20 | yes |  |  | How many times one chain of tasks may have its session shrunk. |
-| `complete.decider` | bool | `true` |  | yes |  |  | A Decider puts first the suggestion you most likely mean, marked ~, after a pause in typing: it picks among what code found and writes nothing. |
+| `complete.decider` | bool | `true` |  | yes |  | needs `complete.on` | A Decider puts first the suggestion you most likely mean, marked ~, after a pause in typing: it picks among what code found and writes nothing. |
 | `complete.decider_day` | int | `300` |  | yes |  |  | The most times a day the Decider is asked to order the suggestions in this project. |
 | `complete.on` | bool | `true` |  | yes |  |  | Tab completes what you type: a command, a chat, a command's words, a file, a name in a field. |
 | `context.line.in` | int | `200` | 0–100000 | yes |  |  | The size of a typical small line, in fresh input tokens, that `/context` adds to what a session holds to say what the next line costs. |
@@ -41,37 +45,37 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 | `flow.map_width` | int | `4` | 1–16 | yes |  |  | How many items of a flow's `map` step run at once, each a task of its own (a claude process, each). |
 | `keys.hold` | str | `auto` | auto, off | no |  |  | Holding ⌥ shows each tab's number beside it, where the terminal can say a key is held: `auto` asks it to report every key, so a held ⌥ is seen, and the numbers stay until ⌥ is let go; `off` asks for less, and the numbers show for a moment after each ⌥1–9 instead. |
 | `keys.pass` | str | `GH_TOKEN GITHUB_TOKEN` |  | no |  |  | The key variables of the environment J4n was started in that every agent program is given as they are, beside those its own row names, with spaces between (`GH_TOKEN GITHUB_TOKEN`). |
-| `lane.account` | str | (empty) |  | yes |  |  | The account the doer `lane.doer` runs as, one of its accounts (empty: its own sign-in). |
+| `lane.account` | str | (empty) |  | yes |  | needs `lane.doer` | The account the doer `lane.doer` runs as, one of its accounts (empty: its own sign-in). |
 | `lane.doer` | str | (empty) |  | yes | yes |  | The agent a new chat starts with (empty: J4n picks one that works). |
 | `lane.model` | str | (empty) |  | yes | yes |  | The model of that agent (empty: the agent's own default). |
-| `lanes` | str | `single` | single, auto, wide, orchestrate | yes | yes |  | How much J4n does by itself: single, auto, wide or orchestrate. |
+| `lanes` | str | `single` | single, auto, wide, orchestrate | yes | yes | packs.full: `auto` | How much J4n does by itself: single, auto, wide or orchestrate. |
 | `librarian.more` | int | `3` | 0–100 | yes |  |  | The most a task may ask the librarian for with `context`: past it the tool says so and the task works with what it has. |
 | `librarian.on` | bool | `false` |  | no |  |  | On: a task's context is made for that task and that doer: code picks what a model's Brief holds (the project card is held back from a short line and from a plain question that names no file), the skills are the ones that fit, and where two fit equally and there is room for one, Jev chooses at the ask point `librarian`. |
 | `look.chart` | str | `dither` | dither, plain | yes |  |  | How the charts are drawn: `dither` is half-block pixels with a dithered body under each line and in each bar, where the terminal has truecolor and colour is on; `plain` is braille dots and block bars. |
 | `look.gauge` | str | `auto` | auto, line, slice | yes |  |  | How a meter is drawn, by the width it has: `auto` is one slice of a circle and its number in the composer, a chat's row and any strip short of width, the thin line (at most 8 cells) where a page has room, and a long bar only on the page about that number (Usage); `line` is the thin line (`━━──── 41%`) and `slice` is the circle slice wherever a context is shown. |
 | `look.generate` | bool | `true` |  | yes |  |  | The look's pass: what the look file does not cover (a kind, a number's field, a page's key) is counted, and once in a while the ask point `look` (jev first) is asked for entries for those only, checked before use. |
 | `look.keys_row` | bool | `true` |  | yes |  |  | The keys row, the last row of the screen: the keys of the page that is open, a few words each. |
-| `look.misses` | int | `12` | 1–10000 | yes |  |  | How many misses start a pass (else a day with any); never more than one pass an hour, never while a task works. |
+| `look.misses` | int | `12` | 1–10000 | yes |  | needs `look.generate` | How many misses start a pass (else a day with any); never more than one pass an hour, never while a task works. |
 | `look.time` | str | `ago` | ago, clock | yes |  |  | How a row says when it happened: `ago` is how long ago, from the screen's own clock, and it moves on by itself (`now`, `5s`, `3m`, `2h1m`, `1d3h`); `clock` is the time of day (`13:43`). |
 | `loop.followups` | int | `3` | 0–20 | yes |  |  | How many times in a row a task that ended with work left is carried on by itself, in its own session. |
 | `need.waived` | str | (empty) |  | yes |  |  | The needs of a feature that you chose to go on without, by id (`orchestrate`). |
-| `orchestrate.access` | str | `auto` | auto, on, off | yes |  | lanes=orchestrate | `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. |
-| `orchestrate.ask` | str | `writes` | writes, always, never | yes |  |  | Which chats wait for your yes before they start: `writes` (the default) the ones that write, `always` every one, `never` none, so a split starts at once. |
+| `orchestrate.access` | str | `auto` | auto, on, off | yes |  | follows `lanes=orchestrate`; acts only when `lanes=orchestrate` | `auto` (the default): on while `lanes` is `orchestrate`, off else. |
+| `orchestrate.ask` | str | `writes` | writes, always, never | yes |  | acts only when `lanes=orchestrate` | Which chats wait for your yes before they start: `writes` (the default) the ones that write, `always` every one, `never` none, so a split starts at once. |
 | `orchestrate.catalogue` | int | `1500` | 200–20000 | yes |  |  | The most tokens the list of J4n's features, doers and skills that the quick look is shown may take (about four characters each). |
-| `orchestrate.chat_top` | str | (empty) |  | yes |  |  | The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `tiers.prices` runs on this word instead, and the chat says so. |
+| `orchestrate.chat_top` | str | (empty) |  | yes |  | acts only when `lanes=orchestrate` | The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `tiers.prices` runs on this word instead, and the chat says so. |
 | `orchestrate.chats` | int | `3` | 1–4 | yes |  |  | The most chats one line may start when the quick look says it splits (3 by default, never more than 4). |
-| `orchestrate.digest` | int | `400` | 50–5000 | yes |  |  | The most tokens the digest of one chat may take: what it came to (done, sent back, blocked), what it cost, the claims of its report as the checks found them, the files, the checks it ran, how sure it was and what it left open. |
-| `orchestrate.digests` | int | `3` | 0–20 | yes |  |  | How many of the newest digests Main's next turn is shown (3 by default), with a line for each chat it started. |
+| `orchestrate.digest` | int | `400` | 50–5000 | yes |  | acts only when `lanes=orchestrate` | The most tokens the digest of one chat may take: what it came to (done, sent back, blocked), what it cost, the claims of its report as the checks found them, the files, the checks it ran, how sure it was and what it left open. |
+| `orchestrate.digests` | int | `3` | 0–20 | yes |  | acts only when `lanes=orchestrate` | How many of the newest digests Main's next turn is shown (3 by default), with a line for each chat it started. |
 | `orchestrate.held` | str | `main` | main, operator | yes |  |  | Who decides on a chat's part that was stopped (blocked, its work held in its worktree). |
-| `orchestrate.look` | str | `auto` | auto, on, off | yes |  | lanes=orchestrate | `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. |
+| `orchestrate.look` | str | `auto` | auto, on, off | yes |  | follows `lanes=orchestrate`; acts only when `lanes=orchestrate` | `auto` (the default): on while `lanes` is `orchestrate`, off else. |
 | `orchestrate.look_doer` | str | (empty) |  | yes |  |  | The doer that makes the quick look (empty: the cheap tier's, `plan.cheap_doer`). |
 | `orchestrate.look_model` | str | (empty) |  | yes |  |  | The model of the quick look, as a model word of its doer (`haiku` is the newest Haiku; empty: the cheap tier's, `plan.cheap_model`). |
 | `orchestrate.read_big` | int | `200000` | 0–1000000000 | yes |  |  | How many bytes of files a line may name before reading them is worth a chat of its own: a split whose chats only read stays one lane unless the paths the line names hold more than this (200 kB by default). |
 | `orchestrate.read_model` | str | `kind` |  | yes |  |  | The questions of the read that the quick model may answer, as names with spaces between: `kind` (what the line is, and the parts of a split), `goes_on` (whether it goes on from the last answer), `chat` (which open chat it is about), `asked` (which doer it asks for). |
-| `orchestrate.review` | bool | `true` |  | yes |  |  | On (the default): under `orchestrate`, when Main works a line itself and changes files, another doer reads the change with a clean context and names its concerns; they go back to Main, at most three rounds (`plan.sends`), and what is left after that is yours to decide. |
-| `orchestrate.way` | str | `ask` | ask, decide | yes |  |  | When the read of a line is unsure of the way of working (it said split and named no parts): `ask` (the default) shows one choice before any work starts, one lane or split into chats, with the read's way recommended and a row for your own words; `decide` takes the read's way, one lane, with no question. |
-| `orchestrate.writers` | int | `2` | 0–4 | yes |  |  | How many chats that write may work at once (2 by default); a brief past it is worked by Main itself. |
-| `packs.full` | bool | `false` |  | no | yes |  | Load every pack built in (J4n full) in place of J4n basic. |
+| `orchestrate.review` | bool | `true` |  | yes |  | acts only when `lanes=orchestrate` | On (the default): under `orchestrate`, when Main works a line itself and changes files, another doer reads the change with a clean context and names its concerns; they go back to Main, at most three rounds (`plan.sends`), and what is left after that is yours to decide. |
+| `orchestrate.way` | str | `ask` | ask, decide | yes |  | acts only when `lanes=orchestrate` | When the read of a line is unsure of the way of working (it said split and named no parts): `ask` (the default) shows one choice before any work starts, one lane or split into chats, with the read's way recommended and a row for your own words; `decide` takes the read's way, one lane, with no question. |
+| `orchestrate.writers` | int | `2` | 0–4 | yes |  | acts only when `lanes=orchestrate` | How many chats that write may work at once (2 by default); a brief past it is worked by Main itself. |
+| `packs.full` | bool | `false` |  | no |  |  | Test the whole of J4n: load every pack built in and turn its features on. |
 | `pick.hand` | str | (empty) |  | yes |  |  | The ask points you pick at yourself, by id (`chats look`): at each of their asks one pick row shows the options numbered, the suggested one first. |
 | `plan.cheap_doer` | str | (empty) |  | yes |  |  | The doer the cheap branches run on, scouts and pieces, over the election (empty: the cheapest model of a doer that is signed in, the thread's own doer first, when `tiers.prices` prices one of its models; else elected, or the thread's). |
 | `plan.cheap_model` | str | (empty) |  | yes |  |  | The model the cheap branches (scouts and pieces) run on, as a model word of their doer: the newest match is taken (`haiku` is the newest Haiku), and one that matches none refuses the branch (empty: the cheapest model of the doer, by `tiers.prices`; a tier never picks Opus or Fable). |
@@ -107,7 +111,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 | `route.min_n` | int | `5` | 1–1000 | yes |  |  | How many tasks of a role a host must have run for its record to count. |
 | `route.quant` | str | `any` |  | yes |  |  | A precision a host may not sell the model at, as `no-fp4`, `no-int4` (several: `no-fp4,no-int4`); `any` allows all. |
 | `route.uptime_floor` | num | `95` | 0–100 | yes |  |  | Hosts whose listed uptime, in percent, is below this are not offered. |
-| `session.big` | int | `40000` | 0–100000000 | yes |  |  | How many tokens a session holds before `session.mode auto` may end it: a session at or under this is resumed even when it is cold, since writing a small one to the cache again costs less than the carry-over's start. |
+| `session.big` | int | `40000` | 0–100000000 | yes |  | acts only when `session.mode!=resume` | How many tokens a session holds before `session.mode auto` may end it: a session at or under this is resumed even when it is cold, since writing a small one to the cache again costs less than the carry-over's start. |
 | `session.mode` | str | `auto` | resume, auto, each | yes |  |  | When a line carries on in the doer's session: `resume` always (a session is for ever), `auto` (a line starts a new session when carrying on would be cold, the provider's cache having lapsed, and the session holds more than `session.big` tokens; a provider whose cache life is not said is never cold), `each` (every line you type starts its own session). |
 | `setup.card` | bool | `true` |  | no |  |  | Whether a start shows the Setup card while no agent works or the Decider is not set up. |
 | `stuck.fails` | int | `4` | 2–100 | yes |  |  | How many commands in a row may fail before a task is asked to step back. |
@@ -128,23 +132,26 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 | `wall.warn.at` | num | `0.88` | 0.0–0.99 | yes |  |  | How much of a task's time (0 to 1) may pass before its doer is told the time is nearly up and to write its files now; 0 tells it nothing. |
 | `wall.warn.min` | dur | `2m` |  | yes |  |  | The shortest time given to a task that its doer is told about before the end; a shorter one is a probe or a test. |
 | `watch.canary` | bool | `false` |  | yes |  |  | Whether a new release of a tool that touches or breaks what J4n uses is run once, as the source's `canary` row says, in a folder of its own, and its shape compared with a good run's. |
-| `watch.cold_min` | int | `1440` | 5–43200 | yes |  |  | Minutes between two looks at the sources of the cold tier. |
+| `watch.cold_min` | int | `1440` | 5–43200 | yes |  | needs `watch.upstream` | Minutes between two looks at the sources of the cold tier. |
 | `watch.digest` | str | `weekly` | weekly, daily, open, never | yes |  |  | When the releases that touch what J4n uses are said together as one line (the Updates tab under Grow always lists them): `weekly`, `daily`, `open` (once each time J4n starts) or `never`. |
-| `watch.hot_min` | int | `30` | 5–1440 | yes |  |  | Minutes between two looks at the sources of the hot tier (a tool a running task drives). |
+| `watch.hot_min` | int | `30` | 5–1440 | yes |  | needs `watch.upstream` | Minutes between two looks at the sources of the hot tier (a tool a running task drives). |
 | `watch.issues` | bool | `true` |  | yes |  |  | Whether the issues a `gh-rest` source tracks (a workaround, a bug J4n filed) are asked for; each is one request of GitHub's REST, under the same floor as a gap in a feed. |
 | `watch.upstream` | bool | `false` |  | yes |  |  | Whether J4n asks, quietly and on a timer while it runs, whether the tools it uses have a new release: one conditional request per source, a 304 writes nothing, and only a change reaches the Log. |
-| `watch.warm_min` | int | `240` | 5–10080 | yes |  |  | Minutes between two looks at the sources of the warm tier. |
+| `watch.warm_min` | int | `240` | 5–10080 | yes |  | needs `watch.upstream` | Minutes between two looks at the sources of the warm tier. |
 | `web.local` | bool | `false` |  | no |  |  | Whether a fetch may reach the machine J4n runs on and the network around it (loopback, 10.x, 192.168.x, a link-local address such as the cloud's metadata service). |
 | `web.search` | str | (empty) |  | no |  |  | The id of the connector that answers a search of `web`: one with the dialect `http-json`, whose first argument is the query (a SearXNG, a Brave key, any endpoint). |
 | `weigh.answer` | str | `light` |  | yes |  |  | The doer that answers a line weighed as `answer`: a chat model with no tools (the pack `jev` has one, `light`). |
 | `weigh.on` | bool | `false` |  | no |  |  | On: before a line is sent it is weighed, and the weight chooses where it goes: `answer` (a greeting, thanks, a general question: a cheap model with no tools and no project answers it, the doer `weigh.answer`), `light` (a short question about the project: a lean session on the cheap tier, `plan.cheap_doer` and `plan.cheap_model`, when its doer has a lean profile) or `task` (the doer of the chat, as always). |
 | `work.apply` | str | `auto` | auto, off | yes |  |  | What happens to the change of a task that worked in a worktree when it is over: `auto` lays it into your folder at once if it applies cleanly and touches nothing you changed there but an empty file git does not track, where the task made that file; `off` keeps the worktree until it is taken. |
 
+- **`approval.allow`**: On, the default: the approval card of a shell line that reaches another machine (`ssh`), or that first sets its variables from one command of the project (`eval "$(CMD)" && …`), offers `allow`. Pressed (twice, as every answer that widens), it lets the rest of that task's lines of the same kind go on without a card: the same head, the same hosts, the programs of the line or a reader, read by code each time. The doer may then run any code on those hosts for that task, also code J4n cannot read (a remote script of Python); a delete, a wipe, a secret read, elevated rights, a push, a write outside the project, another host or head, what a rule blocks, and any line of a task that read content from the web still ask or are refused. It ends with the task. Off: the card offers what it offered before.
 - **`approval.inside`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: an approval no rule has a say about (or that only the rule for an unreadable line asks, for invisible characters inside the text a here-document gives Python) is said yes to by the Gate when its effect stays inside the project, a chat's worktree or the task's own temporary folder: an edit, a test run (`cargo test`, `uv run pytest`, `npm test`), a linter, a script of the project named for a check (`scripts/verify.sh`), a remove of build folders, Python on the line that opens only files it names inside the project. A line that is inside but for the paths of some Python, built while it runs, is put to a Decider (the point `inside`), which may say `inside` or `ask`; no Decider, or an unsure one, asks you. You are still asked for anything outside the project, the network, credentials, a delete that is not of build folders, `git push`, a deploy and a remote line, and for what a rule of yours asks. The Log says who said yes: `rule:gate` ("inside the project: …") or `decider:<id>` ("inside, harmless: …"). A run that denies every ask keeps it off.
 - **`box.net`**: Whether a boxed task may use the network. The agents are API clients: leave it on unless the row can cut it and the work needs none.
 - **`brief.cli`**: Whether a doer that takes no Brief is given one anyway, as text after its goal: the sections that fit (the contract and the project card on the first line of a session; the plan line, the files this line touched, notes you kept, what earlier tasks remember, messages and the reports of branches on every line), and nothing for a section with nothing in it. `claude` (the default): the doers that read a folder of skills as their own, which is claude; `all`: every doer that takes no Brief (codex, gemini, opencode, pi); `off`: none. The skills it picks are not in it: claude has them as its own folder, another doer after its goal.
+- **`brief.help`**: Whether the first line you type in a session gives its doer the J4n help card, as the Brief section `j4n`: one sentence saying it runs inside J4n, then the words of the commands of the packs that are on, words only (no doc, no setting's value), at most 200 tokens. It goes in the Brief of a doer that takes one, or in the text after the goal that `brief.cli` gives a doer that takes none (claude by default, every such doer under `all`); a doer given neither gets no card. The doer decides whether a line is about J4n; no word of the line decides it. Later lines, and lines J4n starts by itself, get nothing. `:help <words>` says what a command does. On by default.
 - **`brief.plain_answer`**: Whether the turn that writes your answer is asked, in one sentence, to say what a thing is in words and to add a few words when it cites an id from the project. A model doer gets the sentence in its Brief's contract; a doer that runs a program of its own gets it after its text through the wrapper that carries the kit card. Planning turns and branches never get it; nothing about formatting is ever sent. Off until it is shown not to lower the pass rate.
 - **`brief.project_card`**: Whether the first turn of a session is given the project card in its Brief: the stable facts of the folder (its manifests, the top of its tree, its scripts, the titles of its docs), derived from the files with no model, each made again when its file changes, at most 300 tokens. On by default.
+- **`brief.project_notes`**: Whether the first turn of a session is given the notes the project keeps for agents, as the Brief section `guide`: AGENTS.md, CLAUDE.md, Cursor's rules, docs/agents files, Copilot's and Gemini's files at the top of the folder, with their `@` imports one level, read with no model, at most 2000 tokens (a file that does not fit is cut to its headings). What a doer reads by itself (claude reads CLAUDE.md, or AGENTS.md where there is none) is not sent to it again. On by default.
 - **`brief.recall`**: Whether the first turn of a task whose goal is the goal of an earlier task is shown what that task's report claimed, as the Brief section `remembered`: only claims that were checked, whose files are as they were (a claim is dropped when its file's hash changed), worded as an old report's claims and not as facts, at most 150 tokens. Off until it is measured.
 - **`chats.archive.auto`**: On: a chat whose plan is done, every item shown to hold by its check or its review (none left `unproven`), is archived by itself once it has been done for half an hour, the time the list waits before it folds it. A chat with no plan has no such proof and is archived by `/archive` only. Off: only you archive.
 - **`chats.archive.idle`**: How long a chat is left alone before `/archive` takes it: its turns over and ok, nothing waiting, cooling or queued, no open plan item, and no line or turn for this long. A day: a chat you come back to the next morning is not taken, and the list still folds it from sight after half an hour.
@@ -152,8 +159,9 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 - **`chats.message.chars`**: The most characters of a message between chats: a longer one is cut and the row says so. It may be set lower, never above the core's own floor of 2,000.
 - **`chats.message.hops`**: How long a cause chain of messages may be: a message sent because of a message is one hop, and the one past this is held, and you are asked `hold their messages?`. Never above the core's floor of 3.
 - **`chats.message.rate`**: How many messages one sender may send in a minute: the next is held and you are asked `hold their messages?`; nothing is dropped. Never above the core's floor of 6.
-- **`chats.on`**: On: every prompt can be a chat of its own: a chat is a thread with its own doer session (`c3`), a plan's branch is a chat under it (`c3.1`), and the first screen is the orchestrator, which has no doer and shows a pinned list of the chats and the rows of what it did with your lines. A line typed there goes to the chat it matches (a file it names, a subject it shares) and opens a new chat only when it matches none; Jev (the ask point `chats`) is asked only when code has no match, and you are asked only when more than one chat matches or the one that does is cooling or failed. `:new`, `:fresh`, `:clear`, `:chats`, `:top` act on chats, `⏎` goes into one, `esc` goes up. Off until it has been used: with it off the screen and the core are what they were, nothing is probed, asked or written. Read at the start.
-- **`check.after`**: Whether the project's own check (kind `check`) is run after a task that changed files, where it worked. On by default: the project's tests run unasked and may take long, so turn it off here when they do.
+- **`chats.on`**: On: every prompt can be a chat of its own: a chat is a thread with its own doer session (`c3`), a plan's branch is a chat under it (`c3.1`), and the first screen is the orchestrator, which has no doer and shows a pinned list of the chats and the rows of what it did with your lines. A line typed there goes to the chat it matches (a file it names, a subject it shares) and opens a new chat only when it matches none; Jev (the ask point `chats`) is asked only when code has no match, and you are asked only when more than one chat matches or the one that does is cooling or failed. `:new`, `:fresh`, `:clear`, `:chats`, `:top` act on chats, `⏎` goes into one, `esc` goes up. Under `lanes = orchestrate` the chats act on a screen whatever this switch says; under any other word they act only with it on. Off until it has been used: with it off and another word than `orchestrate`, the screen and the core are what they were, nothing is probed, asked or written. Read at the start.
+- **`check.after`**: Whether the project's own check (kind `check`) is run after a task that changed files, where it worked, while `check.mode` is `auto`. On by default: the project's tests run unasked and may take long, so turn it off here when they do. A plan piece's own checks follow `check.mode`, not this switch.
+- **`check.mode`**: How this project is checked. `auto` (the default): the project's own check runs after a task that changed files (while `check.after` is on) and for each plan piece; the command is the first check row that applies, and a project's own command is a check row of its own, which wins. `deploy`: the project is checked by deploying it, so nothing runs here and a plan piece reads unproven, checked by deploying. `off`: no check runs here.
 - **`complete.decider`**: A Decider puts first the suggestion you most likely mean, marked ~, after a pause in typing: it picks among what code found and writes nothing. It acts only where a Decider is set up and has passed its cases, at most complete.decider_day times a day; off, or with none, code's order alone.
 - **`complete.decider_day`**: The most times a day the Decider is asked to order the suggestions in this project. Past it, code's order alone until the next day, said once in the chat.
 - **`complete.on`**: Tab completes what you type: a command, a chat, a command's words, a file, a name in a field. The rest of the best one stands dim after the cursor; ⇥ takes it and steps on, ⇧⇥ steps back, → takes it, ⌃→ one word, esc puts back what was typed. Off, ⇥ only takes a question's recommended option.
@@ -174,7 +182,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 - **`look.generate`**: The look's pass: what the look file does not cover (a kind, a number's field, a page's key) is counted, and once in a while the ask point `look` (jev first) is asked for entries for those only, checked before use. Off: the built-in look and what you set on Settings › Look.
 - **`look.keys_row`**: The keys row, the last row of the screen: the keys of the page that is open, a few words each. Off, the row goes back to the page.
 - **`need.waived`**: The needs of a feature that you chose to go on without, by id (`orchestrate`). A feature whose need is waived does not pick a model by itself, and its card is not shown again; a need that is not in the list is asked about once while the feature is on and lacks it.
-- **`orchestrate.access`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: each chat of a split that writes is given read-only copies, in its own worktree and at the paths they have in the project, of the files of another chat that its brief reads (as that chat has them now) and of the folder's build files and the files Main's line wrote there; each copy is kept as its source is, and the chat is told when one changes. A chat asks for more with the tool `access`: the plan answers first, then the Deciders, then Main (`access <id>: yes` or `no`); the guard refuses secrets, keys, a doer's own state, paths outside the project and in `.git` whatever was said. A copy is never the chat's work: it is not laid into your folder, and J4n makes no commit in your project. Off: each chat sees the project as last committed and its own files, and tests against stand-ins.
+- **`orchestrate.access`**: `auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only under `orchestrate`: an `on` you set under another word has no say, and its row says so; `off` you set wins. On: each chat of a split that writes is given read-only copies, in its own worktree and at the paths they have in the project, of the files of another chat that its brief reads (as that chat has them now) and of the folder's build files and the files Main's line wrote there; each copy is kept as its source is, and the chat is told when one changes. A chat asks for more with the tool `access`: the plan answers first, then the Deciders, then Main (`access <id>: yes` or `no`); the guard refuses secrets, keys, a doer's own state, paths outside the project and in `.git` whatever was said. A copy is never the chat's work: it is not laid into your folder, and J4n makes no commit in your project. Off: each chat sees the project as last committed and its own files, and tests against stand-ins.
 - **`orchestrate.ask`**: Which chats wait for your yes before they start: `writes` (the default) the ones that write, `always` every one, `never` none, so a split starts at once. The card shows each brief, its doer, its model and what it may spend.
 - **`orchestrate.catalogue`**: The most tokens the list of J4n's features, doers and skills that the quick look is shown may take (about four characters each). A list over it is shortened: commands first, then the packs' summaries, then the skills.
 - **`orchestrate.chat_top`**: The dearest model a chat of a split is briefed on, as a model word (`sonnet`): a brief whose model costs more by `tiers.prices` runs on this word instead, and the chat says so. Empty (the default): Main's brief names the model, as it planned.
@@ -182,7 +190,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 - **`orchestrate.digest`**: The most tokens the digest of one chat may take: what it came to (done, sent back, blocked), what it cost, the claims of its report as the checks found them, the files, the checks it ran, how sure it was and what it left open. Never its transcript.
 - **`orchestrate.digests`**: How many of the newest digests Main's next turn is shown (3 by default), with a line for each chat it started. Older ones stay in the Log, so what Main holds does not grow with the chats it starts.
 - **`orchestrate.held`**: Who decides on a chat's part that was stopped (blocked, its work held in its worktree). `main` (the default): under `--approval full`, where every yes is given, Main is asked and its answer acts: a line `held c1: lay` lays the part's held work in this folder once more, checked after, and `held c1: drop` leaves it where it is held; a line in another form leaves it held, and each part is decided once. Without `--approval full` the part waits for you either way. `operator`: Main is told of it, and laying it in is always yours.
-- **`orchestrate.look`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: a plain line is first read, once: the Deciders answer what they are sure of (what the line is, whether it goes on from the last answer, which open chat it is about, which doer it asks for), a cheap model with no tools is asked only what they left open, and where nothing settles a question the line goes to Main as typed; the read is written to the Log and Main's row says what the line was taken as, by whom, and why a question stayed open. When it says split, Main's own model (read-only) writes a brief for each part and J4n opens a chat for each brief that passes its checks (a chat that writes waits for your yes, as `orchestrate.ask` says); a part that is not opened stays with Main, and the Log says why. Commands, `@c3` and `@claude` (a doer named in exact syntax, with its model after it), and a line typed while a task works are not read, and the Log says why for the last. Off: the line goes to Main as typed.
+- **`orchestrate.look`**: `auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only under `orchestrate`: an `on` you set under another word has no say, and its row says so; `off` you set wins. On: a plain line is first read, once: the Deciders answer what they are sure of (what the line is, whether it goes on from the last answer, which open chat it is about, which doer it asks for), a cheap model with no tools is asked only what they left open, and where nothing settles a question the line goes to Main as typed; the read is written to the Log and Main's row says what the line was taken as, by whom, and why a question stayed open. When it says split, Main's own model (read-only) writes a brief for each part and J4n opens a chat for each brief that passes its checks (a chat that writes waits for your yes, as `orchestrate.ask` says); a part that is not opened stays with Main, and the Log says why. Commands, `@c3` and `@claude` (a doer named in exact syntax, with its model after it), and a line typed while a task works are not read, and the Log says why for the last. Off: the line goes to Main as typed.
 - **`orchestrate.look_doer`**: The doer that makes the quick look (empty: the cheap tier's, `plan.cheap_doer`). It reads only: it is given no tool that writes.
 - **`orchestrate.look_model`**: The model of the quick look, as a model word of its doer (`haiku` is the newest Haiku; empty: the cheap tier's, `plan.cheap_model`). A word that matches none refuses the look, and the line goes to Main as typed.
 - **`orchestrate.read_big`**: How many bytes of files a line may name before reading them is worth a chat of its own: a split whose chats only read stays one lane unless the paths the line names hold more than this (200 kB by default). Counted by J4n from the files, never judged by the model.
@@ -190,7 +198,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 - **`orchestrate.review`**: On (the default): under `orchestrate`, when Main works a line itself and changes files, another doer reads the change with a clean context and names its concerns; they go back to Main, at most three rounds (`plan.sends`), and what is left after that is yours to decide. The reviewer is `plan.review_doer` and `plan.review_model`, or the election. A split's chats are reviewed either way. Off: Main's own lane is not reviewed.
 - **`orchestrate.way`**: When the read of a line is unsure of the way of working (it said split and named no parts): `ask` (the default) shows one choice before any work starts, one lane or split into chats, with the read's way recommended and a row for your own words; `decide` takes the read's way, one lane, with no question. A run with nobody to ask always takes the read's way, and the Log says so.
 - **`orchestrate.writers`**: How many chats that write may work at once (2 by default); a brief past it is worked by Main itself. Each writes in a worktree of its own, held until its work is checked.
-- **`packs.full`**: J4n full: on, every pack built in is loaded (the empty `test` pack is left out) and J4n is whole; off, the default, J4n basic loads the gate, the guard, the way to grow J4n and the connectors of the other CLI agents, plus the packs your folder already uses, and every other pack waits on Settings › Packs. A pack you turn on or off there wins over this switch. Read at the start.
+- **`packs.full`**: The switch for testing the whole of J4n, not a way to use it day to day. On (J4n full): every pack built in is loaded (the empty `test` pack is left out) and each pack's own switch for its feature is turned on, `lanes = auto` among them, so every part of J4n runs; the switches that send text or a line out of the project or act for you stay as you set them. Off, the default, J4n basic loads the gate, the guard, the way to grow J4n and the connectors of the other CLI agents, plus the packs your folder already uses, and every other pack waits on Settings › Packs. A pack you turn on or off there, or your own row for a switch, wins over this switch. Read at the start.
 - **`pick.hand`**: The ask points you pick at yourself, by id (`chats look`): at each of their asks one pick row shows the options numbered, the suggested one first. A digit picks, Enter takes the suggested one, Esc takes the point's fallback, and a minute without a key does too. The needs card offers it where a Decider would answer and none is set up.
 - **`plan.cheap_doer`**: The doer the cheap branches run on, scouts and pieces, over the election (empty: the cheapest model of a doer that is signed in, the thread's own doer first, when `tiers.prices` prices one of its models; else elected, or the thread's). The checker is not one: it runs the item's check command and uses no model.
 - **`plan.doer`**: The doer that makes the plan and its replans, when it is not the thread's own (empty: the thread's). Its model is `plan.model`, else the doer's default; the items keep the thread's doer and model.
@@ -225,7 +233,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## connect
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `connect.auto` | bool | `false` |  | no |  |  | Whether `/connect` connects a program with no question about connecting: `off` (the default) asks at `connect:is` and shows a Proposal; `on` tries the program in the box, takes the best guess of the rows where it would ask, and adds a connector whose canary passed, saying so. |
 | `connect.relearn` | bool | `true` |  | yes |  |  | Whether a connected program that changes what it says is learned again: when a run of it says nothing J4n can read, the Connect flow is run for it in the box. |
@@ -235,27 +243,27 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## contribute
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `contribute.mode` | str | `ask` | ask, auto, off | yes |  |  | Whether this J4n notices what is wrong with J4n and keeps it on this machine: `ask` (the default) and `auto` find, and anything that would be public asks (in this version nothing is sent at all); `off` finds nothing. |
 
 
 ## crew
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `crew.chat_settings` | str | `model effort tools.allow tools.deny personality` |  | yes |  |  | The settings a chat may hold of its own, as words with a space between: `model`, `effort`, `tools.allow`, `tools.deny` and `personality` act on the chat's turns. |
-| `crew.checkers` | int | `2` | 1–4 | yes |  |  | Under `crew.goal = quality`: how many reviews of a plan may run at once (2 by default); a review that has no place waits for one to end. |
-| `crew.envoys` | str | `auto` | auto, on, off | yes |  | lanes=orchestrate | `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. |
-| `crew.goal` | str | `cost` | cost, quality | yes |  |  | What the crew works for: `cost` (the default) leaves everything as it is; `quality` aims at a steady outcome nearest to what was asked. |
+| `crew.checkers` | int | `2` | 1–4 | yes |  | needs `crew.on`; acts only when `crew.goal=quality` | Under `crew.goal = quality`: how many reviews of a plan may run at once (2 by default); a review that has no place waits for one to end. |
+| `crew.envoys` | str | `auto` | auto, on, off | yes |  | follows `lanes=orchestrate`; needs `crew.on`; acts only when `lanes=orchestrate` | `auto` (the default): on while `lanes` is `orchestrate`, off else. |
+| `crew.goal` | str | `cost` | cost, quality | yes |  | needs `crew.on` | What the crew works for: `cost` (the default) leaves everything as it is; `quality` aims at a steady outcome nearest to what was asked. |
 | `crew.links` | str | `star` | star, declared | yes |  |  | Who may talk to whom, while the crew is on. |
-| `crew.on` | str | `auto` | auto, on, off | yes |  | lanes=orchestrate | `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. |
-| `crew.record_min` | int | `5` | 1–50 | yes |  |  | Under `crew.goal = quality`: how many results of a doer for a role make its own record count (5 by default); with fewer, the public board's score for that doer stands in for it, if the seeds have one. |
+| `crew.on` | str | `auto` | auto, on, off | yes |  | follows `lanes=orchestrate` | `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. |
+| `crew.record_min` | int | `5` | 1–50 | yes |  | needs `crew.on`; acts only when `crew.goal=quality` | Under `crew.goal = quality`: how many results of a doer for a role make its own record count (5 by default); with fewer, the public board's score for that doer stands in for it, if the seeds have one. |
 | `crew.voice_max` | int | `1200` | 200–4000 | yes |  |  | The most characters a seat's own words may hold (1200 by default). |
 
 - **`crew.chat_settings`**: The settings a chat may hold of its own, as words with a space between: `model`, `effort`, `tools.allow`, `tools.deny` and `personality` act on the chat's turns. A setting that is machine-wide, about money, or about safety is refused whatever is listed here, and so is one a chat does not act on yet.
 - **`crew.checkers`**: Under `crew.goal = quality`: how many reviews of a plan may run at once (2 by default); a review that has no place waits for one to end. They are counted apart from `orchestrate.chats`.
-- **`crew.envoys`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On, with `crew.on` and `lanes` set to `orchestrate`: the operator may open an envoy (the command `envoy`), a chat that interviews them, drafts a charter that they sign in its chat, and sends Main their request while the charter holds. Every question of the work shows in the envoy's chat. An envoy acts only under a charter you signed in its chat. Needs a screen: a run with no one to ask has no envoy.
+- **`crew.envoys`**: `auto` (the default): on while `lanes` is `orchestrate`, off else. It acts only with `crew.on` on and under `orchestrate`: an `on` you set without them has no say, and its row says so; `off` you set wins. On: the operator may open an envoy (the command `envoy`), a chat that interviews them, drafts a charter that they sign in its chat, and sends Main their request while the charter holds. Every question of the work shows in the envoy's chat. An envoy acts only under a charter you signed in its chat. Needs a screen: a run with no one to ask has no envoy.
 - **`crew.goal`**: What the crew works for: `cost` (the default) leaves everything as it is; `quality` aims at a steady outcome nearest to what was asked. Under `quality`: a writing chat's review is made by the `reviewer` seat, a critic reads the whole change against your own words when a plan ends, `orchestrate.chats` is its hard 4 (writers stay as set), reviews at once are held to `crew.checkers`, and a doer is picked by its record (how often its work passed and how steady it was; the public board's scores while it has too little of one) and not by cost. Needs `crew.on`.
 - **`crew.links`**: Who may talk to whom, while the crew is on. `star` (the default) is the routing there is: you or an envoy to Main, Main to a chat and an envoy, a chat to Main with its report and its opinion, a question of the work to its envoy. `declared` is only the `[[link]]` rows you or a pack wrote: a message no row carries is refused with the reason, a row's `hops` is the most times one thread may pass it, and a cycle of rows that no `hops` caps is left out when they load.
 - **`crew.on`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: while chats are briefed by Main, a brief may name a seat (`seat`): the seat's words and access are given to that chat, and the narrower access of the seat and the brief wins. Off: the field is not read and a chat is started as before.
@@ -263,7 +271,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## grow
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `grow.allow_after` | int | `3` | 2–50 | yes |  |  | How many times the operator has to allow exactly the same action before J4n proposes to remember it for this project. |
 | `grow.tips` | bool | `true` |  | yes |  |  | Whether J4n proposes changes to itself from what it sees (the same yes given again and again, a machine answerer's confidence). |
@@ -272,7 +280,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## guard
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `guard.files` | str | `.env .env.* *.env *.pem *.key id_rsa id_ed25519 id_ecdsa credentials.json *-credentials.json service-account*.json *.tfvars .npmrc .pypirc .netrc .pgpass` |  | no |  |  | The names of the files that a task behind a box (`box`, `worktree-box`) sees only as their view, with each secret in them replaced by a placeholder: words separated by spaces, `*` for any run of characters and `?` for one, matched against the file's name wherever it is in the task's folder. |
 
@@ -280,7 +288,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## habits
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `habits.big_chars` | int | `16000` | 1000–32000 | yes |  |  | big-output: a shell output at least this many characters long (about four to a token). |
 | `habits.chore` | int | `3` | 2–50 | yes |  |  | manual-chore: the same short line typed this many times in seven days. |
@@ -295,7 +303,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## inbox
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `inbox.min_labels` | int | `40` | 1–1000 | yes |  |  | How many labels a rule needs before its precision counts. |
 | `inbox.mode` | str | `off` | off, show, auto | yes |  |  | What happens to a line typed while a task works: `off` (the default) steers the task at once, as ever; `show` gives the line a tag and a receipt and delivers it at the task's settled boundary (steer and hold lines as the section `inbox` of the next turn, a side line as a task of its own); `auto` also steers a task at once with a `steer` line whose rule has measured precision. |
@@ -309,12 +317,12 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## kit
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `kit.grants` | str | (empty) |  | no |  |  | The Python packages a task may add with `need("name")` without asking, as names with spaces between (`pandas numpy`); the operator's standing yes. |
-| `kit.judge` | str | `off` | off, on | no |  |  | Whether code in the kit's kernel may send text to the decider Jev (`j4n.judge`, `choose`, `score`). |
+| `kit.judge` | str | `off` | off, on | no |  | needs `kit.mode=on` | Whether code in the kit's kernel may send text to the decider Jev (`j4n.judge`, `choose`, `score`). |
 | `kit.keep` | num | `0.15` | 0–1 | no |  |  | The line under which `j4n.keep` dismisses an item the decider judged: p below it is dropped, p at or over it is kept. |
-| `kit.mode` | str | `off` | off, on | no |  |  | Give the own agent a Python kernel that keeps its variables for the task. |
+| `kit.mode` | str | `off` | off, on | no |  | packs.full: `on` | Give the own agent a Python kernel that keeps its variables for the task. |
 | `kit.model` | str | `light` |  | no |  |  | The connector (a chat model, `is = "model"`) that `j4n.model` asks, last, on what the decider kept. |
 | `kit.off` | str | (empty) |  | no |  |  | The parts of the kit that are turned off, as names with spaces between: library functions (`dedup heads`) and recipes as `recipe:<name>` (`recipe:each`). |
 
@@ -327,7 +335,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## ledger
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `ledger.mode` | str | `on` | on, off | yes |  |  | Whether a thread that settles is reported: `on` (the default) writes one report from the Log each time nothing of the thread is open and a task of it has ended (a chat card, and the reports under Usage); `off` says nothing new, as before. |
 | `ledger.model` | str | `light:anthropic/claude-haiku-5.5` |  | yes |  |  | For `ledger.prose = mixed`: a doer, a colon and the model it is asked for (`light:anthropic/claude-haiku-5.5`, `light` is the small model of the pack jev). |
@@ -338,13 +346,13 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## offload
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `offload.busy_at` | num | `0.8` | 0–1 | yes |  |  | How full a subscription's five-hour window is to be called busy (0 to 1): a chore does not start on a busy window while another is free. |
 | `offload.cap_usd` | num | `2` | 0–1000 | yes |  |  | What the chores that are paid per request (a gateway key) may take in a day, in dollars (UTC). |
 | `offload.max_words` | int | `30` | 4–200 | yes |  |  | The longest line that is a chore: a long line is a task, and says more than the rule can read. |
 | `offload.model` | str | `haiku` |  | yes |  |  | The model of a chore on claude, as a model word of its doer (the newest match is taken). |
-| `offload.on` | bool | `true` |  | yes |  |  | Send light chores (reads, searches, test runs) to a lighter agent; nothing sent away writes. |
+| `offload.on` | bool | `true` |  | yes |  | packs.full: `true` | Send light chores (reads, searches, test runs) to a lighter agent; nothing sent away writes. |
 | `offload.order` | str | `haiku pro own` |  | yes |  |  | Where a model chore goes, first that is free: `haiku` (claude, haiku, on the main lane's account), `pro` (claude, haiku, on an account whose plan is `pro`, while the main account's window is busy) and `own` (a model on the gateway key, counted against `offload.cap_usd`). |
 | `offload.own_model` | str | (empty) |  | yes |  |  | The model of a chore on the gateway key, as a model word of the doer `own` (empty: the doer's own default). |
 | `offload.worth` | num | `3` | 0–100 | yes |  |  | How many times dearer per token the main model must be than the chore model (`offload.model`) before a chore goes to a second claude session. |
@@ -357,22 +365,22 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## parts
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `parts.boundary` | str | `compact` | compact, continue, reset | yes |  |  | How the next part starts: `compact` (the default) in the same session, shrunk first when the window is past `compact.at`; `continue` in the same session, never shrunk; `reset` in a new session whose Brief says the document, the part, what the run did so far and what must be kept. |
 | `parts.max` | num | `3` |  | yes |  |  | How many parts one `:parts go` runs (1 to 24): a roadmap is never run to its end unattended by accident. |
-| `parts.mode` | str | `off` | off, show, auto | yes |  |  | How the parts of a document you name are run: off, show (wait at each) or auto. |
+| `parts.mode` | str | `off` | off, show, auto | yes |  | packs.full: `show` | How the parts of a document you name are run: off, show (wait at each) or auto. |
 
 - **`parts.mode`**: Whether `:parts` runs the parts of a document you name: `off` (the default) is as ever; `show` gates each part and waits for `:parts next` before it commits it; `auto` commits a green part and goes on by itself, at most `parts.max` a run. A red gate always stops the run and commits nothing; nothing is ever pushed. An unknown word is `off`.
 
 ## qc
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `qc.jev` | bool | `false` |  | no |  |  | Whether the code of a change is sent to Jev to be judged (the second tier). |
 | `qc.keep` | str | (empty) |  | no |  |  | Which surfaces the step `keep` guards across a refactor, by `qc_keep` id, separated by commas (`rust-pub, md-heading`); empty is every one. |
 | `qc.live` | str | `show` | off, show, steer | yes |  |  | After a write in a lane: `off` checks only at settle, `show` marks as work goes on, `steer` also tells the lane about a mark whose pattern has earned it. |
-| `qc.on` | bool | `false` |  | yes |  |  | Check changes on their own, without being asked. |
+| `qc.on` | bool | `false` |  | yes |  | packs.full: `true` | Check changes on their own, without being asked. |
 | `qc.provenance` | bool | `false` |  | no |  |  | Say how sure an edge is. |
 | `qc.rounds` | int | `2` | 0–3 | yes |  |  | How many times a lane is steered in one task. |
 | `qc.skip` | str | (empty) |  | no |  |  | Patterns to leave out, by id, separated by commas (`rs-fmt, todo-left`). |
@@ -386,11 +394,11 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## reflexes
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `reflexes.cap_usd` | num | `0.25` | 0.0–100.0 | yes |  |  | The most the judge of the reflexes may cost in a day, in dollars; past it no reflex fires until tomorrow, and the Log says so. |
 | `reflexes.judge` | bool | `false` |  | yes |  |  | Whether the judge of the reflexes may be sent the digest of this project (the numbers of /context, the heads of the last turns, the reflex's sentence, all redacted, as kit.judge). |
-| `reflexes.on` | bool | `false` |  | no |  |  | Check the reflexes that are on at each settled point, and run the ones that hold. |
+| `reflexes.on` | bool | `false` |  | no |  | packs.full: `true` | Check the reflexes that are on at each settled point, and run the ones that hold. |
 | `reflexes.trust` | int | `5` | 1–1000 | yes |  |  | How many of the judge's calls must have held, none overridden, before a reflex that throws context away (`:compact`, `:fresh`) stops asking the operator and runs by itself (the trust record: a yes is a call that held, a no one that was overridden). |
 
 - **`reflexes.cap_usd`**: The most the judge of the reflexes may cost in a day, in dollars; past it no reflex fires until tomorrow, and the Log says so. A call whose price the judge did not say counts as one cent.
@@ -399,13 +407,13 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## shape
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `shape.format` | str | `auto` | list, plain, sections, xml, auto | no |  |  | How the kept rows are written for the doer: `list`, `plain`, `sections`, `xml`, or `auto` (the format a `shape_format` row names for the doer, else `list`). |
 | `shape.judge` | str | `claude:haiku` |  | no |  |  | The judge, in the same form; `off` for none. |
 | `shape.max_notes_tokens` | int | `120` | 40–400 | no |  |  | The most the notes may come to, measured as characters divided by four. |
 | `shape.model` | str | `claude:haiku` |  | no |  |  | The shaper: a doer, a colon and the model it is asked for (`claude:haiku`, haiku on your Claude subscription; `light:anthropic/claude-haiku-5.5` is the small model of the pack jev, on your OpenRouter key). |
-| `shape.on` | bool | `false` |  | yes |  |  | Shape each line before it goes to the agent. |
+| `shape.on` | bool | `false` |  | yes |  | packs.full: `true` | Shape each line before it goes to the agent. |
 | `shape.skip` | str | (empty) |  | no |  |  | Lines that are never shaped, whole and apart from case, separated by commas (a short reply such as `continue` is never shaped anyway). |
 | `shape.style` | str | `notes` | notes, rewrite | no |  |  | `notes` adds sourced notes under the line; `rewrite` also offers a clean version of it (the typed line always goes with it). |
 | `shape.timeout` | dur | `30s` |  | no |  |  | How long the shaper and the judge are each given to answer. |
@@ -418,7 +426,7 @@ Every setting J4n has: 207, from 16 packs. A setting of a pack that is off does 
 
 ## skills
 
-| Setting | Type | Default | Words | Live | Shown | Follows | What it does |
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
 |---|---|---|---|---|---|---|---|
 | `skills.max` | int | `3` | 0–8 | yes |  |  | The most skills a task is given. |
 | `skills.off` | str | (empty) |  | yes |  |  | The skills that are switched off, by name, with a comma between (`:skill off j4n-docs`). |

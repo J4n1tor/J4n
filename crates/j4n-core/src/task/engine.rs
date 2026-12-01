@@ -1097,7 +1097,9 @@ impl Engine {
             // a doer that takes no Brief reads the reports that waited for the main lane after the goal
             None => {
                 // and what a new session is told of the one before
-                let told: Vec<&str> = ["cli_text", "carry", "reports", "context"].iter().filter_map(|k| spec.input.get(*k).and_then(Json::as_str)).collect();
+                let mut told: Vec<String> = ["cli_text", "carry", "reports", "context"].iter().filter_map(|k| spec.input.get(*k).and_then(Json::as_str)).map(str::to_string).collect();
+                // and what the operator typed while its start waited on a yes
+                told.extend(self.live.get_mut(id).map(|l| std::mem::take(&mut l.queued)).unwrap_or_default());
                 let text = (!told.is_empty()).then(|| format!("{}\n\n{}", spec.goal, told.join("\n\n")));
                 self.run_doer(id, resume, text, false)
             }
@@ -1245,6 +1247,14 @@ impl Engine {
                 if let State::Cooling { .. } = row.state {
                     return Err(refused(id, "it is waiting out a limit and goes on by itself — stop it, or wait"));
                 }
+                // it waits on an approval: the words are kept and said with the answer, after it (`settle_ask`); a choice is answered, not steered
+                if let State::Waiting { .. } = row.state
+                    && let Some(live) = self.live.get_mut(id).filter(|l| l.ask.as_ref().is_some_and(|a| matches!(a.spec.shape, AskShape::Approval { .. })))
+                {
+                    live.queued.push(text.clone());
+                    self.put(id, "task.steered", by, json!({ "text": text, "queued": true }));
+                    return self.guard();
+                }
                 if !matches!(row.state, State::Running) {
                     return Err(refused(id, "it is not running — answer its question first, or resume it"));
                 }
@@ -1367,6 +1377,8 @@ impl Engine {
             into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         self.put(parent, "ask.answered", by.clone(), said);
+        // what the operator typed while it waited goes with the answer: after it in a live session, in the same words on a restart, with the goal on a held start
+        let queued = if self.live.get(parent).is_some_and(|l| l.held) { Vec::new() } else { self.live.get_mut(parent).map(|l| std::mem::take(&mut l.queued)).unwrap_or_default() };
         if self.live.get(parent).is_some_and(|l| l.held) {
             self.put(parent, "task.resumed", Actor::Core, json!({ "ask": id }));
             self.held_answer(parent, answer);
@@ -1381,11 +1393,11 @@ impl Engine {
                     let _ = tell(run.as_mut(), RunCtl::Told { local: ask.local.clone(), why });
                 }
                 let ctl = RunCtl::Answer { local: ask.local.clone(), answer: answer.clone() };
-                if tell(run.as_mut(), ctl).is_err() {
+                if tell(run.as_mut(), ctl).is_err() || queued.into_iter().any(|q| tell(run.as_mut(), RunCtl::Steer(q)).is_err()) {
                     self.stop(parent, Why::Failed { message: "the answer could not be given to the doer".into() }, Actor::Core);
                 }
             }
-        } else if let Err(p) = self.restart(parent, Some(answer.render()), Actor::Core, "task.resumed", json!({ "ask": id })) {
+        } else if let Err(p) = self.restart(parent, Some(std::iter::once(answer.render()).chain(queued).collect::<Vec<_>>().join("\n\n")), Actor::Core, "task.resumed", json!({ "ask": id })) {
             self.stop(parent, Why::Failed { message: p.msg }, Actor::Core);
         }
         self.guard()

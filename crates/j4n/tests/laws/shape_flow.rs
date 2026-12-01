@@ -175,7 +175,7 @@ fn with_the_switch_off_the_doer_gets_the_line_byte_for_byte_and_nothing_is_writt
     assert_eq!(user(&doer[0]), "fix the parser thing");
     assert!(!system(&doer[0]).contains("## shape"), "{}", system(&doer[0]));
     assert!(r.w.front.log().read(0).all(|e| !e.kind.starts_with("shape.")), "no shape event\n{}", dump(&r.w));
-    assert_eq!(kinds(&r.w, "brief.rendered")[0]["sections"], json!(["contract", "project"]), "the project card is on by default");
+    assert_eq!(kinds(&r.w, "brief.rendered")[0]["sections"], json!(["contract", "project", "j4n"]), "the project card and the help card are on by default");
     r.w.close();
 }
 
@@ -189,7 +189,7 @@ fn a_shaper_that_says_pass_leaves_the_line_alone_and_one_result_is_written() {
     started(&r.w, "add a --verbose flag to the cli");
     assert!(!dump(&r.w).contains("goes as typed"), "a line with no rows kept asks the desk for nothing\n{}", dump(&r.w));
     assert_eq!(user(&doer_calls(&r.gateway)[0]), "add a --verbose flag to the cli");
-    assert_eq!(kinds(&r.w, "brief.rendered")[0]["sections"], json!(["contract", "project"]), "the project card is on by default");
+    assert_eq!(kinds(&r.w, "brief.rendered")[0]["sections"], json!(["contract", "project", "j4n"]), "the project card and the help card are on by default");
     let results = kinds(&r.w, "shape.result");
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["verdict"], "pass");

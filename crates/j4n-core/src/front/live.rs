@@ -108,6 +108,7 @@ impl Front {
         // the two switches the Log also says: an edit of the setting is the operator's word, so the Log says it too
         self.switch_said(&was.settings, &settings, "shape.on");
         self.switch_said(&was.settings, &settings, "qc.on");
+        self.no_say(&cfg.thread, &was.settings, &settings, &tables);
         self.0.settings_rev.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -127,6 +128,37 @@ impl Front {
                 self.write(&self.cfg().thread, "qc.switch", Actor::Operator, serde_json::json!({ "on": on }));
             }
             _ => {}
+        }
+    }
+
+    /// A setting this edit changed, and did not turn off, that has no say now says so once; for what it needs, its note offers that, and writes nothing.
+    fn no_say(&self, thread: &str, was: &Settings, now: &Settings, tables: &Tables) {
+        use crate::value::Value;
+        for id in now.changed(was) {
+            let held = now.get(id).cloned().unwrap_or_default();
+            let (Ok(row), false) = (tables.get::<SettingRow>(id), matches!(&held, Value::Bool(false)) || held == Value::text("off")) else { continue };
+            // an `auto` row that turned on with the setting it follows was not edited: the operator's edit was that setting
+            if row.follows().is_some_and(|(f, _)| was.get(f) != now.get(f)) {
+                continue;
+            }
+            let Some(u) = now.unmet(&row) else { continue };
+            let shown = match held {
+                Value::Bool(b) => (if b { "on" } else { "off" }).to_string(),
+                Value::Str(s) => s,
+                Value::Num(n) => n.to_string(),
+                _ => "changed".into(),
+            };
+            let text = format!("{id} is {shown}, and {}", u.say());
+            let to = tables.get::<SettingRow>(&u.clause.id).ok().filter(|_| u.needs && !u.clause.not);
+            let value = match (&to, u.clause.words.first()) {
+                (Some(_), Some(w)) => Some(Json::from(w.as_str())),
+                (Some(r), None) if r.ty == crate::setting::Ty::Bool || r.auto.is_some() => Some(Json::Bool(true)),
+                _ => None,
+            };
+            match value {
+                Some(v) => self.note_to(thread, &format!("{text} · ⏎ turns {} on", u.clause.id), "warn", super::Lead::set(&format!("turn {} on", u.clause.id), &u.clause.id, v)),
+                None => self.note(thread, &text, "warn"),
+            }
         }
     }
 
@@ -150,6 +182,10 @@ impl Front {
         let Some(id) = args.first().filter(|w| *w == "back").and(args.get(1)) else {
             if args.first().is_some_and(|w| w == "back") {
                 return self.refuse(thread, "`:grant back <id>`: the id is a row of Settings › Gates".into());
+            }
+            // nothing is allowed by a line: the lines of a task are allowed from the card of one of them
+            if args.first().is_some_and(|w| w == "all") {
+                return self.refuse(thread, "a task's lines are allowed on the approval card of one of them: its key `allow` (yes · any code on … for this task)".into());
             }
             let lines: Vec<String> = rows.iter().map(|m| format!("{}  {}  {} {}", text(m, "id"), text(m, "says"), text(m, "verb"), text(m, "target"))).collect();
             self.note(thread, &if lines.is_empty() { "no grant counts now".to_string() } else { lines.join("\n") }, "dim");
@@ -345,10 +381,15 @@ impl Cfg {
         let mut notices = Vec::new();
         let word = |id: &str| Some(settings.word(id, "")).filter(|w| !w.is_empty()).map(String::from);
         let pin = |doer: &str, model: &str| super::Pin { doer: word(doer), model: word(model) };
+        if let Some(rows) = self.check_rows.clone() {
+            (self.checks, self.check_lines) = rows(tables);
+        }
         self.failover = settings.word("route.failover", "wait").to_string();
         let lanes = settings.word("lanes", "single");
         self.lanes = crate::branch::Switch::from_word(lanes).unwrap_or_else(|| {
-            notices.push(format!("the setting `lanes` is `{lanes}`, which is not single, auto, wide or orchestrate: single stands"));
+            // words written by hand are not compiled here: the rows stay the one truth, and `:lanes` writes them
+            let how = if super::lanewords::is_words(lanes) { format!(" · `:lanes {lanes}` writes the words as the rows lanes, lane.doer and lane.model") } else { String::new() };
+            notices.push(format!("the setting `lanes` is `{lanes}`, which is not single, auto, wide or orchestrate: single stands{how}"));
             Default::default()
         });
         self.sends = settings.num("plan.sends", 3.0) as u32;

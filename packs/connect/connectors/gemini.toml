@@ -13,3 +13,5 @@ login = ["~/.gemini"]
 secrets = { GEMINI_API_KEY = "kept:google" }
 probe = { argv = ["gemini", "--version"], signed = ["~/.gemini/oauth_creds.json", "~/.gemini/.env", "$GEMINI_API_KEY", "$GOOGLE_API_KEY", "$GOOGLE_GENAI_USE_VERTEXAI"] }
 start = ["--acp"]
+# the notes it loads by itself, from its docs and not checked here
+reads = ["GEMINI.md"]

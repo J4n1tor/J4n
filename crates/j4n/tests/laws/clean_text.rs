@@ -282,7 +282,7 @@ fn model_bound_text_in_packs_is_clean() {
     assert_clean("law 14 (clean agent text)", &scan(&root()));
 }
 
-fn flagged(text: &str) -> Vec<String> {
+pub(crate) fn flagged(text: &str) -> Vec<String> {
     text_violations("packs/x/personas/p.md", "file", text)
 }
 

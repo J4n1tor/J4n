@@ -82,7 +82,7 @@ pub fn cards<'a>(line: &str, in_session: bool, offered: &'a [Card]) -> Vec<&'a C
 }
 
 /// The sections, in the order they are written, and which of them may be cut when the budget is short (last first).
-const ORDER: [(&str, bool); 17] = [("contract", false), ("seat", false), ("chats", false), ("carry", false), ("inbox", false), ("messages", false), ("parts", false), ("project", true), ("remembered", true), ("concerns", true), ("plan", true), ("branches", true), ("digests", true), ("skills", true), ("changed", true), ("notes", true), ("shape", true)];
+const ORDER: [(&str, bool); 19] = [("contract", false), ("seat", false), ("chats", false), ("carry", false), ("inbox", false), ("messages", false), ("parts", false), ("project", true), ("guide", true), ("remembered", true), ("concerns", true), ("plan", true), ("branches", true), ("digests", true), ("skills", true), ("changed", true), ("notes", true), ("shape", true), ("j4n", true)];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -128,6 +128,11 @@ impl Brief {
             self.0.push(Section { name, class, text: text.trim().to_string() });
         }
         self
+    }
+
+    /// The sections of `names` alone, as this Brief has them.
+    pub fn only(&self, names: &[&str]) -> Brief {
+        Brief(self.0.iter().filter(|s| names.contains(&s.name)).cloned().collect())
     }
 
     /// The Brief as text for a model whose window is `window` tokens: the sections in their order, without those that would take

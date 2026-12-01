@@ -16,6 +16,8 @@ struct Stub {
     told: Mutex<Vec<String>>,
     /// The next `due`.
     due: Mutex<Option<Due>>,
+    /// The next side item.
+    side: Mutex<Option<(String, String)>>,
 }
 
 impl Inbox for Stub {
@@ -34,7 +36,7 @@ impl Inbox for Stub {
     }
 
     fn side(&self, _thread: &str) -> Option<(String, String)> {
-        None
+        self.side.lock().unwrap().take()
     }
 
     fn sent(&self, ids: &[String], state: &str, task: &str) {
@@ -114,6 +116,29 @@ fn what_is_due_is_the_brief_section_for_a_doer_with_a_brief_and_the_line_itself_
     f.front.inbox_step("main");
     assert_eq!(f.tasks().len(), 1, "{}", f.rig.dump());
     assert!(stub.due.lock().unwrap().is_some() && stub.told.lock().unwrap().is_empty());
+}
+
+/// A side item starts a session of its own, but it is a line J4n starts, not one the operator types: the help card is not given with it.
+#[test]
+fn a_side_item_in_a_new_session_is_given_no_help_card() {
+    let doer = Scripted::with_caps("claude", caps(true, true), vec![vec![Beat::Session("s".into()), say("first"), end("first")], vec![Beat::Session("t".into()), say("side"), end("side")]]);
+    let stub = Arc::new(Stub::default());
+    let mut screen = j4n_core::front::screen::Screen::builtin();
+    screen.set = j4n_core::setting::Settings::from_pairs([("brief.help", j4n_core::value::Value::Bool(true))]).tree();
+    let f = crate::front_cases::fx_placed_on(vec![doer], None, Vec::new(), screen, |c| {
+        c.doer = Some("claude".into());
+        c.inbox = Some(stub.clone());
+    });
+    let first = f.turn("work on the parser");
+    assert!(first.spec.input["brief"].as_str().unwrap().contains("## j4n"), "the operator's line has it: {}", first.spec.input);
+    *stub.side.lock().unwrap() = Some(("s1".into(), "write the docs for the parser".into()));
+    f.front.inbox_step("main");
+    let rows = f.tasks();
+    assert_eq!(rows.len(), 2, "{}", f.rig.dump());
+    let side = f.rig.finished(&rows[1].id);
+    let seen = f.rig.of_kind("brief.rendered");
+    assert_eq!(seen.last().map(|e| e.data["in_session"] == false), Some(true), "it is a session of its own: {}", f.rig.dump());
+    assert!(!side.spec.input["brief"].as_str().unwrap_or_default().contains("## j4n"), "{}", side.spec.input);
 }
 
 #[test]
