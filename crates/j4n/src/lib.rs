@@ -2,7 +2,8 @@
 //! define and hands them to each other; it decides nothing a line means (that is `j4n_core::front`).
 //!
 //! - [`cli`]: the arguments; [`pack`]: the base pack, compiled in; [`wire`]: the pieces, wired;
-//! - [`lines`]: `j4n run` and the piped mode, one thread of lines in and the answers out.
+//! - [`lines`]: `j4n run` and the piped mode, one thread of lines in and the answers out;
+//! - [`sock`]: the project's data socket, for a client of another process, and `j4n serve`.
 
 pub mod author;
 pub mod cli;
@@ -11,6 +12,7 @@ pub mod guard;
 pub mod lines;
 pub mod pack;
 pub mod relay;
+pub mod sock;
 pub mod version;
 pub mod wire;
 
@@ -28,7 +30,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
     };
     // a shell inside a task of a running J4n (the kit's doers): a command that would open that task's own Log is a second writer; say what works
-    if matches!(cmd, Cmd::Run(..) | Cmd::Word(..) | Cmd::Chat(..) | Cmd::Look { .. } | Cmd::Answer { gate: false, .. }) && opens_task_log() {
+    if matches!(cmd, Cmd::Run(..) | Cmd::Word(..) | Cmd::Chat(..) | Cmd::Serve(..) | Cmd::Look { .. } | Cmd::Answer { gate: false, .. }) && opens_task_log() {
         eprintln!("j4n: this folder's Log is held by the running J4n whose task this shell is inside; here only `j4n py -c CODE` works (`import j4n` in the code; `print(j4n.tools())` lists the tools, `help(j4n)` the rest). Another folder runs as usual");
         return 2;
     }
@@ -58,6 +60,7 @@ pub fn run(args: Vec<String>) -> i32 {
         Cmd::Look { doer, model, line, forced } => look(doer.as_deref(), model.as_deref(), &line, &forced),
         Cmd::Py { task, code, timeout } => py(task.as_deref(), &code, timeout),
         Cmd::Relay(argv) => relay::run(&argv),
+        Cmd::Serve(opts) => serve(&opts),
         Cmd::Run(opts, goal) => with_world(&opts, false, &fresh("run"), |w| lines::drive_goal(w, &opts, &goal.join(" "), &mut std::io::stdout(), &mut std::io::stderr())),
         Cmd::Word(opts, words) => with_world(&opts, false, &fresh("run"), |w| match w.front.lead(&words[0]) {
             Some(lead) => {
@@ -88,6 +91,57 @@ pub fn run(args: Vec<String>) -> i32 {
             }
         }
     }
+}
+
+/// `j4n serve`: the world opened with no screen, the core's duties running and the project's data socket served, until a signal asks it to
+/// end. 1 when it could not start, or `wire.on` is off.
+fn serve(opts: &cli::Opts) -> i32 {
+    if refused_here(opts) {
+        return 2;
+    }
+    let setup = match wire::Setup::from_env() {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            return 1;
+        }
+    };
+    let (home, root) = (setup.home.clone(), setup.root.clone());
+    sock::hold_signals();
+    let world = match wire::open(setup, opts, true, "main") {
+        Ok(w) => w,
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            // the Log's refusal does not know who holds it; the place file of a J4n that serves the project does
+            if let Some(them) = sock::running(&home, &root) {
+                eprintln!("j4n: {them}");
+            }
+            return 1;
+        }
+    };
+    for n in &world.notices {
+        eprintln!("j4n: {n}");
+    }
+    let served = if world.wire_on { sock::serve(&world.front, &home, &root) } else { Err("the data socket is off: the setting wire.on turns it on (Settings › All)".into()) };
+    let status = match served {
+        Ok(served) => {
+            world.front.drive();
+            eprintln!("j4n: serving this project on {}", served.sock().display());
+            while sock::left().is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            sock::bound_the_way_out(j4n_tui::term::GRACE);
+            drop(served);
+            0
+        }
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            1
+        }
+    };
+    world.close_as(sock::left().unwrap_or(j4n_core::runs::QUIT));
+    j4n_connect::proc::end_captures();
+    status
 }
 
 /// `j4n connect lab`: the lab over the seeds, its table on stdout.
@@ -274,6 +328,7 @@ fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
             return 1;
         }
     };
+    let (home, root) = (setup.home.clone(), setup.root.clone());
     let (give, core) = std::sync::mpsc::channel();
     let shown = std::thread::spawn(move || j4n_tui::term::run(core, guard::mark_ready));
     let world = match wire::open(setup, opts, true, thread) {
@@ -287,7 +342,10 @@ fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
         }
     };
     let _ = give.send(attach(&world, new_folder));
+    // the data socket, when `wire.on` is set: nothing else is started for it
+    let served = world.wire_on.then(|| sock::serve(&world.front, &home, &root)).and_then(|s| s.inspect_err(|why| world.front.note("main", &format!("j4n: the data socket: {why}"), "warn")).ok());
     let done = shown.join();
+    drop(served);
     for n in &world.notices {
         let _ = writeln!(std::io::stderr(), "j4n: {n}");
     }

@@ -14,6 +14,7 @@ authors = ["l0ki"]
 
 [workspace.dependencies]
 j4n-proto = { path = "crates/j4n-proto" }
+j4n-wire = { path = "crates/j4n-wire" }
 j4n-core = { path = "crates/j4n-core" }
 j4n-connect = { path = "crates/j4n-connect" }
 j4n-reach = { path = "crates/j4n-reach" }

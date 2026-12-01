@@ -1,0 +1,29 @@
+{"t":"hello","api":1,"client":"j4n-app 0.1.0","key":"00112233445566778899aabbccddeeff"}
+{"t":"watch","id":1,"topic":"chat","from":4100,"thread":"main"}
+{"t":"watch","id":2,"topic":"chats"}
+{"t":"watch","id":3,"topic":"asks"}
+{"t":"watch","id":4,"topic":"tasks","thread":"main"}
+{"t":"watch","id":5,"topic":"usage"}
+{"t":"watch","id":6,"topic":"settings","view":"settings-look"}
+{"t":"watch","id":7,"topic":"busy","thread":"main"}
+{"t":"watch","id":8,"topic":"log","from":4100,"kinds":"ask.*"}
+{"t":"watch","id":9,"topic":"bind","bind":"view:models"}
+{"t":"unwatch","topic":"chat"}
+{"t":"window","id":"w1","topic":"chat","from":0,"count":40,"older":true}
+{"t":"window","id":12,"topic":"tasks","from":20,"count":20,"sort":"-spent","find":"build"}
+{"t":"say","id":13,"text":"make the build pass","with":["note:2"],"thread":"main"}
+{"t":"say","id":14,"text":":undo"}
+{"t":"answer","id":15,"ask":"a2","reply":{"reply":"yes"}}
+{"t":"answer","id":16,"ask":"a2","reply":{"reply":"no"}}
+{"t":"answer","id":17,"ask":"a3","reply":{"reply":"pick","id":"b"}}
+{"t":"answer","id":18,"ask":"a4","reply":{"reply":"text","text":"the second one"}}
+{"t":"answer","id":19,"ask":"a5","reply":{"reply":"grant","scope":"session"},"confirm":true}
+{"t":"control","id":20,"task":"t4","control":{"ctl":"steer","text":"use the other file"}}
+{"t":"control","id":21,"task":"t4","control":{"ctl":"abort"}}
+{"t":"control","id":22,"task":"t4","control":{"ctl":"kill"}}
+{"t":"set","id":23,"kind":"doer","name":"test","field":"model","value":"small"}
+{"t":"run","id":24,"command":"undo"}
+{"t":"run","id":25,"command":"switch","args":["c3"]}
+{"t":"enter","id":26,"chat":"c3"}
+{"t":"leave","id":27}
+{"t":"bye"}

@@ -50,12 +50,13 @@ off. A pack that adds a gate, a check or a box asks twice before it turns on. Th
 | Crate | Role |
 |---|---|
 | `j4n-proto` | the protocol types only, shared by the core and the screen |
-| `j4n-core` | the eight parts, the pack loader, the gate and its matcher, the redactor, the front that turns the Log and the Table into what the screen shows |
+| `j4n-wire` | the data protocol for a client of another process (the desktop app): JSON lines on a Unix socket, the rows, asks and actions of `j4n-proto` without the screen's tree, keys and look, and a small blocking client. Depends only on `j4n-proto` |
+| `j4n-core` | the eight parts, the pack loader, the gate and its matcher, the redactor, the front that turns the Log and the Table into what the screen shows, and the feed that serves the same to a client of `j4n-wire` as keyed changes |
 | `j4n-connect` | everything outside: the process runner, places (worktree, box), dialects for speaking to a program (plain text, JSON, JSONL streams, ACP, Claude's stream, Pi's RPC, HTTP APIs), the session pool, the built-in file, shell and git tools, accounts' proxies |
 | `j4n-reach` | tools of a model that reach out: the web (fetch policy, search, reading) and MCP servers |
 | `j4n-memory` | a derived index of the Log (SQLite full-text search) behind `:remember` and `:recall` |
 | `j4n-tui` | the screen framework: fields, parts, ask cards, themes, the headless backend the tests use. Depends only on `j4n-proto` and UI crates |
-| `j4n` | the binary: wiring, the command line generated from the command table, the restart guard |
+| `j4n` | the binary: wiring, the command line generated from the command table, the restart guard, and the project's data socket for a client of `j4n-wire` (`j4n serve`, or the screen's process, with `wire.on`) |
 | `j4n-shape`, `j4n-qc`, `j4n-bench`, `j4n-contribute`, `j4n-inbox`, `j4n-habits`, `j4n-ledger`, `j4n-parts` | the Rust halves of the packs of the same names, for the few things TOML cannot say |
 | `j4n-lab`, `j4n-forge` | the connect lab: `j4n-forge` makes fake command-line harnesses from a seed, and `j4n-lab` scores how well J4n connects to them. Development tools |
 

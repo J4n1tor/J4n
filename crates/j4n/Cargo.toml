@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 j4n-proto.workspace = true
+j4n-wire.workspace = true
+serde_json.workspace = true
 j4n-core.workspace = true
 j4n-connect.workspace = true
 j4n-reach.workspace = true
@@ -28,7 +30,6 @@ j4n-lab.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
-serde_json.workspace = true
 # the screen loop of the binary, drawn into memory by the bench of the real start
 ratatui.workspace = true
 crossterm.workspace = true

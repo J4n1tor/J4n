@@ -49,6 +49,8 @@ pub mod fonts;
 pub mod read;
 pub mod clamp;
 pub mod digest;
+pub mod duty;
+pub mod feed;
 pub mod scout;
 pub mod second;
 pub mod split;
@@ -572,6 +574,36 @@ struct Core {
     access: std::sync::Mutex<access::State>,
     /// When this front began (ms): what the orchestrator is told of a chat is what happened since, never what an older Log holds.
     since_ms: u64,
+    /// The one driver of the core's duties, and the screens it hands the events to (`duty`).
+    duty: Arc<duty::Hub>,
+    /// The lines being taken now, by whichever front they were typed in ([`Front::taking`]).
+    taking: Taking,
+}
+
+/// The lines being taken, and who is told when one begins or ends: a told that returns false is gone.
+#[derive(Default)]
+struct Taking {
+    lines: std::sync::Mutex<(u64, Vec<Taken>)>,
+    told: std::sync::Mutex<Vec<Box<dyn Fn() -> bool + Send>>>,
+}
+
+/// A line being taken: its number, its thread, its words as the Log keeps them, and when it began (ms).
+struct Taken {
+    n: u64,
+    thread: String,
+    line: String,
+    at_ms: u64,
+}
+
+/// A line held as being taken: once it is dropped (the line was taken, or the core failed on it) it is not, and those told hear so.
+struct Took(Front, u64);
+
+impl Drop for Took {
+    fn drop(&mut self) {
+        let t = &self.0.0.taking;
+        t.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.retain(|l| l.n != self.1);
+        self.0.tell_taking();
+    }
 }
 
 /// What a `:switch` offered the operator to choose between.
@@ -600,7 +632,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -806,6 +838,37 @@ impl Front {
         Some(self.last_task(thread)).filter(|r| r.as_ref().is_none_or(|r| r.state.is_terminal()))
     }
 
+    /// The line being taken in `thread` now, by whichever front it was typed in, as the Log would keep it, and since when (ms): the
+    /// first of them when there are more.
+    pub fn taking(&self, thread: &str) -> Option<(String, u64)> {
+        let lines = self.0.taking.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        lines.1.iter().find(|l| l.thread == thread).map(|l| (l.line.clone(), l.at_ms))
+    }
+
+    /// `tell` is called each time a line begins or ends being taken, until it returns false.
+    pub(super) fn on_taking(&self, tell: Box<dyn Fn() -> bool + Send>) {
+        self.0.taking.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(tell);
+    }
+
+    fn tell_taking(&self) {
+        self.0.taking.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tell| tell());
+    }
+
+    /// `text` is being taken in `thread` until what this gives is dropped.
+    fn took(&self, thread: &str, text: &str) -> Took {
+        let shown = self.log().redactor().scrub(text);
+        let at = self.log().clock().now_ms();
+        let n = {
+            let mut lines = self.0.taking.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            lines.0 += 1;
+            let n = lines.0;
+            lines.1.push(Taken { n, thread: thread.to_string(), line: shown, at_ms: at });
+            n
+        };
+        self.tell_taking();
+        Took(self.clone(), n)
+    }
+
     /// A line typed by the operator.
     pub fn say(&self, thread: &str, line: &str) -> Said {
         self.say_with(thread, line, &[])
@@ -822,6 +885,8 @@ impl Front {
         if self.key_masked(text) {
             return self.key_stray(thread, text);
         }
+        // taken from before it is written, so whoever hears of the line's event finds it being taken
+        let _took = self.took(thread, text);
         if !self.write(thread, "chat.say", Actor::Operator, json!({ "text": text })) {
             return Said::Refused("the Log does not take events".into());
         }

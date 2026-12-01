@@ -1,0 +1,9 @@
+api = 1
+
+# The data socket a client of another process (the desktop app) attaches to. Off by default: nothing listens that nothing uses.
+[[setting]]
+id = "wire.on"
+doc = "Whether the J4n that holds this project's Log listens on its data socket (`$J4N_HOME/run/p-<id>.sock`, readable by you alone, with a new key file beside it at each start) for a client of another process, such as the desktop app, which is shown the chat, the questions and the settings and may say lines and answer as the screen does; `j4n serve` runs that J4n with no screen and needs it. Off (the default): nothing listens."
+ty = "bool"
+default = false
+live = false

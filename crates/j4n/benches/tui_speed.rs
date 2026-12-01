@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 mod yardstick;
 
 /// What the screen is held to, in microseconds; a ceiling above it is refused. `None` where it asks for "no visible delay".
-const SPEC_US: [(&str, u64); 27] = [
+const SPEC_US: [(&str, u64); 30] = [
     ("first_frame_main", 100_000),
     ("frame_main_160x48", 1_000),
     ("key_main_160x48", 16_000),
@@ -48,6 +48,9 @@ const SPEC_US: [(&str, u64); 27] = [
     ("chat_first_log4k", 16_000),
     ("append_sync_log4k", 16_000),
     ("quit_log4k", 200_000),
+    ("wire_attached_key_log4k", 16_000),
+    ("wire_attached_line_log4k", 100_000),
+    ("wire_delta_row", 200),
 ];
 
 /// The cases whose spec is a goal not met yet: each ceiling is three times what was measured when the case came, it only goes down,
@@ -395,13 +398,15 @@ fn decider_line(dir: &Path, fresh: &Path, home: &Path, stand: &yardstick::StandI
 /// One round of a line in the bound chat of a copy of `template`: the time from ⏎ to its work and to its first word drawn, a key to its
 /// frame (the mean of 20), the CPU of one frame while a turn waits, how many whole-Log reads the line took, the time from ⏎ to
 /// the work of the line after it (the first line of a run reads what a later one does not), and how many events the readers passed
-/// over on their way to where they read from, over both lines and turns.
-fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration, Duration, Duration, u64, Duration, u64) {
+/// over on their way to where they read from, over both lines and turns. With `attached`, a client ([`Attached`]) is on the project's
+/// data socket the whole round, watching the chat, the asks and what the core waits on: what it was sent comes back beside.
+fn line_round(dir: &Path, template: &Path, plain: &Path, attached: bool) -> (Round, Option<Heard>) {
     let (p, h) = (yardstick::scratch(dir, "p"), yardstick::scratch(dir, "h"));
     yardstick::copy_dir(template, &p);
     yardstick::copy_dir(plain, &h);
     let claude = yardstick::claude(&yardstick::scratch(dir, "bin"), &(yardstick::turn(None) + &yardstick::turn(Some(3.0))));
     let (_, _, world, screen) = start(&p, &h, &claude);
+    let client = attached.then(|| Attached::on(&world, &p, &h));
     screen.settle(SETTLE);
     screen.sink.arm(yardstick::FIRST_WORD);
     let passed = j4n_core::log::passed();
@@ -436,7 +441,81 @@ fn line_round(dir: &Path, template: &Path, plain: &Path) -> (Duration, Duration,
     std::thread::sleep(Duration::from_millis(2_000));
     let passed = j4n_core::log::passed() - passed;
     stop(world, screen);
-    (took, word, key, wait, reads, later, passed)
+    let heard = client.map(Attached::end);
+    if let Some(h) = &heard {
+        assert!(h.word, "the attached client was never sent the turn's first word: {} lines", h.lines);
+    }
+    ((took, word, key, wait, reads, later, passed), heard)
+}
+
+/// What a round of a line took: its work, its first word, a key, a waiting frame, whole-Log reads, the next line's work, events passed.
+type Round = (Duration, Duration, Duration, Duration, u64, Duration, u64);
+
+/// What a client on the data socket was sent in a round: how many lines and bytes, how many rows of the chat came as changes, whether a
+/// row of the chat said the turn's first word, and the largest row of the chat it was sent, as it was sent (in a snapshot or as a change:
+/// a window that moves is sent whole, and any row of it can be the next change).
+struct Heard {
+    lines: usize,
+    bytes: usize,
+    puts: usize,
+    word: bool,
+    largest: Option<(usize, Row)>,
+}
+
+/// A client on the data socket, as the desktop app attaches: the project's socket served by the world as `wire.on` serves it, a
+/// connection that watches the chat, the asks and what the core waits on, and a thread that reads every line as it comes (a client
+/// that does not read would be given up on and sent its topics again). The client is a thread of the measured process, not another
+/// process: the socket, the peer checks, the key and the feed are the real ones, but its reading of the lines (about 135 KB of JSON a
+/// round) takes this process's CPU and allocator, which an app of its own would not, so an attached case is if anything slower here.
+struct Attached {
+    served: j4n::sock::Served,
+    run: std::thread::JoinHandle<Heard>,
+}
+
+impl Attached {
+    /// Attached, once the chat's snapshot has come: the snapshot is the client's start, not the round's.
+    fn on(world: &j4n::wire::World, project: &Path, home: &Path) -> Attached {
+        use j4n_wire::{Client, Server, Topic};
+        let served = j4n::sock::serve(&world.front, home, project).expect("the data socket is served");
+        let key = std::fs::read_to_string(&j4n::sock::files(home, project)[1]).expect("the socket's key");
+        let (mut link, _) = j4n_wire::Link::connect(served.sock(), key.trim(), "bench 0.0.0").expect("the hello is answered");
+        // one long bound, never a short one: a read cut off by a timeout loses the part of the line it had read
+        link.wait(Some(Duration::from_secs(120))).expect("a bound on a read");
+        for (id, topic) in [(1, Topic::Chat), (2, Topic::Asks), (3, Topic::Busy)] {
+            link.send(&Client::Watch { id: id.into(), topic, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new() }).expect("a watch is sent");
+        }
+        let (ready, came) = std::sync::mpsc::channel();
+        let run = std::thread::spawn(move || {
+            let mut heard = Heard { lines: 0, bytes: 0, puts: 0, word: false, largest: None };
+            while let Ok(Some(line)) = link.take() {
+                heard.lines += 1;
+                heard.bytes += serde_json::to_string(&line).map_or(0, |t| t.len() + 1);
+                let Server::Rows { topic: Topic::Chat, reset, rows, put, .. } = line else { continue };
+                if reset {
+                    let _ = ready.send(());
+                }
+                let says = |r: &Row| r.cells.iter().any(|c| c.text.contains(yardstick::FIRST_WORD));
+                heard.word |= rows.iter().chain(&put).any(says);
+                heard.puts += put.len();
+                for r in rows.into_iter().chain(put) {
+                    let size = serde_json::to_string(&r).map_or(0, |t| t.len());
+                    if heard.largest.as_ref().is_none_or(|(n, _)| size > *n) {
+                        heard.largest = Some((size, r));
+                    }
+                }
+            }
+            heard
+        });
+        came.recv_timeout(Duration::from_secs(30)).expect("the chat's snapshot comes to the attached client");
+        Attached { served, run }
+    }
+
+    /// What the client was sent, once the world has closed: the connection ends with the core's duties, and the socket's files go.
+    fn end(self) -> Heard {
+        let heard = self.run.join().expect("the attached client");
+        drop(self.served);
+        heard
+    }
 }
 
 /// The first words typed on a world opened on a copy of `template`, as a screen asks the core to complete them: the time from the window
@@ -629,27 +708,49 @@ fn real(got: &mut BTreeMap<&'static str, u64>) {
     put("quit_log4k", least(&syncs.iter().map(|c| c.2).collect::<Vec<_>>()));
 
     // a line in the bound chat: nothing asked; its first word; a key; a frame while a turn waits
+    // each round beside one with a client attached on the data socket, so both are taken on the same machine at the same time
     let (mut line, mut word, mut key, mut wait, mut passed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut wire_line, mut wire_key, mut largest) = (Vec::new(), Vec::new(), None::<(usize, j4n_proto::Row)>);
     for _ in 0..REAL_ROUNDS {
-        let r = line_round(&dir, &warm, &plain);
+        let (r, _) = line_round(&dir, &warm, &plain, false);
         println!("bench: a line on the 4k Log: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}; the next line's work {:?}; events passed on the way to a read {}", r.0, r.1, r.2, r.3, r.4, r.5, r.6);
         line.push(r.0);
         word.push(r.1);
         key.push(r.2);
         wait.push(r.3);
         passed.push(r.6);
+        let (r, heard) = line_round(&dir, &warm, &plain, true);
+        let heard = heard.expect("what the attached client was sent");
+        println!("bench: the same with a client on the data socket: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}; the next line's work {:?}; events passed on the way to a read {}; the client was sent {} lines, {} bytes, {} rows of the chat as changes", r.0, r.1, r.2, r.3, r.4, r.5, r.6, heard.lines, heard.bytes, heard.puts);
+        wire_line.push(r.0);
+        wire_key.push(r.2);
+        if heard.largest.as_ref().map(|l| l.0) > largest.as_ref().map(|l| l.0) {
+            largest = heard.largest;
+        }
     }
     let fewest = passed.iter().copied().min().unwrap_or_default();
     assert!(fewest <= PASSED_MAX, "a read from near the head passed over the Log: {fewest} events in the least of the rounds {passed:?}, more than {PASSED_MAX}");
     // beside them, the same on a Log that holds the binding alone: the slope is what the 4k Log costs
     let bare = dir.join("bare");
     yardstick::write_log(&bare, false, 0);
-    let r = line_round(&dir, &bare, &plain);
+    let (r, _) = line_round(&dir, &bare, &plain, false);
     println!("bench: beside them, a line on a Log with no history: work {:?}, first word {:?}, key {:?}, waiting frame {:?}, whole-Log reads {}; the next line's work {:?}; events passed on the way to a read {}", r.0, r.1, r.2, r.3, r.4, r.5, r.6);
     put("line_started_code_log4k", least(&line));
     put("turn_first_log4k", least(&word));
     put("key_chat_log4k", least(&key));
     put("frame_wait_chat_log4k", least(&wait));
+    put("wire_attached_line_log4k", least(&wire_line));
+    put("wire_attached_key_log4k", least(&wire_key));
+    // the largest row of the chat a client was sent, made into the line of its change as the socket writes it
+    let (size, row) = largest.expect("the attached client was sent rows of the chat");
+    let delta = j4n_wire::Server::Rows { topic: j4n_wire::Topic::Chat, seq: head, reset: false, rows: Vec::new(), total: 0, from: 0, put: vec![row], drop: Vec::new(), order: None };
+    let bytes = serde_json::to_string(&delta).map_or(0, |t| t.len() + 1);
+    put("wire_delta_row", best(7, 1_000, || {
+        let mut text = serde_json::to_string(black_box(&delta)).expect("a line");
+        text.push('\n');
+        black_box(text);
+    }));
+    println!("bench: the largest row of the chat sent: {size} bytes, {bytes} bytes as the line of its change");
     // the first words typed after a start: the core's answer to the first window of plain words
     let (mut first_words, mut first_reads) = (Vec::new(), Vec::new());
     for _ in 0..REAL_ROUNDS {

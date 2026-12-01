@@ -70,6 +70,8 @@ pub struct World {
     finder: Option<Arc<j4n_contribute::Finder>>,
     /// The run's end is written: a second close writes none.
     ended: std::sync::atomic::AtomicBool,
+    /// Whether this J4n listens on the project's data socket (`wire.on`, read at the start).
+    pub wire_on: bool,
 }
 
 impl World {
@@ -82,6 +84,8 @@ impl World {
     /// [`World::close`], with `how` the run ended as its `j4n.ended` says it: `quit` and `restart` are the operator's; `term`, `hup` and
     /// `gone` the next start tells, with the tasks this way out stopped.
     pub fn close_as(&self, how: &str) {
+        // the core's duties end first, as they ended with the screen: the stops below step no plan and write nothing after the end
+        self.front.stop_duties();
         // the turns still going stop as interrupted while their doers are there to be told: a doer shut down first ends its run, and
         // the task would stop as a failure of the doer, with "try again" where "carry on" belongs; a loop held up in a doer is waited for
         // a second, then the shutdown frees it
@@ -244,6 +248,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     notices.extend(found.iter().map(ToString::to_string));
     // the one live handle on the settings: every reader keeps it, and an edit swaps what they all read
     let live = j4n_core::setting::Live::new(settings.clone());
+    let wire_on = settings.flag("wire.on", false);
     let (mut screen, found) = Screen::load(tables.clone(), &settings, harness.info.clone(), &tags);
     screen.folds = Some(folds.clone());
     notices.extend(found.iter().map(ToString::to_string));
@@ -800,7 +805,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     if interactive {
         front.cool_start();
     }
-    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false) })
+    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false), wire_on })
 }
 
 /// The tools that reach out, and the memory among them: `memory` is the model's `recall`, anything else is the outside's.

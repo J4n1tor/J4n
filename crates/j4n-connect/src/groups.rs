@@ -71,6 +71,12 @@ pub(crate) fn record(pid: u32, program: &str) -> Option<PathBuf> {
     Some(file)
 }
 
+/// Whether `group` is the group of a child this process started and has not reaped yet (a doer at work, its tools among it).
+pub fn ours(group: u32) -> bool {
+    let Some(book) = BOOK.read().unwrap_or_else(|e| e.into_inner()).clone() else { return false };
+    std::fs::read_dir(&book.mine).into_iter().flatten().flatten().any(|f| f.file_name().to_str().and_then(named).is_some_and(|(leader, _)| leader == group))
+}
+
 /// The group's leader is reaped: its record goes.
 pub(crate) fn forget(file: Option<PathBuf>) {
     if let Some(f) = file {

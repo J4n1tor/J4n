@@ -44,6 +44,16 @@ impl Phase {
             Phase::Stopped => "stopped",
         }
     }
+
+    /// The phase as a client of data reads it.
+    fn word(self) -> &'static str {
+        match self {
+            Phase::Waiting => "waiting",
+            Phase::Done(true) => "done",
+            Phase::Working => "working",
+            other => other.icon(),
+        }
+    }
 }
 
 /// What a working lane is doing now, as its last live event says (live only: a replay has the written ones). The live row says it.
@@ -110,6 +120,10 @@ struct Mail {
 #[derive(Default)]
 pub struct Rows {
     rows: Vec<Row>,
+    /// When each row was made (ms), by its place in `rows`: the time of the event that made it.
+    ats: Vec<u64>,
+    /// The time of the event being folded.
+    at: u64,
     /// The line the operator said last: what the lanes that start now hang from.
     turn: Option<usize>,
     lanes: HashMap<String, Lane>,
@@ -320,6 +334,46 @@ impl Rows {
         out
     }
 
+    /// `rows`, as [`rows`](Rows::rows) gave them, with what each is as data, for a client that words it itself: `kind` (`turn`, `lane`,
+    /// `step`, `message` or `note`) and `at_ms` on every row; the `task` on a lane and on what hangs from it; and on a lane its `doer`, `model`,
+    /// `state` and `usd_micros`. What the data held stays.
+    pub fn typed(&self, rows: &mut [Row]) {
+        let lanes: HashMap<&str, (&str, &Lane)> = self.lanes.iter().map(|(id, l)| (self.rows[l.row].key.as_str(), (id.as_str(), l))).collect();
+        let ats: HashMap<&str, u64> = self.rows.iter().zip(&self.ats).map(|(r, at)| (r.key.as_str(), *at)).collect();
+        let mut tasks: HashMap<String, String> = HashMap::new();
+        for r in rows.iter_mut() {
+            let lane = lanes.get(r.key.as_str());
+            let task = lane.map(|(id, _)| id.to_string()).or_else(|| r.parent.as_ref().and_then(|p| tasks.get(p)).cloned());
+            let mut d = match r.data.take() {
+                Some(Json::Object(m)) => Json::Object(m),
+                _ => Json::Object(serde_json::Map::new()),
+            };
+            let kind = match lane {
+                Some(_) => "lane",
+                None if d.get("message").is_some() => "message",
+                None if r.parent.is_none() && r.by == By::Operator => "turn",
+                None if r.parent.is_none() || r.by == By::Core => "note",
+                None => "step",
+            };
+            d["kind"] = Json::from(kind);
+            if d.get("at_ms").is_none() {
+                d["at_ms"] = Json::from(ats.get(r.key.as_str()).copied().unwrap_or_default());
+            }
+            if let Some(t) = task {
+                d["task"] = Json::from(t.clone());
+                tasks.insert(r.key.clone(), t);
+            }
+            if let Some((_, l)) = lane {
+                let model = if l.code { "" } else if l.served.is_empty() { &l.asked } else { &l.served };
+                d["doer"] = Json::from(l.doer.clone());
+                d["model"] = Json::from(model);
+                d["state"] = Json::from(l.phase.word());
+                d["usd_micros"] = Json::from((l.usd * 1e6).round() as i64);
+            }
+            r.data = Some(d);
+        }
+    }
+
     /// The rows in the order they are sent: in the group view a lane that moved under a newer line goes there with every row that hangs from it,
     /// after that line's own rows. The fold keeps them where they began, so every index into the rows stays.
     fn placed(&self) -> Vec<Row> {
@@ -383,6 +437,7 @@ impl Rows {
 
     fn push(&mut self, r: Row) -> usize {
         self.rows.push(r);
+        self.ats.push(self.at);
         self.rows.len() - 1
     }
 
@@ -592,6 +647,7 @@ impl Rows {
         if let Some(l) = self.lanes.get_mut(&id) {
             l.last = l.last.max(ev.at_ms);
         }
+        self.at = ev.at_ms;
         let d = &ev.data;
         match ev.kind.as_str() {
             // a chat Main started: its brief is the head of its first turn, which the thread began with no line of the operator's

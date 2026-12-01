@@ -28,3 +28,6 @@ start_first_log4k = 6318
 start_main_log4k = 150000
 start_main_log4k_cold = 250000
 turn_first_log4k = 100000
+wire_attached_key_log4k = 9519
+wire_attached_line_log4k = 100000
+wire_delta_row = 50

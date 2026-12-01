@@ -1,0 +1,9 @@
+{"t":"hello","api":1,"client":"j4n-app 0.1.0","key":"<hex from the key file>"}
+{"t":"hello","api":1,"name":"J4n","version":"0.1.1","project":"app","thread":"main","head":4127,"topics":["chat","chats","asks","tasks","usage","settings","busy","log","bind"],"actions":["say","answer","control","set","run","enter","leave","window","watch","unwatch","bye"]}
+{"t":"watch","id":7,"topic":"chat","from":4100}
+{"t":"rows","topic":"chat","seq":4127,"reset":true,"rows":[{"key":"turn:t4","cells":[{"text":"make the build pass"}]}],"total":312,"from":0}
+{"t":"rows","topic":"chat","seq":4131,"put":[{"key":"lane:t4","cells":[{"text":"test"}],"parent":"turn:t4"}],"drop":["k12"],"order":null}
+{"t":"same","topic":"log","seq":4127}
+{"t":"unwatch","topic":"chat"}
+{"t":"error","id":null,"code":"api_newer","why":"this J4n speaks api 1; the client asked for 2"}
+{"t":"note","text":"the key is kept","tone":"warn"}

@@ -557,6 +557,7 @@ dependencies = [
  "j4n-reach",
  "j4n-shape",
  "j4n-tui",
+ "j4n-wire",
  "ratatui",
  "serde_json",
  "toml",
@@ -599,6 +600,7 @@ name = "j4n-core"
 version = "0.1.1"
 dependencies = [
  "j4n-proto",
+ "j4n-wire",
  "serde",
  "serde_json",
  "sha2",
@@ -725,6 +727,15 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "unicode-width",
+]
+
+[[package]]
+name = "j4n-wire"
+version = "0.1.1"
+dependencies = [
+ "j4n-proto",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

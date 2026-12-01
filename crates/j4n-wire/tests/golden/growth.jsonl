@@ -1,0 +1,11 @@
+{"t":"pin","id":30,"row":"turn:t4"}
+{"t":"watch","id":31,"topic":"files","thread":"main","depth":3,"glob":"*.rs"}
+{"t":"say","id":32,"text":"hi","voice":true,"lang":"en"}
+{"t":"answer","id":"r1","ask":"a2","reply":{"reply":"later","minutes":5}}
+{"t":"terminal","id":4,"bytes":"aGk="}
+{"t":"hello","api":1,"name":"J4n","version":"0.2.0","project":"app","thread":"main","head":9,"topics":["chat","files"],"actions":["say","pin"],"features":{"browser":true}}
+{"t":"rows","topic":"files","seq":9,"reset":true,"rows":[{"key":"r1","cells":[{"text":"a","tone":"glow","halo":1}],"tone":"glow","fold":"half","by":"model","actions":[{"key":"p","label":"pin","intent":{"intent":"pin","row":"r1"}},{"key":"x","label":"stop","intent":{"intent":"control","task":"t1","control":{"ctl":"abort"}}}],"data":{"tone":"glow","kind":"turn"}},{"key":"r2","cells":[],"tone":"good"}],"total":2}
+{"t":"asks","seq":9,"open":[{"view":{"ask":"a9","asker":"t1","question":"Go on?","shape":"slider","min":0},"asked_ms":5,"thread":"main","task":"t1","seen_by":["tui"]}]}
+{"t":"ack","id":5,"said":{"is":"queued","place":3}}
+{"t":"error","id":6,"code":"too_many_clients","why":"eight are attached"}
+{"t":"note","text":"hi","tone":"sparkle"}

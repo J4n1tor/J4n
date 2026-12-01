@@ -27,7 +27,7 @@ const ASK_ANY: [&str; 4] = ["//**/.j4n/log/**", "//**/.j4n/memory.db", "//**/.j4
 
 /// `(the entry of the shell matcher's list of credential paths, the doer's rule for it)`: a path in the doer's own syntax (`**` any depth, `//` the root). A rule that starts
 /// with `/.` is below the home folder, and the doer writes that as `~` before it ([`rule`]).
-const HOME: [(&str, &str); 27] = [
+const HOME: [(&str, &str); 29] = [
     ("/.aws/credentials", "/.aws/**"),
     ("/.netrc", "/.netrc"),
     ("/.git-credentials", "/.git-credentials"),
@@ -55,6 +55,8 @@ const HOME: [(&str, &str); 27] = [
     ("/.claude/sessions", "/.claude/sessions/**"),
     ("/.claude/daemon", "/.claude/daemon/**"),
     ("/.claude/history.jsonl", "/.claude/history.jsonl"),
+    ("/.j4n/run", "/.j4n/run/**"),
+    ("/run/*.key", "**/run/*.key"),
 ];
 
 /// Environment files and key files by name, in any folder.

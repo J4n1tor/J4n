@@ -211,12 +211,14 @@ const VERBS: [(&str, &str, &str); 11] = [
     ("reboot shutdown poweroff halt", "", "power"),
 ];
 /// Paths (and what is left of one after its `/`) that hold credentials. A `*` is any process of `/proc`, and such an entry is a glob.
-const SECRETS: [&str; 27] = [
+const SECRETS: [&str; 29] = [
     "/.aws/credentials", "/.netrc", "/.git-credentials", "/.config/gh/", "/.npmrc", "/.cargo/credentials", "/.docker/config.json",
     "/.kube/config", "/.ssh/id_", "/.gnupg", "/id_rsa", "/id_ed25519", "/id_ecdsa", "/id_dsa", "/.claude/.credentials.json",
     "/.claude.json", "/.codex/auth.json", "/.pypirc", "/.j4n/secrets", "/.j4n/keys", "/.j4n/accounts", "/.j4n/guard.salt", "/proc/*/environ", "/proc/*/mem",
     // the registry of the live sessions of a Claude config folder (their titles, folders and the keys to message them) and the prompt history of every project
     "/.claude/sessions", "/.claude/daemon", "/.claude/history.jsonl",
+    // the data sockets' folder, whose key answers the questions, and a key file there of a `J4N_HOME` put elsewhere
+    "/.j4n/run", "/run/*.key",
 ];
 
 #[derive(Default, Clone)]

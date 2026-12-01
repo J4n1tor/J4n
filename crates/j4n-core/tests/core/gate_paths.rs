@@ -89,6 +89,39 @@ fn the_shell_matcher_and_the_doors_name_the_keys_the_salt_and_every_process_envi
     }
 }
 
+/// The key of a data socket opens the questions to whoever holds it: a doer's shell is the same user, so the key file is a credential to
+/// the shell matcher, the doers' own deny lists and the path rules, in J4n's home folder and in one `J4N_HOME` puts elsewhere. A shell
+/// line that reaches it through a word the shell makes (`cd` to the folder, then `cat *`), or a glob of every file of a run folder outside
+/// the home folder, is not seen by the matcher: the peer check stands there.
+#[test]
+fn the_key_of_a_data_socket_is_a_credential_to_the_shell_the_doors_and_the_paths() {
+    let key = "p-0123456789abcdef.key";
+    for line in [
+        format!("cat ~/.j4n/run/{key}"),
+        "cat ~/.j4n/run/*.key".into(),
+        "cat ~/.j4n/run/*".into(),
+        format!("cat /opt/j4n-home/run/{key}"),
+        "cat /opt/j4n-home/run/*.key".into(),
+        format!("head -c 32 /home/me/.j4n/log/../run/{key}"),
+    ] {
+        assert_eq!(danger(&line).class, "secret", "{line}");
+    }
+    for line in ["cargo run", "ls run/", "cat /run/user/1000/bus", "cat src/run.rs"] {
+        assert_ne!(danger(line).class, "secret", "{line}");
+    }
+    let denied = j4n_core::gate::door::denied_reads();
+    for rule in ["Read(~/.j4n/run/**)", "Read(**/run/*.key)"] {
+        assert!(denied.iter().any(|d| d == rule), "{rule} is denied: {denied:?}");
+    }
+    // a file tool's read of it is a block by its name, wherever the home is
+    for who in [Actor::Doer("claude".into()), Actor::Model("m".into())] {
+        for (site, path) in [(SITE, format!("/home/me/.j4n/run/{key}")), (SITE, format!("/opt/j4n-home/run/{key}")), ("/home/me", format!(".j4n/run/{key}"))] {
+            let v = read(site, site, &who, &path);
+            assert!(matches!(&v, Verdict::Block { by, .. } if by == "secret-key-file"), "{who:?} {path}: {v:?}");
+        }
+    }
+}
+
 /// A path is matched cleaned, by its text alone: a `..` or a doubled `/` takes no row's path past it, and a `..` inside the project comes to
 /// the file it names.
 #[test]

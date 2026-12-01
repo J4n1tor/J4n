@@ -46,7 +46,7 @@ and a dithered sweep on the right that ends in the accent. It is the README head
 
 ## Colour: jjj
 
-The brand palette is the TUI's default palette, `jjj` (Settings › Look).
+The brand palette is the TUI's default palette, `jjj` (Settings › Look). It is the TUI's: the desktop app uses five palettes of its own.
 
 | Role | Dark | On a light page |
 |---|---|---|
@@ -59,7 +59,7 @@ The brand palette is the TUI's default palette, `jjj` (Settings › Look).
 
 ## Type
 
-Rubik Mono One for the wordmark only. JetBrains Mono for every other line of text on the art, matching the terminal.
+Rubik Mono One for the wordmark only. JetBrains Mono for every other line of text on the art, matching the terminal. These are the TUI's and the art's; the desktop app sets its text in Hanken Grotesk and Fragment Mono.
 
 ## The janitor symbols
 

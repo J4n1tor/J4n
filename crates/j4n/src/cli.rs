@@ -45,6 +45,8 @@ pub enum Cmd {
     Word(Opts, Vec<String>),
     /// `j4n py -c CODE` / `-f FILE`: a cell for the kernel of the task whose socket is in this folder.
     Py { task: Option<String>, code: PyCode, timeout: Option<u64> },
+    /// `j4n serve [options]`: no screen; the project's data socket served for a client of another process, until a signal ends it.
+    Serve(Opts),
     /// `j4n relay -- PROGRAM ARGS…`: run a program and print what it printed with every secret in it replaced. No world is opened.
     Relay(Vec<String>),
     /// `j4n pack new|check|install`: making, validating and installing a pack from a folder or a git URL. No world is opened.
@@ -137,6 +139,7 @@ Usage:
   j4n doctor               what there is to work with: each doer found, signed in or missing and how to mend it, the plans, the safety defaults
   j4n answer [--by ID | --gate]
                            questions as JSON lines on stdin, an answer line each (for an outside test harness to ask a decider; no task is started)
+  j4n serve [options]      no screen: the project's data socket, for a client of another process (the setting wire.on, off by default)
   j4n look [--doer ID] [--model WORD] WORDS
                            what the quick look of the orchestrate mode makes of one line, as JSON on stdout (the line is sent to no chat)
   j4n --version
@@ -193,6 +196,16 @@ a thread of its own, which the Log keeps.
   --chats LIST  put the question of which open chat the line is about: `c1: first line; c2: first line`
   --doers LIST  the doers the line may ask for, `claude,pi` (left out: the ones that are ready)
 Exit status: 0 the look was made, 1 it was not (the object is {error}), 2 the arguments make no sense.
+";
+
+pub const SERVE_HELP: &str = "Usage: j4n serve [options]
+
+J4n with no screen: this folder's Log is opened, the work goes on as it does under the screen, and a client of another process (the desktop
+app) attaches to the project's data socket in ~/.j4n/run/ (readable by you alone; a new key file beside it at each start). It needs the
+setting wire.on, which is off by default. SIGTERM or Ctrl-C ends it as `:q` ends the screen; the socket and its files go with it. A J4n that
+already runs in this folder holds its Log, so this one is refused: with wire.on that J4n serves the socket itself.
+The options are those of `j4n` (--doer, --model, --approval, --wall, --usd, --mode, --place, --shape, --anywhere).
+Exit status: 0 it served until it was asked to end, 1 it could not start or wire.on is off, 2 the arguments make no sense.
 ";
 
 pub const ANSWER_HELP: &str = "Usage: j4n answer [--by ID | --gate]
@@ -359,9 +372,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     if args.first().map(String::as_str) == Some("look") {
         return look(&args[1..]);
     }
-    let (run, rest) = match args.first().map(String::as_str) {
-        Some("run") => (true, &args[1..]),
-        _ => (false, args),
+    let (run, serve, rest) = match args.first().map(String::as_str) {
+        Some("run") => (true, false, &args[1..]),
+        Some("serve") => (false, true, &args[1..]),
+        _ => (false, false, args),
     };
     let mut opts = Opts { doer: None, model: None, approval: None, wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     let mut words = Vec::new();
@@ -384,7 +398,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             "--version" | "-V" => return Ok(Cmd::Version),
             "--shape" if inline.is_none() => opts.shape = true,
             "--anywhere" if inline.is_none() => opts.anywhere = true,
-            "--help" | "-h" => return Ok(Cmd::Help(if run { RUN_HELP } else { HELP })),
+            "--help" | "-h" => return Ok(Cmd::Help(if run { RUN_HELP } else if serve { SERVE_HELP } else { HELP })),
             "--doer" | "--model" | "--approval" | "--wall" | "--usd" | "--mode" | "--place" => {
                 let value = match inline.or_else(|| it.next().cloned()) {
                     Some(v) if !v.is_empty() => v,
@@ -423,6 +437,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             return Err("`run` needs the words of the task".into());
         }
         return Ok(Cmd::Run(opts, words));
+    }
+    if serve {
+        return match words.first() {
+            Some(w) => Err(format!("`serve` takes no words (`{w}`): the lines come from the client")),
+            None => Ok(Cmd::Serve(opts)),
+        };
     }
     if !words.is_empty() {
         return Ok(Cmd::Word(opts, words));

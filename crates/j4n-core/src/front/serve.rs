@@ -89,8 +89,8 @@ pub struct Serve {
     landed: u64,
     /// How many of the doers' probes had landed then (`Who::landed`).
     probed: u64,
-    /// When the archive was last swept: a minute apart, and once as the screen starts.
-    swept: Option<Instant>,
+    /// The duties this client runs itself, when nothing else does (a caller that drives it alone); none: the process's driver runs them.
+    duty: Option<super::duty::Duty>,
     /// What the completion keeps between keys: the project's file names as last read, and the Log as read so far.
     kept: super::complete::Kept,
     /// When the answerers were last got ready for a line being typed.
@@ -98,20 +98,25 @@ pub struct Serve {
     /// How many of the last turns of the chat in hand are read, and how many before them were left out (the `from` of its rows).
     turns: usize,
     older: u64,
+    /// A client of another process: it is sent data only, never the tree, the keys or the look.
+    data: bool,
 }
 
 /// The least time between two times the answerers are got ready while a line is typed.
 const WARM_EVERY: Duration = Duration::from_secs(1);
 
 impl Serve {
+    /// A client that runs the core's duties itself, for a caller that drives it alone (as a test does).
     pub fn new(front: Front) -> Serve {
+        let duty = super::duty::Duty::begin(&front);
+        Serve { duty: Some(duty), ..Serve::client(front) }
+    }
+
+    /// A client of the process's duty driver ([`Front::drive`]): screen work only.
+    pub fn client(front: Front) -> Serve {
         let (thread, look) = (front.cfg().thread.clone(), front.look());
-        // what was held when J4n last stopped is asked about again
-        front.mail_resume(None);
-        front.route_resume();
         front.need_check_now(&thread);
-        front.archive_sweep();
-        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, probed: 0, swept: Some(Instant::now()), kept: Default::default(), warmed: None, turns: TURNS, older: 0 }
+        Serve { front, home: thread.clone(), here: String::new(), branch: None, sent_here: Json::Null, list_at: None, thread, look, set_rev: 0, sent_tree: None, chat: Rows::new(), watched: BTreeSet::new(), asks: Vec::new(), strip: Json::Null, rev: 0, sent: Default::default(), asked: Default::default(), windowed: Default::default(), log_dirty: false, log_sent: None, every: EVERY, whole: window::WHOLE, first: window::FIRST, charts: Default::default(), landed: 0, probed: 0, duty: None, kept: Default::default(), warmed: None, turns: TURNS, older: 0, data: false }
     }
 
     /// The same client, sent a window of the Log for the events that are written no oftener than every `every`.
@@ -126,8 +131,23 @@ impl Serve {
         self
     }
 
+    /// The same client, sent data only: the tree, the keys and the look are a terminal screen's.
+    pub fn data(mut self) -> Serve {
+        self.data = true;
+        self
+    }
+
     pub fn thread(&self) -> &str {
         &self.thread
+    }
+
+    pub fn front(&self) -> &Front {
+        &self.front
+    }
+
+    /// The thread the client opened on: its chat's binding is `chat:<home>` whichever chat is in hand.
+    pub fn home(&self) -> &str {
+        &self.home
     }
 
     /// The chat in hand: its id, empty at the top (the orchestrator).
@@ -259,7 +279,7 @@ impl Serve {
     }
 
     /// Whether `up` leaves: the screen's own quit, or a line that is the `quit` command.
-    fn leaves(&self, up: &Up) -> bool {
+    pub(super) fn leaves(&self, up: &Up) -> bool {
         match up {
             Up::Quit => true,
             Up::Intent { intent: Intent::Say { text, .. } } => self.front.phrases().parse(text.trim()).is_some_and(|c| c.name == "quit"),
@@ -285,7 +305,7 @@ impl Serve {
     /// A plain line of the chat in hand, taken on a thread of its own: the core writes the line to the Log first and then spends what time it
     /// takes (Jev weighs or routes it, a task is made), and the server thread, which would else stand in that call, sends the row of the line
     /// at once. `None`: the line is not one of those (a lane's word, a branch chat's line, anything but a line), and is taken here.
-    fn say_job(&mut self, up: &Up) -> Option<Box<dyn FnOnce() -> Said + Send>> {
+    pub(super) fn say_job(&mut self, up: &Up) -> Option<Box<dyn FnOnce() -> Said + Send>> {
         let Up::Intent { intent: Intent::Say { text, with } } = up else { return None };
         self.kept.sent();
         if self.branch.is_some() {
@@ -300,8 +320,16 @@ impl Serve {
     }
 
     fn intent(&mut self, intent: Intent) -> (Vec<Down>, bool) {
+        match self.said(intent) {
+            Ok(said) => self.after(said),
+            Err(done) => done,
+        }
+    }
+
+    /// What the core made of `intent`; an intent that is no line (going into a chat, a draft's field, a key, a page) is answered here.
+    pub(super) fn said(&mut self, intent: Intent) -> Result<Said, (Vec<Down>, bool)> {
         let thread = self.thread.clone();
-        let said = match intent {
+        Ok(match intent {
             // a line typed in a branch chat steers its lane; a command is the chat's own
             // the words that act on a chat are not a lane's: refused, and the chat above is not touched
             Intent::Say { text, .. } if self.branch.is_some() && self.lane_word(&text).is_some() => {
@@ -317,8 +345,8 @@ impl Serve {
                 }
                 self.front.say_with(&thread, &text, &with)
             }
-            Intent::Enter { chat } => return (self.enter(&chat), false),
-            Intent::Leave => return (self.leave(), false),
+            Intent::Enter { chat } => return Err((self.enter(&chat), false)),
+            Intent::Leave => return Err((self.leave(), false)),
             Intent::Answer { ask, reply } => self.front.reply(&thread, &ask, reply),
             Intent::Control { task, control } => self.front.control(&thread, &task, control),
             Intent::Run { command, args } => self.front.say(&thread, &format!(":{command} {}", args.join(" "))),
@@ -339,19 +367,17 @@ impl Serve {
                 })
             }
             // a field of a form the screen fills (Agents › Add account): the core keeps the draft, and the form's rows are sent again
-            Intent::Set { kind, id, field, value } if kind == "draft" => {
-                return match self.front.draft_set(&id, &field, &value) {
-                    Ok(()) => (self.views_again(), false),
-                    Err(why) => {
-                        self.front.note(&thread, &why, "warn");
-                        (Vec::new(), false)
-                    }
-                };
-            }
+            Intent::Set { kind, id, field, value } if kind == "draft" => match self.front.draft_set(&id, &field, &value) {
+                Ok(()) => return Err((self.views_again(), false)),
+                Err(why) => {
+                    self.front.note(&thread, &why, "warn");
+                    Said::Refused(why)
+                }
+            },
             // a provider's key, typed in its secret editor: kept in J4n's own key file, never a Change; its row says so at once
             Intent::Key { id, value } => {
                 self.front.key_set(&thread, &id, &value);
-                return (self.views_again(), false);
+                return Err((self.views_again(), false));
             }
             // a key comes by its own intent only: a value set on `key:` is not read, and its words name no part of it
             Intent::Set { kind, .. } if kind == "key" => self.front.key_said(&thread, &[]),
@@ -360,7 +386,7 @@ impl Serve {
             // a page whose children were left out is sent with them; any other is gone to
             Intent::Open { node } => {
                 let screen = self.front.screen();
-                return match screen.pages.subtree(&node, &self.home, &crate::view::outer(screen.set.clone()), LAZY) {
+                return Err(match screen.pages.subtree(&node, &self.home, &crate::view::outer(screen.set.clone()), LAZY) {
                     Some(sub) => {
                         let mut sub = screen.titled(sub);
                         self.leave_empty_out(&mut sub);
@@ -368,14 +394,13 @@ impl Serve {
                         (vec![Down::Tree { node: sub }], false)
                     }
                     None => (vec![Down::Focus { node }], false),
-                };
+                });
             }
-        };
-        self.after(said)
+        })
     }
 
     /// What the screen is sent for what came of a line: the page it opened, the look, the strip.
-    fn after(&mut self, said: Said) -> (Vec<Down>, bool) {
+    pub(super) fn after(&mut self, said: Said) -> (Vec<Down>, bool) {
         let mut downs = match &said {
             // a page opened by a line may show what the line just put in a draft (`:account add <connector>`)
             Said::Open(node) => std::iter::once(Down::Focus { node: node.clone() }).chain(self.views_again()).collect(),
@@ -400,17 +425,19 @@ impl Serve {
     fn look_down(&mut self) -> Vec<Down> {
         let mut out = Vec::new();
         let look = self.front.look();
-        if look != self.look {
+        if look != self.look && !self.data {
             self.look = look.clone();
             out.push(Down::Theme { look });
         }
         let rev = self.front.settings_rev();
         if rev != self.set_rev {
             self.set_rev = rev;
-            let was = self.sent_tree.clone();
-            let node = self.tree();
-            if was.as_ref() != Some(&node) {
-                out.push(Down::Tree { node });
+            if !self.data {
+                let was = self.sent_tree.clone();
+                let node = self.tree();
+                if was.as_ref() != Some(&node) {
+                    out.push(Down::Tree { node });
+                }
             }
             out.extend(self.views_again());
             // the chat's rows say money as `cost.show` said it when they were folded: folded again when it is another word now
@@ -429,7 +456,9 @@ impl Serve {
     pub fn ev(&mut self, ev: &Ev) -> Vec<Down> {
         let mut out = self.complete_step();
         let bind = page::chat(&self.home);
-        self.front.usage_see(ev);
+        if let Some(duty) = &mut self.duty {
+            duty.ev(&self.front, ev);
+        }
         // a view held in the chat is drawn again when what it shows changes, whichever thread the run was in
         if matches!(ev.kind.as_str(), "run.metrics" | "bench.case" | "task.settled" | "task.stopped") {
             self.charts.see(ev);
@@ -450,10 +479,6 @@ impl Serve {
             let rows = self.filled(self.chat.rows());
             out.extend(self.send_rows(&bind, rows, false));
         }
-        if !ev.is_flash() {
-            self.front.look_see(ev);
-            self.front.look_soon();
-        }
         if self.watched.contains(j4n_proto::LOOK_FILE) && ev.kind == "look.made" {
             out.extend(self.snapshot(j4n_proto::LOOK_FILE));
         }
@@ -465,14 +490,6 @@ impl Serve {
             }
         }
         let k = ev.kind.as_str();
-        // a limit was said, or a login was signed in: what waits out a limit goes to a login that is open
-        if matches!(k, "task.cooling" | "account.signin" | "account.checked") {
-            self.front.limits_sweep();
-        }
-        // a task left its wait (its timer fired, it was moved or stopped): a card held for a line while it waited goes, and says so, now
-        if matches!(k, "task.resumed" | "task.moved" | "task.stopped" | "task.settled") {
-            self.front.cool_stale(None);
-        }
         // the usage page, on what `/usage` counts: a window read, a run's cost, a login
         if self.watched.contains(page::USAGE) && matches!(k, "run.window" | "run.metrics" | "run.error" | "account.signin" | "account.checked" | "account.removed") {
             out.extend(self.snapshot(page::USAGE));
@@ -484,15 +501,6 @@ impl Serve {
         // a doc may have changed while the task worked: the glossary is read again, and sent if it is not what it was
         if matches!(k, "task.settled" | "task.stopped") && self.watched.contains(j4n_proto::TERMS) && self.front.terms_changed() {
             out.extend(self.snapshot(j4n_proto::TERMS));
-        }
-        if matches!(k, "task.settled" | "task.stopped") {
-            // the plan of the thread the task is of (a chat has its own), not of the one in hand
-            let of = ev.thread.clone().filter(|_| self.front.chats_on()).unwrap_or_else(|| self.thread.clone());
-            self.front.plan_step(&of);
-            // a chat Main started ends in Main's plan
-            if self.front.main_works() && of != self.front.cfg().thread {
-                self.front.plan_step(&self.front.cfg().thread);
-            }
         }
         out.extend(self.chats_again(k));
         if k.starts_with("plan.") || k.starts_with("task.") || k.starts_with("ask.") || k.starts_with("thread.") || k.starts_with("gate.") || k.starts_with("chat.route") || k.starts_with("chat.message") || matches!(k, "run.metrics" | "run.served" | "setup.asked") {
@@ -567,7 +575,7 @@ impl Serve {
                 let (rows, show) = (self.thread_rows(), self.front.screen().show());
                 let plan: Vec<_> = self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).collect();
                 let total = (plan.len() + rows.len()) as u64;
-                let shown = plan.into_iter().chain(rows.iter().rev().take(TASKS_SHOWN).map(|r| task_row(r, show))).collect();
+                let shown = plan.into_iter().chain(rows.iter().rev().take(TASKS_SHOWN).map(|r| task_row(r, show, self.data))).collect();
                 vec![Down::Rows { bind: bind.into(), rows: shown, total, from: 0, rev }]
             }
             _ => self.rows_now(bind, true),
@@ -581,7 +589,7 @@ impl Serve {
         }
         let show = self.front.screen().show();
         Some(match bind {
-            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.thread_rows().iter().rev().map(|r| task_row(r, show))).collect(),
+            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.thread_rows().iter().rev().map(|r| task_row(r, show, self.data))).collect(),
             j4n_proto::CHATS if self.front.chats_on() => self.front.chat_list(),
             j4n_proto::CHATS => Vec::new(),
             page::BAR => vec![self.bar()],
@@ -880,6 +888,9 @@ impl Serve {
             (view["id"], view["title"]) = (Json::String(id), Json::String(title));
             r.data = Some(serde_json::json!({ "view": view }));
         }
+        if self.data {
+            self.chat.typed(&mut rows);
+        }
         rows
     }
 
@@ -1007,7 +1018,7 @@ impl Serve {
         ]
     }
 
-    fn ask_views(&self) -> Vec<AskView> {
+    pub(super) fn ask_views(&self) -> Vec<AskView> {
         let (book, now) = (self.front.tasks().book(), self.front.log().clock().now_ms());
         // a question of the work an envoy holds is shown in the envoy's chat and nowhere else; Main says where it waits
         let mut out: Vec<AskView> = book
@@ -1051,18 +1062,8 @@ impl Serve {
         let route = self.who_now().map(|who| format!("{who}{}", if self.front.binding(&self.thread).is_some_and(|b| b.how == "pinned") { " · pinned (--doer)" } else { "" }));
         // a task that is queued, runs, or is cooling is work in progress (one that waits for the operator is not); it is counted from the moment the
         // line is taken, before the doer has said a word
-        let live: Vec<&Row> = rows.iter().filter(|r| matches!(r.state, State::Queued | State::Running | State::Cooling { .. })).collect();
-        let work = live
-            .iter()
-            .map(|r| {
-                let label = match r.state {
-                    State::Queued => "starting".to_string(),
-                    State::Cooling { .. } => "cooling".to_string(),
-                    _ => r.spec.role.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "working".to_string()),
-                };
-                compose::Work { label }
-            })
-            .collect();
+        let live: Vec<&Row> = rows.iter().filter(|r| at_work(r)).collect();
+        let work = live.iter().map(|r| compose::Work { label: work_label(r) }).collect();
         // the skills the running tasks were given, counted once each
         let skills = live.iter().flat_map(|r| r.spec.input.get("skills").and_then(|s| s.as_array()).into_iter().flatten().filter_map(|s| s.get("id").and_then(|i| i.as_str()))).collect::<std::collections::BTreeSet<_>>().len();
         let cost = if rows.iter().any(|r| r.spent + r.listed > 0) { self.money(&rows).text } else { String::new() };
@@ -1076,10 +1077,25 @@ impl Serve {
         compose::strip(&compose::Strip { window, route: route.as_deref().unwrap_or(compose::NO_DOER), next: &next, lanes: self.front.lanes_now().word(), work, cost, mode: self.mode_word(), skills, plan: self.front.plan_counts(&self.thread), form: self.front.gauge_form(), skip: self.front.steps_hint(&self.thread) })
     }
 
+    /// What the core waits on in `thread`: the line being taken and since when, the work in progress with its label as the strip words it and
+    /// since when, and how many questions are open.
+    pub(super) fn busy_value(&self, thread: &str) -> Json {
+        let book = self.front.tasks().book();
+        let work: Vec<Json> = book
+            .rows()
+            .iter()
+            .filter(|r| r.spec.doer != crate::task::HUMAN && r.spec.thread.as_deref() == Some(thread) && at_work(r))
+            .map(|r| serde_json::json!({ "task": r.id, "label": work_label(r), "since_ms": r.started_ms.unwrap_or(r.queued_ms) }))
+            .collect();
+        let taking = self.front.taking(thread).map(|(line, since_ms)| serde_json::json!({ "line": line, "since_ms": since_ms }));
+        serde_json::json!({ "taking": taking, "work": work, "asks": self.ask_views().len() })
+    }
+
     /// The clock: a question that waits is sent again when its wait changes (the list is sent only when it differs).
     pub fn tick(&mut self) -> Vec<Down> {
-        // the envoys' watch runs on the screen's clock and nowhere else
-        self.front.watch_step();
+        if let Some(duty) = &mut self.duty {
+            duty.tick(&self.front);
+        }
         let mut out: Vec<Down> = self.look_down();
         out.extend(self.complete_step());
         // the logins found on this machine, or a program's answer to the pre-flight, came in from a probe apart from this work: the views are sent again
@@ -1095,10 +1111,6 @@ impl Serve {
             }
             (self.landed, self.probed) = (landed, probed);
             out.extend(self.views_again());
-        }
-        if self.swept.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
-            self.swept = Some(Instant::now());
-            self.front.archive_sweep();
         }
         // the Log is read on, and the events written since it was last sent are sent now
         if self.watched.contains(page::LOG) && (self.log_catch() || self.log_dirty) {
@@ -1288,7 +1300,22 @@ impl crate::view::Sources for Src<'_> {
     }
 }
 
-fn task_row(r: &Row, show: Show) -> PRow {
+/// A task is work in progress while it is queued, runs, or cools (one that waits for the operator is not): from the moment the line is taken.
+fn at_work(r: &Row) -> bool {
+    matches!(r.state, State::Queued | State::Running | State::Cooling { .. })
+}
+
+/// What work in progress is doing, as the strip says it: starting, cooling, or its role.
+fn work_label(r: &Row) -> String {
+    match r.state {
+        State::Queued => "starting".to_string(),
+        State::Cooling { .. } => "cooling".to_string(),
+        _ => r.spec.role.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "working".to_string()),
+    }
+}
+
+/// A task as a row; `typed`: with its fields as data too, for a client that words them itself.
+fn task_row(r: &Row, show: Show, typed: bool) -> PRow {
     let tone = tone_of(&r.state);
     let cells = vec![
         Cell::new(&r.id, Tone::Dim),
@@ -1303,7 +1330,10 @@ fn task_row(r: &Row, show: Show) -> PRow {
     } else {
         vec![Act { key: "a".into(), label: "abort".into(), intent: Intent::Control { task: r.id.clone(), control: Control::Abort }, risk: 10 }]
     };
-    PRow { key: r.id.clone(), cells, tone, detail, actions, parent: None, ..PRow::default() }
+    let data = typed.then(|| {
+        serde_json::json!({ "id": r.id, "state": r.state.word(), "doer": r.spec.doer, "model": if r.model.is_empty() { r.spec.tune.model.clone().unwrap_or_default() } else { r.model.clone() }, "goal": r.spec.goal, "spent_micros": r.spent, "listed_micros": r.listed, "started_ms": r.started_ms, "ended_ms": r.ended_ms })
+    });
+    PRow { key: r.id.clone(), cells, tone, detail, actions, parent: None, data, ..PRow::default() }
 }
 
 enum Msg {
@@ -1333,7 +1363,7 @@ impl Front {
         let (up_tx, up_rx) = mpsc::channel::<Up>();
         let (down_tx, down_rx) = mpsc::channel::<Down>();
         let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
-        let sub = self.log().subscribe("*", backlog);
+        let (events, lagged) = self.queue(backlog);
         let (tx, tx_said) = (msg_tx.clone(), msg_tx.clone());
         // a tick waits to be taken: no other is sent, so a slow step of the serve thread never leaves a pile of ticks behind it
         let ticking = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1349,24 +1379,25 @@ impl Front {
         std::thread::spawn(move || {
             let mut lost = 0;
             loop {
-                if sub.lagged() != lost {
-                    lost = sub.lagged();
+                let now = lagged.load(std::sync::atomic::Ordering::SeqCst);
+                if now != lost {
+                    lost = now;
                     if msg_tx.send(Msg::Lost).is_err() {
                         return;
                     }
                 }
-                let sent = match sub.recv_timeout(Duration::from_millis(100)) {
-                    Some(ev) => msg_tx.send(Msg::Ev(ev)),
-                    None if sub.closed() => return,
-                    None if tick_sent.swap(true, std::sync::atomic::Ordering::SeqCst) => Ok(()),
-                    None => msg_tx.send(Msg::Tick),
+                let sent = match events.recv_timeout(Duration::from_millis(100)) {
+                    Ok(ev) => msg_tx.send(Msg::Ev(ev)),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(_) if tick_sent.swap(true, std::sync::atomic::Ordering::SeqCst) => Ok(()),
+                    Err(_) => msg_tx.send(Msg::Tick),
                 };
                 if sent.is_err() {
                     return;
                 }
             }
         });
-        let mut serve = Serve::new(self.clone());
+        let mut serve = Serve::client(self.clone());
         let said_tx = tx_said;
         std::thread::spawn(move || {
             /// The serve thread ends however it ends: the next tick is sent, and the Log's reader finds the channel closed and ends too.

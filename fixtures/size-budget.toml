@@ -3,13 +3,14 @@ api = 1
 # Each ceiling is the exact count now. A ceiling rises only in a change that says why in its commit message; deleting code needs no entry.
 [ceiling]
 j4n-proto = 800
-j4n-core = 55785
-j4n-connect = 19081
+j4n-wire = 426
+j4n-core = 56789
+j4n-connect = 19086
 j4n-reach = 1258
 j4n-memory = 851
 j4n-bench = 267
 j4n-tui = 15689
-j4n = 2923
+j4n = 3335
 j4n-shape = 1030
 j4n-qc = 1946
 j4n-contribute = 411

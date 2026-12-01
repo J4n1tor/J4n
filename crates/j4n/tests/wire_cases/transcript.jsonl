@@ -1,0 +1,13 @@
+< {"actions":["say","answer","control","set","run","enter","leave","window","watch","unwatch","bye"],"api":"#","head":"#","name":"j#n","project":"project","t":"hello","thread":"main","topics":["chat","chats","asks","tasks","usage","settings","busy","log","bind"],"version":"#.#.#"}
+> {"id":"#","t":"watch","topic":"chat"}
+> {"id":"#","t":"watch","topic":"asks"}
+> {"id":"#","t":"watch","topic":"busy"}
+< {"open":[],"seq":"#","t":"asks"}
+< {"seq":"#","t":"value","topic":"busy","value":{"asks":"#","taking":null,"work":[]}}
+> {"id":"#","t":"say","text":"say hello from the socket"}
+< {"id":"#","said":{"is":"started","task":"t#"},"t":"ack"}
+> {"t":"bye"}
+= {"cells":[{"text":"say hello from the socket","tone":"plain"},{"text":"","tone":"dim"},{"text":"#:#","tone":"dim"}],"data":{"at_ms":"#","kind":"turn"},"key":"s#","tone":"plain"}
+= {"by":"core","cells":[{"icon":"session","text":"bound to test (pinned)","tone":"accent"},{"text":"","tone":"dim"}],"data":{"at_ms":"#","kind":"note"},"key":"s#","parent":"s#","tone":"plain"}
+= {"by":"core","cells":[{"icon":"done","text":"A work","tone":"plain"},{"text":"","tone":"dim"},{"text":"#dur","tone":"dim"}],"data":{"at_ms":"#","doer":"test","kind":"lane","lane":{"doer":"test","own":true},"model":"","state":"done","task":"t#","usd_micros":"#"},"key":"t#","parent":"s#","tone":"plain"}
+= {"by":"doer","cells":[{"text":"hello from the socket","tone":"plain"},{"text":"","tone":"dim"}],"data":{"at_ms":"#","kind":"step","task":"t#"},"key":"s#","parent":"t#","tone":"plain"}

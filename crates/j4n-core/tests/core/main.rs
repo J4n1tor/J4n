@@ -41,6 +41,8 @@ mod front_named;
 mod front_parts;
 mod fonts_cases;
 mod front_serve;
+mod duty_cases;
+mod feed_cases;
 mod settled_boundary_cases;
 mod gate_allow;
 mod gate_check;

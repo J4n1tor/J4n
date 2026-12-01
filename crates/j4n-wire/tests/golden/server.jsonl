@@ -1,0 +1,33 @@
+{"t":"hello","api":1,"name":"J4n","version":"0.1.1","project":"app","thread":"main","head":4127,"topics":["chat","chats","asks","tasks","usage","settings","busy","log","bind"],"actions":["say","answer","control","set","run","enter","leave","window","watch","unwatch","bye"]}
+{"t":"rows","topic":"chat","seq":4127,"reset":true,"rows":[{"key":"turn:t4","cells":[{"text":"make the build pass","tone":"plain","icon":"done"},{"text":"13:43","tone":"dim"}],"tone":"plain","fold":"open","data":{"at_ms":1700000000000,"kind":"turn","state":"settled","task":"t4"}},{"key":"lane:t4","cells":[{"text":"test","tone":"accent"},{"text":"$0.0123","tone":"dim"}],"tone":"plain","detail":[{"text":"the build passes","tone":"good"}],"actions":[{"key":"x","label":"stop","intent":{"intent":"control","task":"t4","control":{"ctl":"abort"}},"risk":10}],"parent":"turn:t4","by":"model","fold":"folded","merge":true,"data":{"doer":"test","kind":"lane","model":"small","usd_micros":12300}}],"total":312}
+{"t":"rows","topic":"chats","seq":4127,"reset":true}
+{"t":"rows","topic":"chat","seq":4131,"put":[{"key":"lane:t4","cells":[{"text":"test","tone":"accent"},{"text":"$0.0123","tone":"dim"}],"tone":"plain","detail":[{"text":"the build passes","tone":"good"}],"actions":[{"key":"x","label":"stop","intent":{"intent":"control","task":"t4","control":{"ctl":"abort"}},"risk":10}],"parent":"turn:t4","by":"model","fold":"folded","merge":true,"data":{"doer":"test","kind":"lane","model":"small","usd_micros":12300}}],"drop":["k12"],"order":["lane:t4","turn:t4"]}
+{"t":"value","topic":"usage","seq":4127,"value":{"limits":[],"today_micros":4100}}
+{"t":"value","topic":"busy","seq":4128,"value":{"asks":1,"taking":{"line":"make the build pass","since_ms":1700000000000},"work":[{"label":"starting","since_ms":1700000000100,"task":"t4"}]}}
+{"t":"same","topic":"log","seq":4127}
+{"t":"events","seq":4127,"events":[{"seq":4126,"at_ms":1700000000000,"kind":"ask.step","task":"t4","thread":"main","by":"core","data":{"step":"read"}},{"seq":4127,"at_ms":1700000000050,"kind":"key.set"}],"more":true}
+{"t":"asks","seq":4129,"open":[{"view":{"ask":"a5","asker":"t4","question":"Run make build?","shape":"approval","options":[{"id":"yes","label":"","recommended":true,"by":"core"},{"id":"session","label":"yes, this session","recommended":false,"widens":true}],"effect":"shell: make build","risk":30,"grants":["session","here"],"wait":"0:12","facts":[{"text":"main","tone":"dim","icon":"branch"}],"change":[{"key":"c1","cells":[{"text":"Makefile","tone":"plain"}],"tone":"plain"}],"why":"it runs a program"},"asked_ms":1700000000200,"thread":"main","task":"t4"}]}
+{"t":"asks","seq":4130,"open":[]}
+{"t":"ack","id":13,"said":{"is":"started","task":"t4"}}
+{"t":"ack","id":14,"said":{"is":"steered","task":"t4"}}
+{"t":"ack","id":15,"said":{"is":"stopped","task":"t4"}}
+{"t":"ack","id":16,"said":{"is":"answered","ask":"a2"}}
+{"t":"ack","id":17,"said":{"is":"command","name":"set"}}
+{"t":"ack","id":18,"said":{"is":"kept","id":"i1"}}
+{"t":"ack","id":19,"said":{"is":"asking","ask":"route:3"}}
+{"t":"ack","id":20,"said":{"is":"open","node":"settings"}}
+{"t":"ack","id":21,"said":{"is":"enter","chat":"c3"}}
+{"t":"ack","id":22,"said":{"is":"held"}}
+{"t":"ack","id":23,"said":{"is":"nothing"}}
+{"t":"ack","id":"w1","said":{"is":"nothing"}}
+{"t":"error","id":null,"code":"bad_json","why":"words the operator can read"}
+{"t":"error","id":9,"code":"too_long","why":"words the operator can read"}
+{"t":"error","id":9,"code":"api_newer","why":"words the operator can read"}
+{"t":"error","id":9,"code":"refused","why":"words the operator can read"}
+{"t":"error","id":9,"code":"unknown_topic","why":"words the operator can read"}
+{"t":"error","id":9,"code":"unknown_action","why":"words the operator can read"}
+{"t":"error","id":9,"code":"not_bound","why":"words the operator can read"}
+{"t":"error","id":9,"code":"said_no","why":"words the operator can read"}
+{"t":"error","id":9,"code":"not_here","why":"words the operator can read"}
+{"t":"error","id":9,"code":"busy","why":"words the operator can read"}
+{"t":"note","text":"the key is kept","tone":"good"}

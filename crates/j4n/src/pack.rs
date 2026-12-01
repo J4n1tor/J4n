@@ -6,7 +6,7 @@ use j4n_core::pack::{Catalog, Harness, Pack};
 use j4n_core::table::{Layer, LayerKind, SourceFile};
 
 /// `(path in the pack, its text)`.
-pub const BASE: [(&str, &str); 66] = [
+pub const BASE: [(&str, &str); 67] = [
     ("asks/points.toml", include_str!("../../../packs/base/asks/points.toml")),
     ("boxes/bwrap.toml", include_str!("../../../packs/base/boxes/bwrap.toml")),
     ("checks/detect.toml", include_str!("../../../packs/base/checks/detect.toml")),
@@ -69,6 +69,7 @@ pub const BASE: [(&str, &str); 66] = [
     ("settings/theme.toml", include_str!("../../../packs/base/settings/theme.toml")),
     ("settings/trust.toml", include_str!("../../../packs/base/settings/trust.toml")),
     ("settings/web.toml", include_str!("../../../packs/base/settings/web.toml")),
+    ("settings/wire.toml", include_str!("../../../packs/base/settings/wire.toml")),
     ("settings/work.toml", include_str!("../../../packs/base/settings/work.toml")),
     ("templates/main.toml", include_str!("../../../packs/base/templates/main.toml")),
     ("views/f1.toml", include_str!("../../../packs/base/views/f1.toml")),

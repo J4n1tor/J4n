@@ -1,6 +1,6 @@
 //! The command line: what each argument means, and that one nobody knows is an error and never ignored.
 
-use j4n::cli::{Approval, Cmd, HELP, Opts, RUN_HELP, duration, parse};
+use j4n::cli::{Approval, Cmd, HELP, Opts, RUN_HELP, SERVE_HELP, duration, parse};
 use j4n_core::task::Mode;
 use std::time::Duration;
 
@@ -48,6 +48,16 @@ fn run_takes_the_words_wherever_they_stand_and_a_double_dash_ends_the_options() 
     assert_eq!(ok("run say ok --doer test"), Cmd::Run(Opts { doer: Some("test".into()), ..bare() }, vec!["say".into(), "ok".into()]));
     assert_eq!(ok("run -- --not-an-option here"), Cmd::Run(bare(), vec!["--not-an-option".into(), "here".into()]));
     assert_eq!(ok("run - x"), Cmd::Run(bare(), vec!["-".into(), "x".into()]), "a lone dash is a word");
+}
+
+#[test]
+fn serve_takes_the_options_and_no_words() {
+    assert_eq!(ok("serve"), Cmd::Serve(bare()));
+    assert_eq!(ok("serve --doer test --approval ask"), Cmd::Serve(Opts { doer: Some("test".into()), approval: Some(Approval::Ask), ..bare() }));
+    assert!(err("serve say hi").contains("takes no words"));
+    assert!(err("serve --nope").contains("unknown option"));
+    assert_eq!(ok("serve --help"), Cmd::Help(SERVE_HELP));
+    assert!(SERVE_HELP.contains("wire.on") && HELP.contains("j4n serve"));
 }
 
 #[test]
