@@ -1788,6 +1788,21 @@ fn an_approval_of_the_test_doer_is_shown_whole_and_a_key_answers_it() {
     t.send(&[0x03]);
 }
 
+/// `approval.allow` (on when nothing is set) is on from the start, not only after a setting is edited: the test doer asks leave
+/// to run a line that sets its host from a script and reaches it over ssh, and its card on the real screen offers the grant `allow` (any code on that host for this task).
+#[test]
+fn the_first_approval_of_a_line_that_reaches_a_host_offers_allow_on_the_real_screen() {
+    assert!(!no_pty(), "util-linux `script` gives the binary a pty; it is not on this machine");
+    let d = Dirs::new("tty-allow");
+    let mut t = Tty::start(&d);
+    t.until("the first frame", 0, |s| s.contains(ALT_ON) && s.contains("Chat"));
+    t.send(b"run eval \"$(./hosts.sh)\" && ssh -o ConnectTimeout=3 -o BatchMode=yes root@\"$PANEL_HOST\" 'systemctl is-active app'\r");
+    // the card is whole once its last row, the keys under its choices, is painted
+    let card = t.until_screen("the approval of the ssh line, whole", |s| s.contains("'systemctl is-active app'?") && s.contains("? why"));
+    assert!(card.contains("yes · any code on $PANEL_HOST for this task") && card.contains("widens"), "the card offers `allow`:\n{card}");
+    t.send(&[0x03]);
+}
+
 /// an answer that widens what is allowed is pressed twice. The recorded claude asks leave to run `make build`; the first press of
 /// the grant for the session is only armed, the second gives it, and the turn goes on to its end.
 #[test]

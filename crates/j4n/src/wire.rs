@@ -364,8 +364,8 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let asks = asks.with_prober(prober).with_says(says).with_probe_wait(std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0))).headless(policy == Approval::Deny).full(policy == Approval::Full);
     // a charter answers only where the operator is there to be asked about the rest: a screen, or a piped run that asks, never a run that denies or says yes to all
     let asks = if interactive || policy == Approval::Ask { asks.with_charters(charters.clone()) } else { asks };
-    // `approval.inside` (on under the word `orchestrate`): what stays inside the project is taken by the Gate, and a Decider reads what code cannot
-    gate.set_inside(asks.inside_allowed(&settings));
+    // the Gate's switches (`approval.inside`, `approval.allow`) start by the same tune a settings edit runs, so start and edit cannot drift
+    j4n_core::setting::Tune::tune(&asks, &settings);
     let asks = Arc::new(asks);
     let trust = state_handle.clone();
 
