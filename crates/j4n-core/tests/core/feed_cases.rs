@@ -606,6 +606,8 @@ fn a_data_client_is_told_what_each_chat_row_and_task_is_and_the_screen_is_sent_w
     let t = data(tasks.iter().find(|r| r.key == "t1").unwrap());
     assert_eq!((t["id"].as_str(), t["state"].as_str(), t["doer"].as_str()), (Some("t1"), Some("done"), Some("alpha")), "{t}");
     assert!(t["goal"].is_string() && t["spent_micros"].is_i64() && t["listed_micros"].is_i64() && t["started_ms"].is_u64() && t["ended_ms"].is_u64(), "{t}");
+    // the chat a task is in, so a client opens a task on its chat
+    assert_eq!(t["thread"].as_str(), Some("main"), "{t}");
     // the terminal screen is sent the rows as it was: their words, and no more data
     let mut s = Serve::new(f.front.clone());
     let mut rows = Vec::new();

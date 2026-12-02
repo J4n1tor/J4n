@@ -1,0 +1,254 @@
+//! Tasks (with the marks of what the stop made of each), the Log and Ctrl+K.
+
+use super::{Keyed, Mark, ModelLabel, Place, RunState, Store};
+use j4n_wire::Event;
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TasksModel {
+    pub list: Vec<Task>,
+    /// What the Tasks view shows now; a fixture may set it to open on a given state.
+    pub view: TasksView,
+}
+
+/// The Tasks view's own state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TasksView {
+    /// Done is folded until it is opened.
+    pub done_open: bool,
+    /// The task in focus, by id: `x` stops it, Enter opens it.
+    pub selected: Option<String>,
+}
+
+/// One task row: state dot, goal, model label, place, time, cost, mark.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Task {
+    pub id: String,
+    pub goal: String,
+    pub state: RunState,
+    /// New, §Data "Tasks": `effort` (in `by`) and `place` on task rows.
+    pub by: ModelLabel,
+    pub place: Place,
+    pub started_ms: u64,
+    pub ended_ms: u64,
+    pub spent_micros: u64,
+    /// New, §Data "Marks" (OP3, OP4).
+    pub mark: Option<Mark>,
+    /// New, §Data "Done when, open count": `done`, `plan_left`, `plan_seen`.
+    pub done_when: String,
+    pub plan_left: u32,
+    pub plan_seen: bool,
+    /// The chat it belongs to.
+    pub chat: String,
+}
+
+impl TasksModel {
+    /// Tasks in the three groups of TK1: Running, Waiting on you, Done.
+    pub fn group(&self, group: TaskGroup) -> impl Iterator<Item = &Task> {
+        self.list.iter().filter(move |t| TaskGroup::of(t.state) == group)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskGroup {
+    Running,
+    Waiting,
+    Done,
+}
+
+impl TaskGroup {
+    pub fn of(state: RunState) -> TaskGroup {
+        match state {
+            RunState::Running | RunState::Cooling | RunState::Idle => TaskGroup::Running,
+            RunState::Waiting => TaskGroup::Waiting,
+            RunState::Done | RunState::Failed | RunState::Stopped => TaskGroup::Done,
+        }
+    }
+}
+
+/// The Log: one line per event.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogModel {
+    pub events: Vec<LogRow>,
+    pub view: LogView,
+}
+
+/// The Log view's own state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogView {
+    /// The kind chip that is on: a family (`gate`, the words before the first dot), or empty for all.
+    pub kind: String,
+    /// The words `/` finds: in the text, the kind, the task or the seq.
+    pub find: String,
+    /// The row in focus, by seq.
+    pub selected: Option<u64>,
+    /// The row whose raw `data` is open under it, by seq.
+    pub open: Option<u64>,
+}
+
+impl LogRow {
+    /// The kind's family, the chip it falls under: `gate.ask` → `gate`.
+    pub fn family(&self) -> &str {
+        self.kind.split('.').next().unwrap_or("")
+    }
+
+    /// Whether the row passes the chip and the find.
+    pub fn shows(&self, view: &LogView) -> bool {
+        if !view.kind.is_empty() && self.family() != view.kind {
+            return false;
+        }
+        let find = view.find.trim().to_lowercase();
+        find.is_empty()
+            || find.split_whitespace().all(|w| {
+                self.text.to_lowercase().contains(w) || self.kind.to_lowercase().contains(w) || self.task.to_lowercase() == w || self.seq.to_string() == w
+            })
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogRow {
+    pub seq: u64,
+    pub at_ms: u64,
+    pub kind: String,
+    pub text: String,
+    pub task: String,
+    /// The raw `data`, opened in mono under the row.
+    pub data: Option<Json>,
+}
+
+/// Ctrl+K: K1 goes and does, K2 asks J4n in a sentence.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteModel {
+    /// The commands of K1's Do group: a fixture's, or live the core's catalogue, the binding `commands:all`
+    /// ([`commands_from_rows`], read on a connection of its own as a connection holds one `bind`).
+    pub commands: Vec<Command>,
+    /// Sentences J4n was asked before (K2), newest last.
+    pub asked: Vec<String>,
+    pub view: PaletteView,
+}
+
+/// Ctrl+K's own state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteView {
+    /// K2 (ask J4n in a sentence) instead of K1 (go and do); Tab switches.
+    pub ask: bool,
+    /// The words in the field when it opens (a fixture's state).
+    pub query: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Command {
+    /// `go`, `do`, `chat`, `setting`.
+    pub group: String,
+    pub name: String,
+    /// What it runs (a command name for `run`, a chat id, a setting key).
+    pub run: String,
+    pub keys: String,
+}
+
+/// The binding `commands:all`: a row per command of the packs that are on (key: its name; cells: `:name`, its arguments,
+/// what it does, its stability). K1 names each by what it does, to its first clause, and runs it by name.
+pub fn commands_from_rows(rows: &[j4n_proto::Row]) -> Vec<Command> {
+    rows.iter()
+        .filter(|r| !r.key.is_empty())
+        .map(|r| {
+            let doc = r.cells.get(2).map(|c| c.text.trim()).unwrap_or("");
+            let cut = [": ", ". ", "; ", " (", " — "].iter().filter_map(|m| doc.find(m)).min().unwrap_or(doc.len());
+            let name = doc[..cut].trim_end_matches('.').trim();
+            Command { group: "do".into(), name: if name.is_empty() { r.key.clone() } else { name.to_string() }, run: r.key.clone(), keys: String::new() }
+        })
+        .collect()
+}
+
+/// The `tasks` topic: `data` id, state, doer, model, goal, thread, spent_micros, listed_micros, started_ms, ended_ms (4b-5).
+pub fn from_task_rows(store: &mut Store) {
+    store.tasks.list = store
+        .wire
+        .tasks
+        .rows
+        .iter()
+        .map(|row| {
+            let d = row.data.clone().unwrap_or_default();
+            let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let n = |k: &str| d.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+            Task {
+                id: if s("id").is_empty() { row.key.clone() } else { s("id") },
+                goal: if s("goal").is_empty() { Keyed::first_cell(row).to_string() } else { s("goal") },
+                state: RunState::of_word(&s("state")),
+                chat: s("thread"),
+                // New, §Data "Tasks": `effort` and `place`, not sent yet.
+                by: ModelLabel { agent: s("doer"), slot: 1, model: s("model"), effort: String::new() },
+                started_ms: n("started_ms"),
+                ended_ms: n("ended_ms"),
+                spent_micros: n("spent_micros"),
+                ..Task::default()
+            }
+        })
+        .collect();
+}
+
+/// The most Log events the app keeps.
+pub const LOG_CAP: usize = 2000;
+
+/// The `log` topic's events, at most the last [`LOG_CAP`] kept. An event at or before the last one held is one the Log already
+/// gave (a resent batch): it is not added twice.
+pub fn from_events(store: &mut Store, events: &[Event]) {
+    let mut last = store.log.events.last().map(|e| e.seq);
+    for e in events {
+        if last.is_some_and(|l| e.seq <= l) {
+            continue;
+        }
+        last = Some(e.seq);
+        let text = e.data.as_ref().and_then(|d| d.get("text").or_else(|| d.get("line"))).and_then(|v| v.as_str()).unwrap_or("");
+        store.log.events.push(LogRow {
+            seq: e.seq,
+            at_ms: e.at_ms,
+            kind: e.kind.clone(),
+            text: text.to_string(),
+            task: e.task.clone(),
+            data: e.data.clone(),
+        });
+    }
+    let over = store.log.events.len().saturating_sub(LOG_CAP);
+    store.log.events.drain(..over);
+}
+
+#[cfg(test)]
+mod tests {
+    /// Live, K1's Do group is the core's commands: each named by what it does, to its first clause, and run by its name.
+    #[test]
+    fn the_cores_commands_fill_k1s_do_group() {
+        let row = |key: &str, doc: &str| -> j4n_proto::Row {
+            serde_json::from_value(serde_json::json!({"key": key, "cells": [{"text": format!(":{key}")}, {"text": ""}, {"text": doc}]})).expect("a row")
+        };
+        let got = super::commands_from_rows(&[row("accounts", "Show the accounts: whose login each is."), row("undo", "Undo the last change."), row("bare", "")]);
+        let seen: Vec<(&str, &str, &str)> = got.iter().map(|c| (c.group.as_str(), c.name.as_str(), c.run.as_str())).collect();
+        assert_eq!(seen, vec![("do", "Show the accounts", "accounts"), ("do", "Undo the last change", "undo"), ("do", "bare", "bare")]);
+    }
+
+    use super::*;
+
+    fn ev(seq: u64) -> Event {
+        Event { seq, kind: "task.note".into(), ..Event::default() }
+    }
+
+    /// A batch resent after a reconnect adds only the events not held yet.
+    #[test]
+    fn a_resent_batch_is_not_added_twice() {
+        let mut store = Store::default();
+        from_events(&mut store, &(1..=5).map(ev).collect::<Vec<_>>());
+        from_events(&mut store, &(3..=8).map(ev).collect::<Vec<_>>());
+        let seqs: Vec<u64> = store.log.events.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, (1..=8).collect::<Vec<_>>());
+    }
+}

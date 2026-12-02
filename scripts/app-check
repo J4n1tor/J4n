@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# app-check [build|clippy|test|all]: build and check the desktop app in app/ (its own workspace, outside scripts/check.sh).
+# Every cargo run goes through `capped` (a memory cap and the machine-wide build slot) with one shared target folder, so gpui
+# is compiled once for every checkout. Before each run it waits while the machine has less than APP_CHECK_MEM_MB of memory
+# available (default 1500), polling every 30 s for up to 20 minutes. The lock is pinned (gpui 0.2.2 needs the one it ships):
+# every run is --locked.
+# Steps: a guard that no view names a colour (role tokens only: no hex or rgb() outside src/theme/), the release build, the
+# unit tests, clippy with warnings as errors. No argument runs the guard and the build; `all` runs all four.
+# In:  CARGO_TARGET_DIR  the shared target folder (default $HOME/.cache/j4n-app-target)
+#      APP_CHECK_MEM_MB  the memory a run waits for (default 1500)
+# Out: the binary at $CARGO_TARGET_DIR/release/j4n-app; exit 0 when every step asked for is green, else the failed step's.
+set -uo pipefail
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../app" || exit 2
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/j4n-app-target}"
+# No argument builds only (the quick loop while a screen is made); `all` adds the unit tests and clippy, run once before a commit.
+want="${1:-build}"
+
+wait_memory() {
+  local need=$(( ${APP_CHECK_MEM_MB:-1500} * 1024 )) waited=0 have
+  while :; do
+    have=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+    [ "${have:-0}" -ge "$need" ] && return 0
+    [ "$waited" -ge 1200 ] && { echo "app-check: still only $((have / 1024)) MB available after 20 min; not building" >&2; exit 3; }
+    [ "$waited" -eq 0 ] && echo "app-check: $((have / 1024)) MB available, waiting for ${APP_CHECK_MEM_MB:-1500} MB" >&2
+    sleep 30
+    waited=$((waited + 30))
+  done
+}
+
+guard() {
+  # A view takes its colours from the theme's role tokens; a literal colour anywhere else is a red check.
+  local hits
+  hits=$(grep -rnE '#[0-9a-fA-F]{6}\b|\b(rgb|rgba|hsla)\(' src --include='*.rs' | grep -v '^src/theme/' || true)
+  if [ -n "$hits" ]; then
+    echo "app-check: a colour outside src/theme/ (use a role token):" >&2
+    echo "$hits" >&2
+    return 1
+  fi
+}
+
+run() {
+  wait_memory
+  echo "app-check: cargo $*" >&2
+  capped cargo "$@"
+}
+
+case "$want" in
+  build) guard && run build --release --locked ;;
+  test) run test --release --locked ;;
+  clippy) run clippy --release --locked --all-targets -- -D warnings ;;
+  all)
+    guard || exit 1
+    run build --release --locked || exit $?
+    run test --release --locked || exit $?
+    run clippy --release --locked --all-targets -- -D warnings ;;
+  *) echo "usage: app-check [build|clippy|test|all]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# app-shot <screen> <fixture> <W>x<H> <out.png>: a screenshot of the desktop app (built by scripts/app-check) on a fixture.
+# The app opens floating at the size asked on the current Hyprland workspace, the first frame is waited for, the window's
+# geometry is read from `hyprctl clients -j` and captured with grim at the window's logical size, and the app is closed:
+# the window shows for about 2 s. The pointer is hidden for the capture (Hyprland draws it into the frame), so it never
+# covers what a shot shows; it comes back as the shot ends. A size larger than the monitor's logical size cannot be shown there; such a shot is taken on a
+# headless output made for it and removed after, so nothing shows on the screen.
+# In:  CARGO_TARGET_DIR  where app-check built the binary (default $HOME/.cache/j4n-app-target)
+#      APP_SHOT_ARGS     more arguments for the app (`--palette sumi --mode light`)
+# Out: <out.png>; exit 0 when it was written, 1 when the window did not come or the capture failed, 2 on bad arguments.
+set -uo pipefail
+[ $# -eq 4 ] || { echo "usage: app-shot <screen> <fixture> <W>x<H> <out.png>" >&2; exit 2; }
+screen=$1 fixture=$2 wh=$3 out=$4
+w=${wh%x*} h=${wh#*x}
+case "$w$h" in *[!0-9]*|'') echo "app-shot: size $wh is not WxH" >&2; exit 2 ;; esac
+bin="${CARGO_TARGET_DIR:-$HOME/.cache/j4n-app-target}/release/j4n-app"
+[ -x "$bin" ] || { echo "app-shot: no $bin; run scripts/app-check first" >&2; exit 1; }
+[ -r "$fixture" ] || { echo "app-shot: no fixture $fixture" >&2; exit 2; }
+command -v hyprctl >/dev/null && command -v grim >/dev/null && command -v jq >/dev/null || { echo "app-shot: needs hyprctl, grim and jq" >&2; exit 1; }
+fixture=$(readlink -f "$fixture")
+# One shot at a time machine-wide: two windows opened at once can make the GPU refuse a surface, and two headless
+# outputs made at once would be told apart by name only.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/j4n-app-shot.lock"
+flock -w 120 9 || { echo "app-shot: another shot held the lock for 2 min" >&2; exit 1; }
+mkdir -p "$(dirname "$out")"
+
+# The focused monitor's logical size: a window larger than it is shot on a headless output instead.
+# A headless output left by an earlier shot is never the one to show on.
+read -r mw mh < <(hyprctl monitors -j | jq -r '[.[] | select(.name | startswith("HEADLESS") | not)] | (map(select(.focused)) + .)[0] | "\((.width / .scale) | floor) \((.height / .scale) | floor)"')
+headless=""
+cleanup() {
+  if [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; then
+    # Wait for it to go: its GPU surface is freed only then, and the next shot's window needs one.
+    for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  fi
+  [ -n "$headless" ] && hyprctl output remove "$headless" >/dev/null 2>&1
+  [ -n "${hid:-}" ] && pointer false
+  [ -n "${pos:-}" ] && hyprctl dispatch movecursor "${pos%,*}" "${pos#*,}" >/dev/null 2>&1
+}
+# Hides or shows the pointer: `hyprctl eval` with a Lua config, `keyword` with a classic one.
+pointer() {
+  hyprctl eval "hl.config({ cursor = { invisible = $1 } })" 2>/dev/null | grep -q '^ok' || hyprctl keyword cursor:invisible "$1" >/dev/null 2>&1
+}
+trap cleanup EXIT
+where=""
+if [ "$w" -gt "${mw:-0}" ] || [ "$h" -gt "${mh:-0}" ]; then
+  before=$(hyprctl monitors -j | jq -r '.[].name' | sort)
+  hyprctl output create headless >/dev/null || { echo "app-shot: $wh is larger than the monitor (${mw}x${mh}) and no headless output could be made" >&2; exit 1; }
+  sleep 0.3
+  headless=$(comm -13 <(echo "$before") <(hyprctl monitors -j | jq -r '.[].name' | sort) | head -1)
+  [ -n "$headless" ] || { echo "app-shot: the headless output did not appear" >&2; exit 1; }
+  mode="$((w + 64))x$((h + 96))@60"
+  hyprctl eval "hl.monitor({ output = '$headless', mode = '$mode', position = 'auto', scale = 1 })" 2>/dev/null | grep -q '^ok' \
+    || hyprctl keyword monitor "$headless,$mode,auto,1" >/dev/null
+  sleep 0.3
+  ws=$(hyprctl monitors -j | jq -r --arg m "$headless" '.[] | select(.name == $m) | .activeWorkspace.id')
+  where="$ws"
+fi
+
+# The app, floating at the size asked; its own --size sets the same size for the first frame. Hyprland with a Lua config
+# takes the rules as a table (`hyprctl eval`); an older one as the classic `[rules] cmd`.
+cmd="$bin --fixture $fixture --screen $screen --size ${w}x$h ${APP_SHOT_ARGS:-}"
+lua_ws="" classic_ws=""
+[ -n "$where" ] && lua_ws=", workspace = '$where silent'" classic_ws="workspace $where silent;"
+launch() {
+  if ! hyprctl eval "hl.exec_cmd('$cmd', { float = true, size = '$w $h', center = true$lua_ws })" 2>/dev/null | grep -q '^ok'; then
+    hyprctl dispatch exec "[$classic_ws float; size $w $h; center] $cmd" >/dev/null
+  fi
+}
+# Wait for the window, found by its process, up to 8 s. gpui 0.2.2 panics when the GPU refuses a surface for a moment (as
+# right after another window went), so a process that ends before its window came is started again, up to three times.
+geo=""
+for try in 1 2 3; do
+  launch
+  pid=""
+  for _ in $(seq 1 80); do
+    sleep 0.1
+    found=$(pgrep -f -n "^$bin --fixture $fixture --screen $screen " || true)
+    if [ -z "$found" ]; then
+      [ -n "$pid" ] && break  # it was there and ended: try again
+      continue
+    fi
+    pid=$found
+    geo=$(hyprctl clients -j | jq -r --argjson p "$pid" '.[] | select(.pid == $p) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -1)
+    [ -n "$geo" ] && break 2
+  done
+  [ "$try" -lt 3 ] && sleep 1
+done
+[ -n "$geo" ] || { echo "app-shot: no window came for $screen" >&2; exit 1; }
+# The first frame: gpui draws once the surface is configured; a short wait covers the fonts and the first layout.
+sleep 1.2
+geo=$(hyprctl clients -j | jq -r --argjson p "$pid" '.[] | select(.pid == $p) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -1)
+got=${geo#* }
+[ "$got" = "${w}x$h" ] || echo "app-shot: the window is $got, not ${w}x$h (a tiling rule?)" >&2
+# The pointer is kept out of the frame: hidden, and moved to the corner of its monitor (outside the window) until the
+# capture is taken, then put back. Hiding alone is not enough: Hyprland drops it from the frame only on some moves.
+pos=$(hyprctl cursorpos 2>/dev/null | tr -d ' ')
+if hyprctl getoption cursor:invisible 2>/dev/null | grep -q '^bool: false'; then
+  hid=1
+  pointer true
+fi
+corner=$(hyprctl monitors -j | jq -r '.[] | select(.focused) | "\(.x) \(.y)"' | head -1)
+[ -n "$corner" ] && hyprctl dispatch movecursor $corner >/dev/null 2>&1
+sleep 0.3
+grim -s 1 -g "$geo" "$out" || { echo "app-shot: grim failed for $geo" >&2; exit 1; }
+echo "$out $got"

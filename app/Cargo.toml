@@ -1,0 +1,35 @@
+# The desktop app (Stage 4b-8 and on): its own workspace, outside J4n's counted crates and outside scripts/check.sh.
+# gpui 0.2.2 builds only with the lock it ships (libc 0.2.177), so Cargo.lock here is pinned: build with --locked and never
+# run `cargo update`. Build it with scripts/app-check.
+[workspace]
+resolver = "3"
+
+[package]
+name = "j4n-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "j4n-app"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "=0.2.2"
+j4n-wire = { path = "../crates/j4n-wire" }
+j4n-proto = { path = "../crates/j4n-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[profile.release]
+debug = false

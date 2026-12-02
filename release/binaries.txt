@@ -16,3 +16,10 @@ assets/png/mark-96.png
 assets/png/shelf.png
 assets/png/wet-floor.png
 assets/demo.gif
+# The desktop app's embedded fonts (SIL OFL 1.1, each licence text beside it), as their upstreams ship them; sources and
+# checksums in app/THIRD-PARTY.md. Read by hand: names, version and the authors' copyright, nothing else.
+app/assets/fonts/FragmentMono-Regular.ttf
+app/assets/fonts/HankenGrotesk-Regular.ttf
+app/assets/fonts/HankenGrotesk-SemiBold.ttf
+app/assets/fonts/HankenGrotesk-ExtraBold.ttf
+app/assets/fonts/RubikMonoOne-Regular.ttf

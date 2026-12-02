@@ -1,0 +1,5 @@
+#!/bin/sh
+# cc-mold: the C compiler driver as the app's linker, with mold when it is installed (a large GPUI binary links in a
+# fraction of the system linker's time). app/.cargo/config.toml names it.
+if command -v mold >/dev/null 2>&1; then exec cc -fuse-ld=mold "$@"; fi
+exec cc "$@"

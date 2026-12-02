@@ -33,7 +33,9 @@ EMAIL_OK_DOMAINS = (
     "example.com", "example.org", "example.net", "localhost", "users.noreply.github.com", "noreply.github.com",
 )
 EMAIL_OK_SUFFIX = (".test", ".invalid", ".example", ".localhost", ".local")
-EMAIL_OK = {"noreply@anthropic.com"}
+# noreply@anthropic.com: a commit trailer; mail@hubertfischer.com: the copyright line of the Rubik Mono One licence,
+# which ships with the font unchanged (app/assets/fonts/RubikMonoOne-OFL.txt).
+EMAIL_OK = {"noreply@anthropic.com", "mail@hubertfischer.com"}
 IP_OK = {"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "93.184.216.34", "1.2.3.4", "0.0.0.0", "1.0.0.0",
          "255.255.255.255"}
 

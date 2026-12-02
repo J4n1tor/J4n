@@ -1,0 +1,7 @@
+# Faster links for the desktop app: mold through a cc wrapper (scripts/cc-mold). A linker setting changes only the final link,
+# not the compiled dependencies, so gpui is not rebuilt for it. Without mold the wrapper falls back to the plain linker.
+[target.aarch64-unknown-linux-gnu]
+linker = "../scripts/cc-mold"
+
+[target.x86_64-unknown-linux-gnu]
+linker = "../scripts/cc-mold"

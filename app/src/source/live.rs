@@ -1,0 +1,416 @@
+//! The live source: a running J4n's data socket (STAGE4B), found in `$J4N_HOME/run/p-*.json` (else `~/.j4n/run`).
+//!
+//! Connections, each on a thread of its own, so the window never waits on a socket:
+//! - the reader watches every topic but `chat` and hands each message to the window; a reconnect asks the Log from the last
+//!   event it holds, so nothing comes twice;
+//! - a chat feed per chat on screen (the tab in front, and the split's second) watches that chat: a connection shows the chat
+//!   it is in, so a feed of another chat than the one J4n opened on `enter`s it first; a feed whose chat leaves the screen is
+//!   stopped and its connection closed;
+//! - the sender takes the screens' actions from [`super::Outbox`] and writes each; a line for another chat than the one the
+//!   sender's connection is in `enter`s that chat first, as J4n takes a line only for the chat in hand. J4n's acks are read
+//!   on a thread of their own, so a slow ack never reads as a failure.
+//!
+//! Every connection goes to the same J4n: the one named with `--project`, else the first served when the window first
+//! connects, kept from then on.
+
+use super::conn::{Conn, Stop, Writer};
+use crate::model::Store;
+use crate::model::shell::ConnState;
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui::{App, Entity};
+use j4n_wire::{Client, Link, Place, Server, Topic};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const CLIENT: &str = concat!("j4n-app ", env!("CARGO_PKG_VERSION"));
+const RETRY: Duration = Duration::from_secs(2);
+
+/// What the threads tell the window.
+enum Incoming {
+    Msg(Server),
+    /// A message of the chat feed of this thread.
+    Chat(String, Server),
+    Conn(ConnState, String),
+}
+
+/// The run folder J4n's sockets are in.
+pub fn run_dir() -> PathBuf {
+    let home = std::env::var_os("J4N_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".j4n")))
+        .unwrap_or_else(|| PathBuf::from(".j4n"));
+    home.join("run")
+}
+
+/// The served projects, by name (4b-8: the app lists `run/p-*.json`).
+pub fn servers() -> Vec<(Place, PathBuf, PathBuf)> {
+    Place::list(&run_dir())
+}
+
+/// The J4n every connection goes to: `--project`, else the first served found, kept once found. Each thread connects and
+/// reconnects on its own; without this, two J4ns serving would let a `say` reach another J4n than the one the window shows.
+static ATTACHED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The socket and its key of the attached J4n (attaching to the first served when none is yet).
+fn find() -> Result<(PathBuf, String), String> {
+    let want = ATTACHED.lock().map(|a| a.clone()).unwrap_or_default();
+    let all = servers();
+    let pick = match want.as_deref() {
+        Some(name) => all.into_iter().find(|(p, _, _)| p.project == name || p.project.ends_with(&format!("/{name}"))),
+        None => all.into_iter().next(),
+    };
+    let (place, sock, key) = pick.ok_or_else(|| match &want {
+        Some(_) => format!("the J4n this window shows serves no data socket in {} now (start `j4n serve` with wire.on)", run_dir().display()),
+        None => format!("no J4n serves a data socket in {} (start `j4n serve` with wire.on)", run_dir().display()),
+    })?;
+    let key = std::fs::read_to_string(&key).map_err(|e| format!("{}: {e}", key.display()))?;
+    if want.is_none()
+        && let Ok(mut attached) = ATTACHED.lock()
+    {
+        attached.get_or_insert(place.project);
+    }
+    Ok((sock, key.trim().to_string()))
+}
+
+fn connect() -> Result<(Link, j4n_wire::Hello), String> {
+    let (sock, key) = find()?;
+    Link::connect(&sock, &key, CLIENT).map_err(|e| e.to_string())
+}
+
+fn connect_conn() -> Result<(Conn, j4n_wire::Hello), String> {
+    let (sock, key) = find()?;
+    Conn::connect(&sock, &key, CLIENT).map_err(|e| e.to_string())
+}
+
+/// A connection of its own to the attached J4n, for a screen that watches a `bind` (a connection holds one).
+pub fn link() -> Result<(Link, j4n_wire::Hello), String> {
+    connect()
+}
+
+/// Starts the reader, the sender and the chat feeds, and the window's side of them.
+pub fn start(store: Entity<Store>, project: Option<String>, cx: &mut App) {
+    if let Ok(mut attached) = ATTACHED.lock() {
+        *attached = project;
+    }
+    let (to_window, mut incoming) = unbounded::<Incoming>();
+    let (outbox, actions) = channel::<Client>();
+    cx.set_global(super::Outbox::live(outbox));
+    {
+        let tx = to_window.clone();
+        std::thread::Builder::new().name("j4n-app read".into()).spawn(move || read(tx)).ok();
+    }
+    {
+        let tx = to_window.clone();
+        std::thread::Builder::new().name("j4n-app send".into()).spawn(move || send(actions, tx)).ok();
+    }
+    // The chat feeds follow the chats on screen.
+    let mut feeds = Feeds::default();
+    cx.observe(&store, move |store, cx| feeds.follow(store.read(cx), &to_window)).detach();
+    cx.spawn(async move |cx| {
+        while let Some(event) = incoming.next().await {
+            let ok = store.update(cx, |s, cx| {
+                match event {
+                    Incoming::Msg(msg) => s.apply(msg),
+                    Incoming::Chat(thread, msg) => s.apply_chat(&thread, msg),
+                    Incoming::Conn(state, why) => {
+                        s.shell.conn.state = state;
+                        s.shell.conn.why = why;
+                    }
+                }
+                cx.notify();
+            });
+            if ok.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn watch(topic: Topic, thread: &str, from: Option<u64>) -> Client {
+    Client::Watch {
+        id: super::next_id(),
+        topic,
+        from,
+        thread: thread.to_string(),
+        view: String::new(),
+        kinds: String::new(),
+        bind: String::new(),
+    }
+}
+
+/// The reader: connect, watch every topic the app shows but the chats' own, pass each message on; on an end or an error, say
+/// so and connect again. The Log is asked from the last event held (a reconnect gets only what it missed, STAGE4B §2.5), the
+/// first time from 500 back.
+fn read(tx: UnboundedSender<Incoming>) {
+    let mut last_log: Option<u64> = None;
+    loop {
+        let _ = tx.unbounded_send(Incoming::Conn(ConnState::Connecting, String::new()));
+        let (mut link, hello) = match connect() {
+            Ok(done) => done,
+            Err(why) => {
+                if tx.unbounded_send(Incoming::Conn(ConnState::NoServer, why)).is_err() {
+                    return;
+                }
+                std::thread::sleep(RETRY);
+                continue;
+            }
+        };
+        let thread = hello.thread.clone();
+        let head = hello.head;
+        let offered = hello.topics.clone();
+        if tx.unbounded_send(Incoming::Msg(Server::Hello(hello))).is_err() {
+            return;
+        }
+        let topics = [Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log];
+        let mut sent = Ok(());
+        for topic in topics {
+            let name = serde_json::to_value(topic).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if !offered.contains(&name) {
+                continue;
+            }
+            let from = (topic == Topic::Log).then(|| log_from(last_log, head));
+            sent = sent.and(link.send(&watch(topic, &thread, from)));
+        }
+        let why = match sent.and_then(|()| pump(&mut link, &tx, &mut last_log)) {
+            Ok(Pumped::Ended) => "J4n ended".to_string(),
+            Ok(Pumped::WindowGone) => return,
+            Err(e) => format!("the connection was lost: {e}"),
+        };
+        if tx.unbounded_send(Incoming::Conn(ConnState::Ended, why)).is_err() {
+            return;
+        }
+        std::thread::sleep(RETRY);
+    }
+}
+
+/// Where the Log is watched from: the last event held, unless that is past J4n's head (another Log), else 500 back.
+fn log_from(last: Option<u64>, head: u64) -> u64 {
+    match last {
+        Some(seq) if seq <= head => seq,
+        _ => head.saturating_sub(500),
+    }
+}
+
+enum Pumped {
+    /// J4n closed the connection.
+    Ended,
+    /// The window is gone: nobody reads any more.
+    WindowGone,
+}
+
+/// Every message until J4n closes, the window goes, or a line is bad (an error). Notes the Log's last seq passed on.
+fn pump(link: &mut Link, tx: &UnboundedSender<Incoming>, last_log: &mut Option<u64>) -> io::Result<Pumped> {
+    while let Some(msg) = link.take()? {
+        match &msg {
+            Server::Events { events, .. } => {
+                if let Some(e) = events.last() {
+                    *last_log = Some(last_log.map_or(e.seq, |l| l.max(e.seq)));
+                }
+            }
+            Server::Same { topic: Topic::Log, seq } => *last_log = Some(*seq),
+            _ => {}
+        }
+        if tx.unbounded_send(Incoming::Msg(msg)).is_err() {
+            return Ok(Pumped::WindowGone);
+        }
+    }
+    Ok(Pumped::Ended)
+}
+
+/// The chat feeds: one per chat on screen, by pane.
+#[derive(Default)]
+struct Feeds {
+    left: Option<Feed>,
+    right: Option<Feed>,
+}
+
+/// A chat feed's thread: the chat it watches, and how to end it.
+struct Feed {
+    thread: String,
+    ended: Arc<AtomicBool>,
+    stop: Arc<Mutex<Option<Stop>>>,
+}
+
+impl Feed {
+    fn start(thread: String, tx: UnboundedSender<Incoming>) -> Feed {
+        let (ended, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
+        let (t, e, s) = (thread.clone(), ended.clone(), stop.clone());
+        std::thread::Builder::new().name("j4n-app chat".into()).spawn(move || chat_feed(&t, &e, &s, &tx)).ok();
+        Feed { thread, ended, stop }
+    }
+
+    fn end(self) {
+        self.ended.store(true, Ordering::SeqCst);
+        if let Some(stop) = self.stop.lock().ok().and_then(|mut s| s.take()) {
+            stop.stop();
+        }
+    }
+}
+
+impl Feeds {
+    /// The chats on screen now: the tab in front, and the split's other chat when the main area may be split.
+    fn follow(&mut self, s: &Store, tx: &UnboundedSender<Incoming>) {
+        let open: Vec<&str> = s.chats.open(&s.ui.closed).map(|c| c.id.as_str()).collect();
+        let left = open.get(s.ui.tab).copied().unwrap_or(s.shell.thread.as_str());
+        let right = (s.ui.split && s.ui.split_tab != s.ui.tab).then(|| open.get(s.ui.split_tab).copied()).flatten().filter(|r| *r != left);
+        Self::keep(&mut self.left, Some(left).filter(|l| !l.is_empty()), tx);
+        Self::keep(&mut self.right, right, tx);
+    }
+
+    fn keep(feed: &mut Option<Feed>, want: Option<&str>, tx: &UnboundedSender<Incoming>) {
+        if feed.as_ref().map(|f| f.thread.as_str()) == want {
+            return;
+        }
+        if let Some(old) = feed.take() {
+            old.end();
+        }
+        *feed = want.map(|thread| Feed::start(thread.to_string(), tx.clone()));
+    }
+}
+
+/// One chat feed: connect, watch the chat of `thread`, pass its rows on; reconnect after an end, until the feed is ended.
+fn chat_feed(thread: &str, ended: &AtomicBool, stop: &Mutex<Option<Stop>>, tx: &UnboundedSender<Incoming>) {
+    while !ended.load(Ordering::SeqCst) {
+        if let Ok((mut conn, hello)) = connect_conn() {
+            if let (Ok(handle), Ok(mut slot)) = (conn.stopper(), stop.lock()) {
+                *slot = Some(handle);
+            }
+            // Ended while it connected: the window took no stop then, so the feed ends here.
+            if ended.load(Ordering::SeqCst) {
+                return;
+            }
+            // The chat J4n opened on is the connection's own; any other is entered (the top, `""`, is never a tab).
+            let entered = thread == hello.thread || conn.send(&Client::Enter { id: super::next_id(), chat: thread.to_string() }).is_ok();
+            if entered && conn.send(&watch(Topic::Chat, thread, None)).is_ok() {
+                while let Ok(Some(msg)) = conn.take() {
+                    if matches!(msg, Server::Rows { topic: Topic::Chat, .. }) && tx.unbounded_send(Incoming::Chat(thread.to_string(), msg)).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        if ended.load(Ordering::SeqCst) || tx.is_closed() {
+            return;
+        }
+        std::thread::sleep(RETRY);
+    }
+}
+
+/// The sender: writes each action as it comes, on a connection whose answers (acks, errors, notes) a thread of its own reads
+/// and hands to the window. No answer is waited for, so a line J4n takes a long time over is never reported as not sent.
+fn send(actions: Receiver<Client>, tx: UnboundedSender<Incoming>) {
+    let mut out: Option<Sender> = None;
+    for action in actions {
+        // The answers' reader saw the connection end: the next action connects again.
+        if out.as_ref().is_some_and(|o| o.gone.load(Ordering::SeqCst)) {
+            out = None;
+        }
+        if out.is_none() {
+            match open_sender(&tx) {
+                Ok(o) => out = Some(o),
+                Err(why) => {
+                    let _ = tx.unbounded_send(Incoming::Msg(Server::Note { text: format!("not sent: {why}"), tone: Default::default() }));
+                    continue;
+                }
+            }
+        }
+        let Some(o) = out.as_mut() else { continue };
+        let sent = match enter_for(&action, &o.home, &o.here) {
+            Some(enter) => o.writer.send(&enter).map(|()| o.here = said_in(&action)),
+            None => Ok(()),
+        };
+        if let Err(e) = sent.and_then(|()| o.writer.send(&action)) {
+            o.stop.stop();
+            out = None;
+            let _ = tx.unbounded_send(Incoming::Msg(Server::Note { text: format!("not sent: {e}"), tone: Default::default() }));
+        }
+    }
+}
+
+/// The sender's connection: its writer, the flag its reader sets when it ends, its stop, and the chats it is in.
+struct Sender {
+    writer: Writer,
+    gone: Arc<AtomicBool>,
+    stop: Stop,
+    /// The chat J4n opened the connection on.
+    home: String,
+    /// The chat the connection is in now: a line is taken only for it.
+    here: String,
+}
+
+/// The chat a line names (`say {thread}`); none for any other action.
+fn said_in(action: &Client) -> String {
+    match action {
+        Client::Say { thread, .. } => thread.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The `enter` a line needs first: one for another chat than the connection is in (the chat J4n opened on is entered as the
+/// top, `""`). None for a line with no chat named, for one in the chat the connection is in, and for any other action.
+fn enter_for(action: &Client, home: &str, here: &str) -> Option<Client> {
+    let chat = said_in(action);
+    if chat.is_empty() || chat == here {
+        return None;
+    }
+    Some(Client::Enter { id: super::next_id(), chat: if chat == home { String::new() } else { chat } })
+}
+
+fn open_sender(tx: &UnboundedSender<Incoming>) -> Result<Sender, String> {
+    let (mut conn, hello) = connect_conn()?;
+    let writer = conn.writer().map_err(|e| e.to_string())?;
+    let stop = conn.stopper().map_err(|e| e.to_string())?;
+    let gone = Arc::new(AtomicBool::new(false));
+    let (flag, tx) = (gone.clone(), tx.clone());
+    std::thread::Builder::new()
+        .name("j4n-app answers".into())
+        .spawn(move || {
+            while let Ok(Some(msg)) = conn.take() {
+                if tx.unbounded_send(Incoming::Msg(msg)).is_err() {
+                    break;
+                }
+            }
+            flag.store(true, Ordering::SeqCst);
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Sender { writer, gone, stop, here: hello.thread.clone(), home: hello.thread })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{enter_for, log_from};
+    use j4n_wire::Client;
+
+    fn say(thread: &str) -> Client {
+        Client::Say { id: serde_json::json!(1), text: "hi".into(), with: Vec::new(), thread: thread.into() }
+    }
+
+    /// J4n takes a line only for the chat in hand: a line for another chat enters it first, the chat J4n opened on is the top.
+    #[test]
+    fn a_line_for_another_chat_enters_it_first() {
+        let chat = |c: Option<Client>| match c {
+            Some(Client::Enter { chat, .. }) => Some(chat),
+            _ => None,
+        };
+        assert_eq!(chat(enter_for(&say("c1"), "main", "main")), Some("c1".to_string()));
+        assert_eq!(chat(enter_for(&say("main"), "main", "c1")), Some(String::new()));
+        assert_eq!(chat(enter_for(&say("c1"), "main", "c1")), None);
+        assert_eq!(chat(enter_for(&say(""), "main", "c1")), None);
+        assert_eq!(chat(enter_for(&Client::Bye, "main", "c1")), None);
+    }
+
+    /// A reconnect asks the Log from the last event held; the first connect, and a Log whose head is behind it, from 500 back.
+    #[test]
+    fn the_log_resumes_from_the_last_event_held() {
+        assert_eq!(log_from(None, 4127), 3627);
+        assert_eq!(log_from(Some(4100), 4127), 4100);
+        assert_eq!(log_from(Some(5000), 4127), 3627);
+        assert_eq!(log_from(None, 20), 0);
+    }
+}

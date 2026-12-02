@@ -1,0 +1,60 @@
+{
+ "ui": {
+  "surface": "tasks"
+ },
+ "chats": {
+  "list": [
+   {
+    "id": "c1",
+    "title": "Lisbon flights",
+    "state": "running",
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    }
+   },
+   {
+    "id": "c2",
+    "title": "rate-limit",
+    "state": "running",
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    }
+   },
+   {
+    "id": "c3",
+    "title": "tax receipts",
+    "state": "waiting",
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    }
+   },
+   {
+    "id": "c4",
+    "title": "notes",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    }
+   },
+   {
+    "id": "c5",
+    "title": "nightly build",
+    "state": "failed",
+    "place": {
+     "kind": "host",
+     "label": "build-host"
+    }
+   }
+  ]
+ },
+ "palette": {
+  "view": {
+   "query": "ta"
+  }
+ }
+}

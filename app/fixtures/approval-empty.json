@@ -1,0 +1,5 @@
+{
+ "chats": {"list": [{"id": "c1", "title": "notes", "state": "idle", "place": {"kind": "scratch", "label": "scratch"}}]},
+ "asks": {"cards": []},
+ "ui": {"surface": "chat", "tab": 0, "split": false}
+}

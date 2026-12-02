@@ -1,0 +1,469 @@
+{
+ "log": {
+  "events": [
+   {
+    "seq": 4800,
+    "at_ms": 7300000,
+    "kind": "j4n.start",
+    "text": "J4n started · 6 packs on",
+    "task": "",
+    "data": {
+     "build": "0.2.0",
+     "packs": [
+      "base",
+      "gate",
+      "look",
+      "plan",
+      "stop",
+      "browser"
+     ]
+    }
+   },
+   {
+    "seq": 4802,
+    "at_ms": 7200000,
+    "kind": "task.start",
+    "text": "nightly build · codex · gpt-5 · low",
+    "task": "t19",
+    "data": {
+     "task": "t19",
+     "doer": "codex",
+     "model": "gpt-5",
+     "effort": "low",
+     "place": "build-host"
+    }
+   },
+   {
+    "seq": 4805,
+    "at_ms": 7020000,
+    "kind": "task.fail",
+    "text": "nightly build: exit 2 in the link step",
+    "task": "t19",
+    "data": {
+     "task": "t19",
+     "exit": 2,
+     "step": "link",
+     "ms": 180000
+    }
+   },
+   {
+    "seq": 4808,
+    "at_ms": 4200000,
+    "kind": "task.start",
+    "text": "summarise notes · pi · qwen3 · low",
+    "task": "t18",
+    "data": {
+     "task": "t18",
+     "doer": "pi",
+     "model": "qwen3",
+     "place": "scratch"
+    }
+   },
+   {
+    "seq": 4809,
+    "at_ms": 4140000,
+    "kind": "task.settled",
+    "text": "summarise notes: no plan seen",
+    "task": "t18",
+    "data": {
+     "task": "t18",
+     "mark": "no_plan",
+     "spent_micros": 2000
+    }
+   },
+   {
+    "seq": 4812,
+    "at_ms": 720000,
+    "kind": "chat.line",
+    "text": "you: Add a per-client rate limit and a /health endpoint, review it, update the README.",
+    "task": "",
+    "data": {
+     "thread": "c2",
+     "text": "Add a per-client rate limit and a /health endpoint, review it, update the README."
+    }
+   },
+   {
+    "seq": 4813,
+    "at_ms": 715000,
+    "kind": "intake",
+    "text": "split into 4 items · haiku · low · 8s",
+    "task": "",
+    "data": {
+     "items": 4,
+     "by": "claude · haiku · low",
+     "ms": 8000
+    }
+   },
+   {
+    "seq": 4815,
+    "at_ms": 720000,
+    "kind": "task.start",
+    "text": "tidy the CSS · pi · qwen3 · low",
+    "task": "t17",
+    "data": {
+     "task": "t17",
+     "doer": "pi",
+     "model": "qwen3",
+     "effort": "low"
+    }
+   },
+   {
+    "seq": 4816,
+    "at_ms": 600000,
+    "kind": "hold",
+    "text": "held t17 · 1 of 3: no check ran after the last write",
+    "task": "t17",
+    "data": {
+     "task": "t17",
+     "n": 1,
+     "max": 3,
+     "reason": "no check ran after the last write"
+    }
+   },
+   {
+    "seq": 4818,
+    "at_ms": 560000,
+    "kind": "hold",
+    "text": "held t17 · 3 of 3: released unproven",
+    "task": "t17",
+    "data": {
+     "task": "t17",
+     "n": 3,
+     "max": 3,
+     "released": true
+    }
+   },
+   {
+    "seq": 4819,
+    "at_ms": 540000,
+    "kind": "task.settled",
+    "text": "tidy the CSS: unproven · 3 holds",
+    "task": "t17",
+    "data": {
+     "task": "t17",
+     "mark": "unproven",
+     "holds": 3
+    }
+   },
+   {
+    "seq": 4821,
+    "at_ms": 540000,
+    "kind": "task.start",
+    "text": "fix flaky login test · codex · gpt-5 · low",
+    "task": "t15",
+    "data": {
+     "task": "t15",
+     "doer": "codex",
+     "model": "gpt-5",
+     "effort": "low"
+    }
+   },
+   {
+    "seq": 4824,
+    "at_ms": 300000,
+    "kind": "gate.pass",
+    "text": "write src/limits.py · allow · inside the place",
+    "task": "t14",
+    "data": {
+     "verb": "write",
+     "path": "src/limits.py",
+     "rule": "inside-place",
+     "decision": "allow"
+    }
+   },
+   {
+    "seq": 4827,
+    "at_ms": 260000,
+    "kind": "tamper",
+    "text": "t15 touched tests/test_login.py: 2 asserts gone",
+    "task": "t15",
+    "data": {
+     "task": "t15",
+     "tests": [
+      "tests/test_login.py"
+     ],
+     "asserts_removed": 2,
+     "check": false
+    }
+   },
+   {
+    "seq": 4828,
+    "at_ms": 245000,
+    "kind": "ask.open",
+    "text": "approval D: keep or undo the test change",
+    "task": "t15",
+    "data": {
+     "ask": "D",
+     "kind": "tamper",
+     "task": "t15",
+     "risk": "high"
+    }
+   },
+   {
+    "seq": 4830,
+    "at_ms": 240000,
+    "kind": "task.settled",
+    "text": "rate limit in limits.py: proved",
+    "task": "t14",
+    "data": {
+     "task": "t14",
+     "mark": "proved",
+     "check": "pytest -q",
+     "exit": 0
+    }
+   },
+   {
+    "seq": 4831,
+    "at_ms": 240000,
+    "kind": "task.settled",
+    "text": "/health route: held, then proved",
+    "task": "t16",
+    "data": {
+     "task": "t16",
+     "mark": "held_proved",
+     "holds": 1
+    }
+   },
+   {
+    "seq": 4833,
+    "at_ms": 240000,
+    "kind": "task.start",
+    "text": "tax receipts · claude · haiku · low",
+    "task": "t13",
+    "data": {
+     "task": "t13",
+     "doer": "claude",
+     "model": "haiku",
+     "effort": "low",
+     "place": "~/Documents/tax"
+    }
+   },
+   {
+    "seq": 4834,
+    "at_ms": 230000,
+    "kind": "ask.open",
+    "text": "approval B: read ~/Documents/tax",
+    "task": "t13",
+    "data": {
+     "ask": "B",
+     "verb": "read",
+     "target": "~/Documents/tax",
+     "risk": "low"
+    }
+   },
+   {
+    "seq": 4836,
+    "at_ms": 120000,
+    "kind": "task.start",
+    "text": "Lisbon flights · claude · sonnet · medium",
+    "task": "t11",
+    "data": {
+     "task": "t11",
+     "doer": "claude",
+     "model": "sonnet",
+     "effort": "medium",
+     "place": "browser · personal"
+    }
+   },
+   {
+    "seq": 4838,
+    "at_ms": 100000,
+    "kind": "browser",
+    "text": "personal · opened fares-a.example.com",
+    "task": "t11",
+    "data": {
+     "account": "personal",
+     "url": "https://fares-a.example.com/search",
+     "action": "open"
+    }
+   },
+   {
+    "seq": 4839,
+    "at_ms": 90000,
+    "kind": "browser",
+    "text": "personal · read table.results · 24 rows",
+    "task": "t11",
+    "data": {
+     "account": "personal",
+     "selector": "table.results",
+     "rows": 24
+    }
+   },
+   {
+    "seq": 4841,
+    "at_ms": 60000,
+    "kind": "gate.ask",
+    "text": "docker compose up -d db · ask · rule containers ask",
+    "task": "t12",
+    "data": {
+     "verb": "shell",
+     "class": "write",
+     "program": "docker",
+     "line": "docker compose up -d db",
+     "task": "t12",
+     "rule": "containers-ask",
+     "pins": {
+      "compose.yaml": "changed"
+     },
+     "waited_ms": 42000
+    }
+   },
+   {
+    "seq": 4842,
+    "at_ms": 42000,
+    "kind": "ask.open",
+    "text": "approval C: run docker compose up -d db",
+    "task": "t12",
+    "data": {
+     "ask": "C",
+     "verb": "run",
+     "target": "docker compose up -d db",
+     "risk": "high"
+    }
+   },
+   {
+    "seq": 4844,
+    "at_ms": 31000,
+    "kind": "term.run",
+    "text": "claude ran pytest -q tests/test_limits.py · exit 1 · 410ms",
+    "task": "t14",
+    "data": {
+     "by": "claude",
+     "line": "pytest -q tests/test_limits.py",
+     "exit": 1,
+     "ms": 410
+    }
+   },
+   {
+    "seq": 4846,
+    "at_ms": 20000,
+    "kind": "task.start",
+    "text": "review the diff · claude · opus · medium",
+    "task": "t20",
+    "data": {
+     "task": "t20",
+     "doer": "claude",
+     "model": "opus",
+     "effort": "medium",
+     "why": "review: another family than the writers"
+    }
+   },
+   {
+    "seq": 4847,
+    "at_ms": 16000,
+    "kind": "ask.open",
+    "text": "approval A: open a new site fares-c.example.com",
+    "task": "t11",
+    "data": {
+     "ask": "A",
+     "verb": "open",
+     "target": "fares-c.example.com",
+     "risk": "mid"
+    }
+   },
+   {
+    "seq": 4849,
+    "at_ms": 12000,
+    "kind": "run.stuck",
+    "text": "scrape plan prices: the same call 4×",
+    "task": "t21",
+    "data": {
+     "task": "t21",
+     "call": "browser.read table.plans",
+     "n": 4
+    }
+   },
+   {
+    "seq": 4850,
+    "at_ms": 3000,
+    "kind": "usage",
+    "text": "codex-1 5h window 81%",
+    "task": "",
+    "data": {
+     "account": "codex-1",
+     "window": "5h",
+     "pct": 81
+    }
+   },
+   {
+    "seq": 4851,
+    "at_ms": 1000,
+    "kind": "usage",
+    "text": "claude-1 5h window 42%",
+    "task": "",
+    "data": {
+     "account": "claude-1",
+     "window": "5h",
+     "pct": 42
+    }
+   }
+  ],
+  "view": {
+   "find": "docker",
+   "selected": 4844
+  }
+ },
+ "ui": {
+  "surface": "log"
+ },
+ "palette": {
+  "view": {
+   "ask": true
+  },
+  "asked": [
+   "what did the nightly build break?",
+   "which task spent the most today?",
+   "which task spent the most this week?"
+  ]
+ },
+ "chats": {
+  "list": [
+   {
+    "id": "c1",
+    "title": "Lisbon flights",
+    "state": "running",
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    }
+   },
+   {
+    "id": "c2",
+    "title": "rate-limit",
+    "state": "running",
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    }
+   },
+   {
+    "id": "c3",
+    "title": "tax receipts",
+    "state": "waiting",
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    }
+   },
+   {
+    "id": "c4",
+    "title": "notes",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    }
+   },
+   {
+    "id": "c5",
+    "title": "nightly build",
+    "state": "failed",
+    "place": {
+     "kind": "host",
+     "label": "build-host"
+    }
+   }
+  ]
+ }
+}

@@ -22,6 +22,7 @@ crates/*
 packs/*
 fixtures/*
 docs/*
+app/*
 # private: development notes, decision and bug logs, pilots, the deny list
 !docs/dev/*
 !fixtures/read-pilot/*

@@ -18,8 +18,9 @@ const CRATES: [&str; 18] = ["j4n-proto", "j4n-wire", "j4n-core", "j4n-connect", 
 /// The toolchain pin.
 const TOOLCHAIN: &str = "1.98.1";
 
-/// Cargo manifests outside `crates/` and the root: the runner's self-test fixture is a workspace of its own.
-const STANDALONE: [&str; 1] = ["fixtures/hermetic/Cargo.toml"];
+/// Cargo manifests outside `crates/` and the root: the runner's self-test fixture is a workspace of its own, and so is the
+/// desktop app (`app/`, its own pinned lock for gpui, built by `scripts/app-check` outside the gate).
+const STANDALONE: [&str; 2] = ["fixtures/hermetic/Cargo.toml", "app/Cargo.toml"];
 
 /// What a crate takes from `[workspace.package]`.
 const INHERITED: [&str; 4] = ["version", "edition", "rust-version", "publish"];
