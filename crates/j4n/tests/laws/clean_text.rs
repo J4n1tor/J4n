@@ -11,7 +11,8 @@ const MODEL_DIRS: [&str; 3] = ["personas", "skills", "prompts"];
 
 /// Keys whose strings reach a model, at any depth of a pack's TOML: a task's `goal` (a flow step),
 /// the `prompt`, `system` and `template` of a connector or a Brief section, the text of a `brief`, a
-/// `persona`, a seat's `personality` and `reports`, or a `skill`, `instruction`(s) and a Rule's `steer`. A compound key is bound when one of its words,
+/// `persona`, a seat's `personality` and `reports`, or a `skill`, `instruction`(s) and a claim's `steer`; and a rule's `text` by its verb
+/// (`MODEL_VERBS`). A compound key is bound when one of its words,
 /// split at `_` and `-`, is here: `system_prompt`, `prompt_template`, `user_prompt`. Not here, deliberately: a Rule's
 /// `notice` goes to the operator, not to the model, and so do `why`, `question` and `summary`, which cards and menus
 /// show (the soft-cap menu asks the operator about money). Strings under these keys in a table or an array count too,
@@ -31,6 +32,11 @@ const MODEL_BOUND_KEYS: [&str; 13] = [
     "system",
     "template",
 ];
+
+/// The verbs of a rule (`then`) whose `text` a model reads: the words a held or steered doer is told, the goal of the task a rule
+/// starts, and the condition a rule that asks puts to the judge. A rule that says a `notice` speaks to the operator, so its `text` is not
+/// scanned.
+const MODEL_VERBS: [&str; 4] = ["hold", "steer", "start", "ask"];
 
 /// Keys that name or label a thing for the operator rather than word it for the model. Strings under them are not
 /// scanned even inside a model-bound table or array: a `[[persona]]` holds an `id`, a `summary` and a `why` beside its
@@ -204,14 +210,16 @@ fn is_model_bound(key: &str) -> bool {
     key.split(['_', '-']).any(|word| MODEL_BOUND_KEYS.contains(&word))
 }
 
-/// The strings under a model-bound key of `table`, each with its key path (`flow[0].steps[1].goal`).
+/// The strings under a model-bound key of `table`, each with its key path (`flow[0].steps[1].goal`). A rule's `text` is bound when its
+/// verb hands it to a model (`MODEL_VERBS`).
 fn bound_strings<'a>(table: &'a toml::Table, prefix: &str, bound: bool, out: &mut Vec<(String, &'a str)>) {
+    let told = table.get("then").and_then(toml::Value::as_str).is_some_and(|v| MODEL_VERBS.contains(&v));
     for (key, value) in table {
         if bound && OPERATOR_KEYS.contains(&key.as_str()) {
             continue;
         }
         let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
-        collect(value, &path, bound || is_model_bound(key), out);
+        collect(value, &path, bound || is_model_bound(key) || (told && key == "text"), out);
     }
 }
 
@@ -551,6 +559,21 @@ fn a_steer_is_scanned_while_the_notice_beside_it_is_not() {
     assert_eq!(toml_violations("packs/x/rules.toml", text), Vec::<String>::new());
     let text = "[[rule]]\nthen = \"steer\"\nsteer = \"Keep going; the budget is used up.\"\nnotice = \"Steered.\"\n";
     assert_eq!(toml_violations("packs/x/rules.toml", text).len(), 1);
+}
+
+/// A rule's words are its `text`: a model reads them when the rule holds, steers, starts a task or asks the judge, and the operator when it
+/// says a notice.
+#[test]
+fn a_rules_text_is_scanned_by_its_verb() {
+    for verb in ["hold", "steer", "start", "ask"] {
+        let text = format!("[[rule]]\nid = \"r\"\nthen = \"{verb}\"\ntext = \"Carry on; the budget is nearly used up.\"\n");
+        let found = toml_violations("packs/x/rules/loop.toml", &text);
+        assert!(found.len() == 1 && found[0].contains("(rule[0].text)"), "{verb}: {found:?}");
+    }
+    let text = "[[rule]]\nid = \"r\"\nthen = \"notice\"\ntext = \"The budget is nearly used up.\"\n";
+    assert_eq!(toml_violations("packs/x/rules/loop.toml", text), Vec::<String>::new());
+    let inline = "rules = [{ id = \"r\", then = \"ask\", text = \"the spend is high\" }]\n";
+    assert_eq!(toml_violations("packs/x/phrases.toml", inline).len(), 1);
 }
 
 #[test]

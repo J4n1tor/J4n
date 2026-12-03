@@ -80,7 +80,7 @@ fn once(rules: &Rules, ev: &Ev) -> Vec<Act> {
 fn the_base_packs_rules_all_load() {
     let (r, problems) = Rules::load(&base_tables(""));
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(r.ids(), ["cool-on-limit", "followups", "followups-compact", "quiet", "rabbit", "soft-cap", "stuck"], "by id, as the Table lists them");
+    assert_eq!(r.ids(), ["claims", "cool-on-limit", "done-when", "followups", "monologue", "ping-pong", "quiet", "rabbit", "same-call", "same-error", "soft-cap", "stuck", "tamper"], "by id, as the Table lists them");
 }
 
 #[test]
@@ -185,7 +185,9 @@ fn a_rule_that_is_wrong_is_refused_and_says_where() {
         ("then = \"start\"\ntext = \"x\"\nfollow = true\nkeep = [\"n\"]", "`keep` is for `compact`"),
         ("then = \"notice\"\ntext = \"x\"\ncontrol = \"park\"", "`control` is for `control`"),
         ("then = \"notice\"\ntext = \"x\"\ncool_for = \"5m\"", "`cool_for` is for `cool`"),
-        ("then = \"control\"\ncontrol = \"park\"\ntext = \"x\"", "`text` is for `start`, `steer`, `notice` and `ask`"),
+        ("then = \"control\"\ncontrol = \"park\"\ntext = \"x\"", "`text` is for `start`, `steer`, `notice`, `hold` and `ask`"),
+        ("then = \"hold\"", "needs `text`"),
+        ("then = \"hold\"\ntext = \"x\"", "a hold answers a stop"),
         ("then = \"notice\"\ntext = \"x\"\nwhen = \"(\"", "when:"),
         ("then = \"notice\"\ntext = \"x\"\nwhen = \"nosuch.x\"", "`nosuch` is not a name here"),
         ("then = \"notice\"\ntext = \"{\"", "text: a `{` is never closed"),
@@ -208,6 +210,10 @@ fn a_rule_that_is_wrong_is_refused_and_says_where() {
     assert!(said.contains("max"), "the schema wants at least one: {said}");
     let said = refused("[[rule]]\nid = \"r\"\non = \"x\"\nthen = \"notice\"\ntext = \"x\"\nnonsense = 1\n");
     assert!(said.contains("nonsense"), "{said}");
+    // a hold answers a stop while it waits: never after a wait, and never with a doer's words bare; it may keep notes for a shrinking
+    assert!(refused(&rule_on("run.stop", "then = \"hold\"\ntext = \"x\"\nafter = \"5s\"")).contains("`after` is for a rule that does not answer a stop"));
+    assert!(refused(&rule_on("run.stop", "then = \"hold\"\ntext = \"you said {ev.data.last}\"")).contains("last"), "what the doer said last is its own words");
+    assert_eq!(rules(&rule_on("run.stop", "then = \"hold\"\ntext = \"x\"\nkeep = [\"n\"]")).len(), 1);
     // every fault is told, not only the first
     let said = refused(&rule("then = \"start\"\nafter = \"0s\"\ncooldown = \"0s\""));
     assert!(said.contains("needs `text`") && said.contains("`after`") && said.contains("`cooldown`"), "{said}");

@@ -1237,6 +1237,7 @@ impl Rows {
         let (open, total) = (d.get("open").and_then(Json::as_u64).unwrap_or(0), d.get("total").and_then(Json::as_u64).unwrap_or(0));
         let active = s(d, "active");
         let (icon, text) = match (open, active.is_empty()) {
+            (0, _) if total == 0 => ("todo-done", "list emptied".to_string()),
             (0, _) => ("todo-done", format!("{total} done")),
             (_, true) => ("todo", format!("{open} of {total} left")),
             _ => ("todo", format!("{open} of {total} left · {}", clip(active, LINE_MAX))),

@@ -476,6 +476,7 @@ impl Place for Worktree {
         }
         site.read_only = cx.spec.tune.mode == Mode::Read;
         site.also = git_dir.into_iter().collect();
+        site.base = Some(base.clone());
         let short = base.chars().take(8).collect::<String>();
         site.notes.push(format!("works in a copy of its own, cut from {short}"));
         if git_text(cx.root, &["status", "--porcelain", "--untracked-files=no"]).is_ok_and(|s| !s.is_empty()) {
@@ -553,6 +554,7 @@ impl Place for Worktree {
         let mut site = Site::new(cx.task, &lane.dir);
         site.read_only = cx.spec.tune.mode == Mode::Read;
         site.also = lane.git_dir.into_iter().collect();
+        site.base = Some(lane.base.clone());
         site.notes.push(format!("works in its copy of its own, cut from {}, as it was left", lane.base.chars().take(8).collect::<String>()));
         Ok(site)
     }

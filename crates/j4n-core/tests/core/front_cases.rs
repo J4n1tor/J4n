@@ -893,7 +893,7 @@ impl Doer for Probing {
         let there = cx.tmp.as_ref().is_some_and(|t| t.is_dir());
         self.0.lock().unwrap().push((cx.tmp.clone(), env, there));
         let out = cx.out.clone();
-        std::thread::spawn(move || out.send(j4n_core::doer::RunEv::End { answer: Some("ok".into()), todo_left: 0 }));
+        std::thread::spawn(move || out.send(j4n_core::doer::RunEv::End { answer: Some("ok".into()) }));
         Ok(Box::new(Idle))
     }
 }
@@ -947,7 +947,7 @@ impl Doer for Holding {
             while !go.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
-            out.send(j4n_core::doer::RunEv::End { answer: Some("ok".into()), todo_left: 0 })
+            out.send(j4n_core::doer::RunEv::End { answer: Some("ok".into()) })
         });
         Ok(Box::new(Idle))
     }

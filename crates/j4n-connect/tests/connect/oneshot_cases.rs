@@ -202,7 +202,7 @@ fn a_cli_never_seen_runs_by_its_manifest_alone_and_its_lines_become_the_chat() {
     assert_eq!(row.session.as_ref().map(|s| (s.doer.as_str(), s.id.as_str())), Some(("newagent", "ns-1")));
     assert_eq!(row.spent, 2000, "its cost, to the millionth of a dollar");
     let kinds: Vec<String> = b.log.read(0).filter(|e| e.task.as_deref() == Some("t1")).map(|e| e.kind).filter(|k| k.starts_with("run.")).collect();
-    assert_eq!(kinds, ["run.notice", "run.session", "run.message", "run.tool_call", "run.tool_result", "run.metrics", "run.health", "run.message"], "the last words settle when the program is over");
+    assert_eq!(kinds, ["run.notice", "run.session", "run.message", "run.tool_call", "run.tool_result", "run.metrics", "run.health", "run.message", "run.stop"], "the last words settle when the program is over, and its end is read as a stop");
     let messages: Vec<String> = b.events("run.message").iter().map(|e| e.data["text"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(messages, ["Looking around.", "The answer is 42 (no model, )."], "the words before a tool stay narration, in their place");
     let notices: Vec<String> = b.events("run.notice").iter().map(|e| e.data["text"].as_str().unwrap_or_default().to_string()).collect();
@@ -536,4 +536,42 @@ fn a_gated_agent_in_read_mode_is_not_asked_because_the_walls_hold_it() {
     let row = b.end(&id);
     assert_eq!(row.state, State::Done { ok: true }, "{row:?}");
     assert!(!b.log.read(0).any(|e| e.kind == "ask.answered"), "{}", b.dump());
+}
+
+// ---- the doer's own list is one count, whatever the program (OP1) ----
+
+/// The codex row of the connect pack, run on a script that prints `fixture` (its comment lines left out).
+fn codex(fixture: &str) -> Bench {
+    let lines: Vec<String> = crate::world::frames(&format!("../connectors/{fixture}"));
+    let body = format!("cat <<'EOF'\n{}\nEOF", lines.join("\n"));
+    let toml = include_str!("../../../../packs/connect/connectors/codex.toml").replace("program = \"codex\"", "program = \"{bin}/codex\"");
+    Bench::new(&[("codex", &body)], &toml)
+}
+
+#[test]
+fn codex_says_its_todo_list_as_the_doers_list_and_the_task_settles_with_what_it_left_open() {
+    let b = codex("codex-todo.jsonl");
+    let row = b.run("codex", "fix the parser");
+    done_with(&row, "Fixed the off-by-one; the test is still to write.");
+    let lists: Vec<(u64, u64, String)> = b.events("run.list").iter().map(|e| (e.data["open"].as_u64().unwrap(), e.data["total"].as_u64().unwrap(), e.data["active"].as_str().unwrap().to_string())).collect();
+    assert_eq!(lists, [(3, 3, String::new()), (2, 3, String::new()), (1, 3, String::new())], "started, updated, completed; the update said twice is said once: {}", b.dump());
+    assert_eq!(row.todo_left, 1, "the open count is the last list's");
+    let settled = &b.events("task.settled")[0].data;
+    assert_eq!((settled["todo_left"].as_u64(), settled["list"].as_str()), (Some(1), Some("said")), "{settled}");
+    let h = &b.events("run.health")[0].data;
+    assert_eq!((h["read"].as_u64(), h["unread"].as_u64()), (Some(10), Some(1)), "every todo_list line is read; only `turn.started` is not: {h}");
+}
+
+#[test]
+fn a_codex_run_with_no_list_settles_at_none_and_a_program_that_cannot_say_one_at_not_seen() {
+    let b = codex("codex-exec.jsonl");
+    done_with(&b.run("codex", "update the lib"), "Done: updated src/lib.rs.");
+    let settled = &b.events("task.settled")[0].data;
+    assert_eq!((settled["todo_left"].as_u64(), settled["list"].as_str()), (Some(0), Some("none")), "it can say a list and said none: {settled}");
+    assert!(b.events("run.list").is_empty());
+    // a text program has no list to say: its 0 is no plan seen, not nothing left
+    let t = Bench::new(&[("say", "echo hello")], TEXT);
+    done_with(&t.run("say", "x"), "hello");
+    let settled = &t.events("task.settled")[0].data;
+    assert_eq!((settled["todo_left"].as_u64(), settled["list"].as_str()), (Some(0), Some("not seen")), "{settled}");
 }

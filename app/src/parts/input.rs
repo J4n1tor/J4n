@@ -36,6 +36,8 @@ pub struct TextField {
     /// How far the line is shifted left so the caret stays in view in a short field.
     scroll_x: Pixels,
     selecting: bool,
+    /// When a key last reached the field: the caret stays solid while typing.
+    last_key_ms: u64,
 }
 
 impl EventEmitter<Submit> for TextField {}
@@ -60,6 +62,7 @@ impl TextField {
             last_bounds: None,
             scroll_x: px(0.0),
             selecting: false,
+            last_key_ms: 0,
         }
     }
 
@@ -121,6 +124,7 @@ impl TextField {
     }
 
     fn key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<TextField>) {
+        self.last_key_ms = crate::now_ms();
         let k = &ev.keystroke;
         let m = k.modifiers;
         let at = self.caret();
@@ -157,7 +161,8 @@ impl TextField {
             }
             (false, false, "home") => go(self, 0),
             (false, false, "end") => go(self, self.text.len()),
-            (true, false, "a") => {
+            // Shift left out: Ctrl+Shift+A is the window's (Waiting on you).
+            (true, false, "a") if !shift => {
                 self.move_to(0);
                 self.select_to(self.text.len());
             }
@@ -256,6 +261,7 @@ impl EntityInputHandler for TextField {
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, new: &str, _: &mut Window, cx: &mut Context<Self>) {
         let range = range.map(|r| self.range_from_utf16(&r));
         self.put(range, new);
+        self.last_key_ms = crate::now_ms();
         cx.notify();
     }
 
@@ -409,7 +415,11 @@ impl Element for Line {
             window.paint_quad(selection);
         }
         let _ = p.line.paint(point(bounds.left() - p.shift, bounds.top()), window.line_height(), window, cx);
+        // The caret blinks in the focused field of the active window only, and is solid while typing.
+        let last_key = self.field.read(cx).last_key_ms;
         if focus.is_focused(window)
+            && window.is_window_active()
+            && super::caret_shown(cx.theme(), last_key, crate::now_ms())
             && let Some(caret) = p.caret.take()
         {
             window.paint_quad(caret);

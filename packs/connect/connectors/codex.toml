@@ -42,6 +42,8 @@ events = [
   { when = "/type == 'item.completed' and /item/type == 'command_execution'", emit = "shell", cmd = "/item/command", out = "/item/aggregated_output", exit = "/item/exit_code" },
   { when = "/type == 'item.completed' and /item/type == 'file_change'", emit = "changed", text = "/item/changes/0/path" },
   { when = "/type == 'item.completed' and /item/type == 'agent_message'", emit = "text", text = "/item/text" },
+  # its own to-do list, whole, each time it is started, updated or completed: `{text, completed}` entries; the one source of what is left
+  { when = "/item/type == 'todo_list'", emit = "list", text = "/item/items" },
   { when = "/type == 'turn.failed'", emit = "error", text = "/error/message" },
   { when = "/type == 'error'", emit = "notice", text = "/message" },
 ]

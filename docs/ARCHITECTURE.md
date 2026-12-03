@@ -94,9 +94,17 @@ a socket.
    streams events: text, tool calls, shell output with its exit code, cost, an end.
 4. **Gate.** Every effect the doer asks for (a write, a shell line, a network call) is checked once (§6). An `ask` verdict
    makes the task wait on an approval.
-5. **Settle.** When the doer ends, the task settles. Rules react to `task.settled`; the base pack's `lane-check` starts
+5. **Stop.** When the doer would end its turn, the loop reads its stop: claude's Stop hook and J4n's own model doer wait
+   for its word; for a doer with no stop of its own the end is read as one. `run.stop` says, by code, what is open on the
+   doer's list, what its last words claim with nothing in its own lines to show for it (the `claim` rows), whether its
+   done-when is shown, and what its work changed of the tests, the check and the CI (`tamper.rs`, git against where the
+   task began). A rule's `hold` keeps the turn going, told why (`run.held`); at a doer with no stop it is a follow-up turn
+   in its session. Past `stop.holds`, or with no rule holding, the stop is let go (`run.released`) and the task settles
+   marked `unproven` or `tampered`. The mark is the loop's record; the rule only sends the work back.
+6. **Settle.** When the doer ends, the task settles. Rules react to `task.settled`; the base pack's `lane-check` starts
    the project's check (`packs/base/rules/check.toml`) when files changed, `check.mode` is `auto` and `check.after` is on; a
-   flow that has a check step of its own is checked there instead. The command is the first check row whose files exist in
+   flow that has a check step of its own is checked there instead. A check line the task already ran with exit 0 after
+   its last change (`task.settled.green`) is not run again. The command is the first check row whose files exist in
    the project: a row of the operator's for this project (`0-project`) sorts before `packs/base/checks/detect.toml`. The
    doer `check` reads `check.mode` at each start (`deploy` and `off` end every check at once, not run), reads its rows again
    when a file of the operator's check folders changed, and says the command before it runs it. The guess of the project's
@@ -108,7 +116,7 @@ a socket.
    The first line the operator types in a session also carries the J4n help card as the Brief section `j4n`, the last and
    the first cut (`front/catalogue.rs`): the words of the commands of the packs that are on, built from the Screen on each
    call, with no doc and no setting's value, behind `brief.help`, in the Brief or the `brief.cli` text after the goal and never with the notes of a doer given neither. No word of the line selects it; the doer decides.
-6. **Fold.** Views, cost and the screen are folds over the events the task wrote.
+7. **Fold.** Views, cost and the screen are folds over the events the task wrote.
 
 ## 6. Asks, approvals and grants
 
@@ -147,6 +155,7 @@ has a `kind` and, when it belongs to one, a task id. The kinds a reader needs mo
 |---|---|
 | `task.queued`, `task.started`, `task.waiting`, `task.resumed`, `task.settled` | the task loop moves |
 | `run.tool_call`, `run.shell`, `run.message` | a doer acts or speaks |
+| `run.stop`, `run.held`, `run.released` | a doer stops, a rule holds it there, the loop lets it go (and why) |
 | `gate.verdict` | the gate judges an effect |
 | `ask.step`, `ask.answered` | an answerer in a chain is tried, and the ask is answered |
 | `ask.late` | a call that outlived its ask's deadline ends, and what it said is kept for the record only |
@@ -166,5 +175,6 @@ process group, and every network client is built by one builder that honours the
 
 The rules the code keeps are in [CHARTER.md](CHARTER.md), and each has a test in `crates/j4n/tests/laws`. The ones that shape
 the layout: the eight parts and a size ratchet, one loop, one Log with one writer, one gate, one ask, one way to connect, a
-screen that draws only what it is sent, no domain in the core, and one network builder. [TESTING.md](TESTING.md) says how
+screen that draws only what it is sent, no domain in the core, and one network builder. A task is judged by its Log, not
+its words (proof before claims). [TESTING.md](TESTING.md) says how
 they run.

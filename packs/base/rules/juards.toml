@@ -31,3 +31,41 @@ then = "notice"
 text = "Nothing has been heard from this task for 5 minutes."
 after = "5m"
 limit = { per = "task", max = 3 }
+
+# Stuck v2: a call made again and again, a failure that says the same each time, two calls in turn, and talk with no act. Each says the
+# pattern in counts, never in the doer's words, once per task, as a steer.
+[[rule]]
+id = "same-call"
+doc = "A task that made the same tool call, with the same input, three times in a row is told so: it will get the same answer."
+on = "run.tool_call"
+when = "task and fold.calls3[task] >= 3 and fold.kinds3[task] == 1"
+then = "steer"
+text = "You made the same tool call three times in a row, with the same input each time. It gives the same result. Say what you expected from it, then try something else."
+limit = { per = "task", max = 1 }
+
+[[rule]]
+id = "same-error"
+doc = "A task whose last three failed commands failed with the same words is told so: the change between them did not reach the failure."
+on = "run.shell"
+when = "task and ev.data.exit != 0 and fold.errors3[task] >= 3 and fold.error_texts3[task] == 1"
+then = "steer"
+text = "Your last three failed commands failed with the same output. What you changed between them did not reach the cause. Read the error again, say what it points to, then change that."
+limit = { per = "task", max = 1 }
+
+[[rule]]
+id = "ping-pong"
+doc = "A task whose last six tool calls were only two calls, made in turn, is told so: it is going back and forth."
+on = "run.tool_call"
+when = "task and fold.calls6[task] >= 6 and fold.kinds6[task] == 2 and fold.kinds3[task] == 2"
+then = "steer"
+text = "Your last six calls went back and forth between the same two calls. Stop and say what each one shows, then take a step that is neither."
+limit = { per = "task", max = 1 }
+
+[[rule]]
+id = "monologue"
+doc = "A task that has said six things in a row without a tool call or a command is asked to act or to end its turn."
+on = "run.message"
+when = "task and fold.monologue[task] >= 6"
+then = "steer"
+text = "You have written {fold.monologue[task]} messages in a row without running, reading or changing anything. Do the next step, or end your turn with what you have."
+limit = { per = "task", max = 1 }

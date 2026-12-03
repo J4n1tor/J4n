@@ -17,6 +17,8 @@ pub enum Do {
     /// Begin a task, or carry on the task of the event (`follow`), optionally having its session shrunk first.
     Start { text: String, follow: bool, doer: Option<String>, place: Option<String>, detached: bool, compact: bool, keep: Vec<String> },
     Steer(String),
+    /// Keep the task of a `run.stop` working, told why; `keep` is what a session shrunk first keeps (the settle's follow-up only).
+    Hold { text: String, keep: Vec<String> },
     Notice(String),
     /// An incident matched (kind `incident`): the alert the screen shows and the Log keeps (`guard.alert`).
     Alert { incident: String, like: String, class: String, done: String, source: String, text: String },
@@ -313,6 +315,10 @@ impl Rules {
                 Ok(Do::Start { text: nonempty(words(&rule.text))?, follow: rule.follow, doer: rule.doer.clone(), place: rule.place.clone(), detached: rule.detached, compact: rule.compact, keep })
             }
             Then::Steer => nonempty(words(&rule.text)).map(Do::Steer),
+            Then::Hold => {
+                let keep = rule.keep.iter().map(|k| clean(&k.render(env), NOTE_CHARS)).filter(|k| !k.is_empty()).collect();
+                Ok(Do::Hold { text: nonempty(words(&rule.text))?, keep })
+            }
             Then::Notice => nonempty(words(&rule.text)).map(|text| match &rule.alert {
                 Some(a) => Do::Alert { incident: a.incident.clone(), like: a.like.clone(), class: a.class.clone(), done: a.done.clone(), source: a.source.clone(), text },
                 None => Do::Notice(text),

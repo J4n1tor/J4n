@@ -163,7 +163,7 @@ impl Book {
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(RunEv::Text(t)) => streamed.push_str(&t),
                 Ok(RunEv::Message { text, .. }) => streamed = text,
-                Ok(RunEv::End { answer, .. }) => return Ok(answer.unwrap_or(streamed)),
+                Ok(RunEv::End { answer }) => return Ok(answer.unwrap_or(streamed)),
                 Ok(RunEv::Error(why)) => return Err(why),
                 Ok(RunEv::Ask(spec)) => {
                     let _ = run.ctl(RunCtl::Answer { local: spec.local, answer: j4n_core::ask::Answer::No });

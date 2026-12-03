@@ -72,7 +72,10 @@ fn compact_at_a_boundary_shrinks_now_and_says_before_and_after() {
     let done = &f.rig.of_kind("task.compacted")[0].data;
     assert_eq!((done["ok"].clone(), done["held"].clone(), done["held_after"].clone(), done["cut"].clone()), (json!(true), json!(108_000), json!(31_000), json!(77_000)), "{done}");
     // the task's ctx reads it: the session holds the smaller size, and what it was
-    let settled: Value = f.rig.of_kind("task.settled").last().unwrap().data["ctx"].clone();
+    let all = f.rig.of_kind("task.settled").last().unwrap().data.clone();
+    // a shrinking turn says no list: its 0 left is no list seen
+    assert_eq!((all["todo_left"].clone(), all["list"].clone()), (json!(0), json!("not seen")), "{all}");
+    let settled: Value = all["ctx"].clone();
     assert_eq!((settled["in"].clone(), settled["before"].clone(), settled["cut"].clone(), settled["floor"].clone()), (json!(31_000), json!(108_000), json!(77_000), json!(108_000)), "{settled}");
     // /context: the size now, and the line that says before and after
     let view = context(&f);

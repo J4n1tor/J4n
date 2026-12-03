@@ -63,6 +63,13 @@ pub struct Served {
     pub ms: u64,
 }
 
+/// A short hash of a tool call's name and whole input: what makes two calls the same call (`run.tool_call.hash`).
+pub fn call_hash(name: &str, input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let sum = Sha256::new().chain_update(name.as_bytes()).chain_update([0u8]).chain_update(input.as_bytes()).finalize();
+    sum.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
 /// Whether `served` is another model than the one `asked` for. Names are compared by their words: every word of three letters or more of
 /// the asked name (after the last `/`, so a gateway's vendor prefix does not count) must be one of the served name's, whatever order the
 /// versions come in, so `haiku` is `claude-haiku-5-5` and `anthropic/claude-haiku-4.5` is `claude-4.5-haiku-20251001`, and `haiku` is not
@@ -82,8 +89,10 @@ pub enum RunEv {
     Text(String),
     Reasoning(String),
     Message { role: Role, text: String },
-    /// A tool call (`end` false) or its result (`end` true).
-    Tool { name: String, detail: String, end: bool },
+    /// A tool call (`end` false) or its result (`end` true). `hash` is a short hash of the call's whole input ([`call_hash`]), so two calls
+    /// are the same call only when everything they were given is (the rows of a stuck task count them); empty on a result, and where the
+    /// doer is not given the input, when the loop hashes the name and the detail instead.
+    Tool { name: String, detail: String, end: bool, hash: String },
     /// A tool call that has begun and is still being written (live only): `id` names the call among the message's, `target` is
     /// what it is about once that has parsed, `bytes` how much of its arguments there is. Each one replaces the one before; the
     /// `Tool` that follows replaces the last.
@@ -121,14 +130,25 @@ pub enum RunEv {
     /// How full the context window is, from 0 to 1, as of the last call the doer made.
     Window(f64),
     /// The doer's own to-do list changed: how many items are open, how many there are, and the words of the one in progress
-    /// (empty when none is). The chat keeps one row for it and says it again in place.
+    /// (empty when none is). The chat keeps one row for it and says it again in place. It is the one source of the open count: the
+    /// engine settles a task with the `open` of the last one its run said (`task.settled.todo_left`), so a doer says its list once
+    /// in each run that has one, and the list as it ends the run (a list emptied is said, as 0 of 0).
     List { open: u32, total: u32, active: String },
     /// The run could not do what it is for, and says why: a check that found no tests to run, or no program to run them with. The task still
     /// ends well, and `task.settled` carries it as `not_run`, so that nothing reads the end as proof.
     NotRun(String),
-    /// The run is over. `answer` is the report that settled last; text streamed before a tool call is narration.
-    End { answer: Option<String>, todo_left: u32 },
+    /// The doer is about to end its turn and waits for the loop's word (only a doer with [`Caps::stop`]): `last` is what it said last.
+    /// The loop answers [`RunCtl::Hold`], which keeps it working in the same turn with the reason, or [`RunCtl::Release`]; a doer that
+    /// hears nothing in the run's `stop` wait lets the turn end, and refuses a word that comes after.
+    Stop { last: String },
+    /// The run is over. `answer` is the report that settled last; text streamed before a tool call is narration. What is left to do
+    /// is the last [`RunEv::List`], not a count of its own.
+    End { answer: Option<String> },
 }
+
+/// The words a run refuses a [`RunCtl::Hold`] or [`RunCtl::Release`] with when its stop no longer waits (its wait ran out, or its turn
+/// ended by itself): the loop reads them as the deadline. Any other refusal is said as itself.
+pub const LET_GO: &str = "its stop was let go: nothing waits for a word";
 
 /// What the loop can tell a live run.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +162,10 @@ pub enum RunCtl {
     Abort,
     /// Stop and take the process group down.
     Kill,
+    /// The answer to a [`RunEv::Stop`]: do not end the turn; carry on, told why. An error when the stop is no longer waiting.
+    Hold(String),
+    /// The answer to a [`RunEv::Stop`]: the turn may end.
+    Release,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -170,6 +194,14 @@ pub struct Caps {
     /// It has no wall of its own that J4n can trust, and is put behind the box when there is one: a task in `here` runs in `box`, one in
     /// `worktree` in `worktree-box`. Where no box is described it runs as it was.
     pub walled: bool,
+    /// It says its own to-do list as [`RunEv::List`]. Without it a task settles with `list: "not seen"`: a 0 left that says nothing.
+    pub plan: bool,
+    /// Its turn ends at a stop the loop answers ([`RunEv::Stop`]): a `hold` keeps it working in the same turn. Without it the rules that
+    /// hold are read when the task settles, where a hold is a follow-up turn in the session (or a mark where there is none).
+    pub stop: bool,
+    /// Its shell keeps its folder from line to line (claude's Bash): a `cd` stays for the lines after it, and what it proves is said from
+    /// where it ran. Without it each line starts in the task's folder.
+    pub keeps_folder: bool,
 }
 
 pub(crate) enum Signal {
@@ -240,6 +272,11 @@ pub struct StartCx {
     pub out: Emit,
     /// The temporary folder the task has of its own, which its programs are given as `TMPDIR`; none behind the box, whose `/tmp` is its own.
     pub tmp: Option<std::path::PathBuf>,
+    /// How long a doer with [`Caps::stop`] waits for the loop's word at a stop (the setting `stop.wait`); None: the run has no stop to
+    /// answer (a run a doer starts for its own purposes), so its turns end as they would.
+    pub stop: Option<std::time::Duration>,
+    /// How long a program that was sent its first words may stay mute before the run fails (the setting `doer.start_wait`).
+    pub start_wait: std::time::Duration,
     pub(crate) wrap: Arc<dyn Fn(Launch) -> Launch + Send + Sync>,
 }
 
@@ -249,7 +286,7 @@ impl StartCx {
     pub fn nested(&self, goal: &str, out: Emit) -> StartCx {
         let mut spec = self.spec.clone();
         spec.goal = goal.to_string();
-        StartCx { task: self.task.clone(), spec, site: self.site.clone(), resume: None, text: None, compacting: false, out, tmp: self.tmp.clone(), wrap: self.wrap.clone() }
+        StartCx { task: self.task.clone(), spec, site: self.site.clone(), resume: None, text: None, compacting: false, out, tmp: self.tmp.clone(), stop: None, start_wait: self.start_wait, wrap: self.wrap.clone() }
     }
 
     /// A launch as the place wants it: confined, in its folder.

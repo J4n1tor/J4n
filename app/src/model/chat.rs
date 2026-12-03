@@ -10,6 +10,9 @@ use std::collections::HashMap;
 #[serde(default)]
 pub struct ChatsModel {
     pub list: Vec<Chat>,
+    /// The doers in the order first seen: each keeps its agent colour (slots 1–6) for the run.
+    #[serde(skip)]
+    pub doers: Vec<String>,
 }
 
 /// One chat: a tab, and the turns in it.
@@ -25,6 +28,8 @@ pub struct Chat {
     pub place: Place,
     pub touched_ms: u64,
     pub turns: Vec<Turn>,
+    /// How many turns before the first one held J4n left out (the chat rows' `from`): Home past the first asks for them.
+    pub older: u64,
     /// What runs now, under the last turn (`sunken`, `running` text), or the failure that ended it.
     pub live: Option<Live>,
     /// New, §Data "Held strip": `held {n, max, reason, since_ms}` (OP2). Shown in the live strip, never in Waiting on you.
@@ -62,6 +67,8 @@ pub struct Turn {
     pub state: RunState,
     /// The answer: prose paragraphs and tables.
     pub blocks: Vec<Block>,
+    /// When its words last changed: a running turn whose words came within [`STREAMING_MS`] draws them as arriving.
+    pub changed_ms: u64,
     /// The steps folded into chips: `▸ 9 steps`, `2 sites read`, `flights.csv in scratch`.
     pub chips: Vec<String>,
     /// The folded steps, one line each, shown when the `▸ n steps` chip is opened.
@@ -204,12 +211,58 @@ pub fn from_chats_rows(store: &mut Store) {
     store.ui.split_tab = index(store, &second).unwrap_or(store.ui.split_tab).min(count.saturating_sub(1));
 }
 
-/// The `chat` topic of one thread: turn › lane › step rows (4b-5 `data.kind`), folded into that chat's turns.
+/// A turn's words count as arriving this long after they last changed.
+pub const STREAMING_MS: u64 = 2_000;
+/// The doer of the project check: a turn is named by the doer that answered, not by the check after it.
+const CHECK: &str = "check";
+
+/// The `chat` topic of one thread: turn › lane › step rows (4b-5 `data.kind`), folded into that chat's turns. A lane's words
+/// may come in flashes (a put of the same row as it grows): a turn whose words changed is marked when.
 pub fn from_chat_rows(store: &mut Store, thread: &str) {
     let rows = store.wire.chat.get(thread).map(|k| k.rows.clone()).unwrap_or_default();
+    let now = crate::now_ms();
     let chat = store.chats.by_id_mut(thread);
-    chat.turns = fold(&rows);
+    let mut turns = fold(&rows);
+    for turn in &mut turns {
+        let words = words_of(turn);
+        turn.changed_ms = match chat.turns.iter().find(|t| t.key == turn.key) {
+            Some(old) if words_of(old) == words => old.changed_ms,
+            Some(_) => now,
+            None if !words.is_empty() && turn.state == RunState::Running => now,
+            None => 0,
+        };
+    }
+    chat.turns = turns;
     chat.state = chat.turns.last().map(|t| t.state).unwrap_or_default();
+    join(store);
+}
+
+fn words_of(turn: &Turn) -> String {
+    turn.blocks.iter().filter_map(|b| if let Block::Text { text } = b { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("\n")
+}
+
+/// What a turn takes from other topics: its time from its task's start and end (`tasks`), and its agent's colour, one slot
+/// per doer in the order first seen. Run again when either side changes.
+pub fn join(store: &mut Store) {
+    let tasks = &store.tasks.list;
+    let doers = &mut store.chats.doers;
+    for turn in store.chats.list.iter_mut().flat_map(|c| c.turns.iter_mut()) {
+        if let Some(task) = tasks.iter().find(|t| !turn.task.is_empty() && t.id == turn.task) {
+            if turn.at_ms == 0 {
+                turn.at_ms = task.started_ms;
+            }
+            if task.ended_ms > 0 && task.started_ms > 0 {
+                turn.took_ms = task.ended_ms.saturating_sub(task.started_ms);
+            }
+        }
+        if turn.by.slot == 0 && !turn.by.agent.is_empty() {
+            let at = doers.iter().position(|d| *d == turn.by.agent).unwrap_or_else(|| {
+                doers.push(turn.by.agent.clone());
+                doers.len() - 1
+            });
+            turn.by.slot = (at % 6) as u8 + 1;
+        }
+    }
 }
 
 fn kind(row: &Row) -> &str {
@@ -249,11 +302,16 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         let turn = &mut turns[at];
         match kind(row) {
             "lane" => {
-                // New, §Data "Chat turn": `effort` and `place` on the lane; the core sends doer, model, state and cost.
-                turn.by = ModelLabel { agent: word(row, "doer").to_string(), slot: 1, model: word(row, "model").to_string(), effort: String::new() };
-                turn.task = word(row, "task").to_string();
+                // New, §Data "Chat turn": `effort` and `place` on the lane; the core sends doer, model, state and cost. The
+                // turn is named by its first lane that is not the check; its state is its latest lane's; its cost all of
+                // theirs. The colour slot is given by `join`.
+                let doer = word(row, "doer");
+                if turn.by.agent.is_empty() || (turn.by.agent == CHECK && doer != CHECK) {
+                    turn.by = ModelLabel { agent: doer.to_string(), slot: 0, model: word(row, "model").to_string(), effort: String::new() };
+                    turn.task = word(row, "task").to_string();
+                }
                 turn.state = RunState::of_word(word(row, "state"));
-                turn.usd_micros = num(row, "usd_micros");
+                turn.usd_micros += num(row, "usd_micros");
             }
             "step" | "message" | "note" => {
                 let text = Keyed::first_cell(row);
@@ -337,6 +395,53 @@ mod tests {
             row(serde_json::json!({"key": "s109", "cells": [{"text": "opening accounts"}], "parent": "s108", "by": "core", "data": {"kind": "note"}})),
         ]);
         assert_eq!((own[0].by.agent.as_str(), own[0].chips.clone()), ("J4n", vec!["▸ 1 step".to_string()]));
+    }
+
+    /// A lane's words come as puts of the same row as it grows: the turn is marked as changing when its words change, and
+    /// keeps that moment when a put brings the same words again.
+    #[test]
+    fn a_growing_reply_marks_its_turn_as_changing() {
+        let mut store = Store::default();
+        let put = |words: &str| {
+            vec![
+                row(serde_json::json!({"key": "t", "cells": [{"text": "plan the trip"}], "data": {"kind": "turn"}})),
+                row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "test", "state": "working"}})),
+                row(serde_json::json!({"key": "w", "cells": [{"text": words}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            ]
+        };
+        store.wire.chat.entry("main".into()).or_default().rows = put("Day one");
+        from_chat_rows(&mut store, "main");
+        let first = store.chats.by_id_mut("main").turns[0].changed_ms;
+        assert!(first > 0, "a running turn with words is arriving");
+        store.chats.by_id_mut("main").turns[0].changed_ms = 1;
+        store.wire.chat.get_mut("main").expect("rows").rows = put("Day one");
+        from_chat_rows(&mut store, "main");
+        assert_eq!(store.chats.by_id_mut("main").turns[0].changed_ms, 1, "the same words: not changed");
+        store.wire.chat.get_mut("main").expect("rows").rows = put("Day one, then the coast");
+        from_chat_rows(&mut store, "main");
+        assert!(store.chats.by_id_mut("main").turns[0].changed_ms > 1, "more words: changed now");
+    }
+
+    /// A turn with a doer's lane and the check's lane is the doer's, whichever came first; its cost is both lanes'; it takes
+    /// its time from its task, and each doer keeps one colour in the order first seen.
+    #[test]
+    fn a_two_lane_turn_is_named_by_its_doer_and_timed_by_its_task() {
+        let mut store = Store::default();
+        store.wire.chat.entry("main".into()).or_default().rows = vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "fix the test"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "c", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "k1", "doer": "check", "state": "done", "usd_micros": 10}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "claude", "model": "sonnet", "state": "done", "usd_micros": 200}})),
+            row(serde_json::json!({"key": "u", "cells": [{"text": "and the next"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "l2", "cells": [], "parent": "u", "data": {"kind": "lane", "task": "t2", "doer": "codex", "state": "done"}})),
+        ];
+        store.wire.tasks.rows = vec![row(serde_json::json!({"key": "t1", "cells": [], "data": {"id": "t1", "state": "done", "started_ms": 1000, "ended_ms": 4000}}))];
+        from_chat_rows(&mut store, "main");
+        crate::model::tasks::from_task_rows(&mut store);
+        let turns = &store.chats.by_id_mut("main").turns;
+        let t = &turns[0];
+        assert_eq!((t.by.agent.as_str(), t.task.as_str(), t.usd_micros), ("claude", "t1", 210));
+        assert_eq!((t.at_ms, t.took_ms), (1000, 3000));
+        assert_eq!((t.by.slot, turns[1].by.slot), (1, 2), "first seen, first colour");
     }
 
     fn chats_row(id: &str) -> Row {

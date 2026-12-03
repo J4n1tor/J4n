@@ -1,0 +1,12 @@
+# synthetic, in the shape of codex 0.172.0 `codex exec --json`: its own to-do list is a `todo_list` item ({text, completed} entries), said whole when it is started, updated and completed; the types `todo_list` and `item.updated` are read from the 0.172.0 binary's strings. Two of three are done when the turn ends; one update repeats the list unchanged.
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-0000000000c2"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"todo_list","items":[{"text":"read the parser","completed":false},{"text":"fix the off-by-one","completed":false},{"text":"add a test","completed":false}]}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'cat src/parse.rs'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'cat src/parse.rs'","aggregated_output":"fn parse() {}\n","exit_code":0,"status":"completed"}}
+{"type":"item.updated","item":{"id":"item_0","type":"todo_list","items":[{"text":"read the parser","completed":true},{"text":"fix the off-by-one","completed":false},{"text":"add a test","completed":false}]}}
+{"type":"item.updated","item":{"id":"item_0","type":"todo_list","items":[{"text":"read the parser","completed":true},{"text":"fix the off-by-one","completed":false},{"text":"add a test","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"src/parse.rs","kind":"update"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_0","type":"todo_list","items":[{"text":"read the parser","completed":true},{"text":"fix the off-by-one","completed":true},{"text":"add a test","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Fixed the off-by-one; the test is still to write."}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":0,"output_tokens":40}}

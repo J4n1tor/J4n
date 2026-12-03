@@ -39,15 +39,21 @@ Each law has a test; a law without a check is a wish. The tests are in `crates/j
     an account's proxy replaces it for that account's calls and children.
 14. **Clean agent text.** No budget words and no negative capability claims in any model-bound template.
     *Test*: a source law over templates in packs.
+16. **Proof before claims.** A task is judged by its Log, not its words: an empty reply is not an answer; a task with no
+    answer and no sign of work is a failure; every shell effect's exit code reaches the model and the screen; a state
+    claim ("saved", "N items", "tests pass") with no matching event is sent back once and then marked. Claims are the
+    `claim` rows, read by code at each stop from what the doer said last, and held against what its own lines show since
+    its last change.
+    *Test*: the offline scenarios for empty answers and for claims without events: `crates/j4n/tests/laws/run_cases.rs`
+    (`law_16_…`, through the binary with a recorded claude) and `crates/j4n-core/tests/core/proof_cases.rs`; the exit
+    code to the model in `crates/j4n-connect/tests/connect/tools_cases.rs` (`a_command_comes_back_with_its_real_exit_code_…`),
+    into the Log in `frames_cases.rs` and `claude_cases.rs` (`…_real_exit_code_…`), and to the screen in
+    `crates/j4n-core/tests/core/front_parts.rs` (`a_shell_line_shows_the_command_the_end_of_its_output_and_a_bad_exit`).
 
 ## Proposed laws (not yet adopted)
 
-These two are practice today but are not yet held by a law of their own.
+This one is practice today but is not yet held by a law of its own.
 
 15. **Outcome before structure.** A change to what runs for a line lands only with its offline scenario numbers and the
     turn-path budget; a pack's rule or ask point stays on every line's path only while measurements show it helps.
     *Test*: the turn-path ratchet and the offline scenarios run in `scripts/check.sh`.
-16. **Proof before claims.** A task is judged by its Log, not its words: an empty reply is not an answer; a task with no
-    answer and no sign of work is a failure; every shell effect's exit code reaches the model and the screen; a state
-    claim ("saved", "N items", "tests pass") with no matching event is sent back once and then marked.
-    *Test*: the offline scenarios for empty answers and for claims without events.

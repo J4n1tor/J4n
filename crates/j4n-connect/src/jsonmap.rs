@@ -21,6 +21,9 @@ enum Emit {
     Error,
     Notice,
     Changed,
+    /// The doer's own to-do list, whole: `text` is the list, each entry a map with its words (`text` or `content`) and whether it is done
+    /// (`completed: true`, or `status` `completed`; `status` `in_progress` is the one at work).
+    List,
     /// A tool that came back with an error: the run is failed if it is the last tool, whatever else is said after it.
     ToolError,
 }
@@ -37,6 +40,7 @@ impl Emit {
             "error" => Emit::Error,
             "notice" => Emit::Notice,
             "changed" => Emit::Changed,
+            "list" => Emit::List,
             "tool_error" => Emit::ToolError,
             _ => return None,
         })
@@ -164,6 +168,11 @@ impl Mapper {
         self.end.is_some()
     }
 
+    /// The map has a row that says the doer's own list.
+    pub fn lists(&self) -> bool {
+        self.rows.iter().any(|r| r.emit == Emit::List)
+    }
+
     /// The line of `stderr` that says the program refused a tool, if one does.
     pub fn rejection(&self, stderr: &str) -> Option<String> {
         stderr.lines().find(|l| {
@@ -193,7 +202,7 @@ impl Mapper {
                     let name = text(&row.name);
                     let detail = text(&row.detail);
                     let detail = if row.emit == Emit::ToolEnd && self.refusal(&detail) { crate::permit::refusal(&format!("the `{name}` tool")) } else { detail };
-                    Some(RunEv::Tool { name: if name.is_empty() { "tool".into() } else { name }, detail, end: row.emit == Emit::ToolEnd })
+                    Some(RunEv::Tool { name: if name.is_empty() { "tool".into() } else { name }, detail, end: row.emit == Emit::ToolEnd, hash: String::new() })
                 }
                 Emit::Shell => {
                     let exit = match get(&row.exit) {
@@ -217,6 +226,10 @@ impl Mapper {
                     };
                     (!paths.is_empty()).then_some(RunEv::Changed(paths))
                 }
+                Emit::List => match get(&row.text) {
+                    Value::List(items) => Some(list(&items)),
+                    _ => None,
+                },
                 _ => None,
             };
             match (&ev, row.emit) {
@@ -252,6 +265,17 @@ impl Mapper {
         out.error = (!error.is_empty()).then_some(error);
         out
     }
+}
+
+/// A whole list as the doer's list: how many entries are not done, how many there are, and the words of the one in progress.
+fn list(items: &[Value]) -> RunEv {
+    let field = |i: &Value, k: &str| if let Value::Map(m) = i { m.get(k).cloned().unwrap_or_default() } else { Value::Missing };
+    let status = |i: &Value| show(&field(i, "status"));
+    let done = |i: &Value| field(i, "completed") == Value::Bool(true) || status(i) == "completed";
+    let words = |i: &Value| [field(i, "text"), field(i, "content")].iter().map(show).find(|w| !w.trim().is_empty()).unwrap_or_default();
+    let open = items.iter().filter(|i| !done(i)).count().min(u32::MAX as usize) as u32;
+    let active = items.iter().find(|i| !done(i) && status(i) == "in_progress").map(|i| j4n_core::text::line(words(i).trim(), 120)).unwrap_or_default();
+    RunEv::List { open, total: items.len().min(u32::MAX as usize) as u32, active }
 }
 
 impl Mapped {

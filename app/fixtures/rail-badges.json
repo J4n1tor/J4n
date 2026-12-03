@@ -1,0 +1,2114 @@
+{
+ "shell": {
+  "places": [
+   {
+    "kind": "scratch",
+    "label": "scratch"
+   },
+   {
+    "kind": "folder",
+    "label": "~/code/shop"
+   },
+   {
+    "kind": "folder",
+    "label": "~/Documents/tax"
+   },
+   {
+    "kind": "browser",
+    "label": "browser · personal",
+    "account": 2
+   },
+   {
+    "kind": "browser",
+    "label": "browser · work",
+    "account": 4
+   },
+   {
+    "kind": "host",
+    "label": "build-host"
+   }
+  ],
+  "next_place": {
+   "kind": "browser",
+   "label": "browser · personal + scratch",
+   "account": 2
+  },
+  "busy": {
+   "taking": null,
+   "work": [
+    {
+     "task": "t20",
+     "label": "review the diff",
+     "since_ms": 20000
+    }
+   ],
+   "asks": 2
+  },
+  "thread": "c1"
+ },
+ "chats": {
+  "list": [
+   {
+    "id": "c1",
+    "title": "Lisbon flights",
+    "state": "running",
+    "waiting": 1,
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    },
+    "touched_ms": 12000,
+    "turns": [
+     {
+      "key": "t1",
+      "you": "Find the three cheapest flights to Lisbon next weekend, Friday out and Sunday back, and put them in a table.",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "medium"
+      },
+      "places": [
+       {
+        "kind": "browser",
+        "label": "browser · personal",
+        "account": 2
+       },
+       {
+        "kind": "scratch",
+        "label": "scratch"
+       }
+      ],
+      "at_ms": 120000,
+      "took_ms": 0,
+      "usd_micros": 50000,
+      "state": "running",
+      "blocks": [
+       {
+        "kind": "text",
+        "text": "I searched two fare sites in the personal browser window and kept prices with bags included. The best three so far:"
+       },
+       {
+        "kind": "table",
+        "head": [
+         "airline",
+         "out",
+         "back",
+         "price"
+        ],
+        "rows": [
+         [
+          "[airline A]",
+          "Fri 18:05",
+          "Sun 20:40",
+          "[price]"
+         ],
+         [
+          "[airline B]",
+          "Fri 07:15",
+          "Sun 21:10",
+          "[price]"
+         ],
+         [
+          "[airline C]",
+          "Fri 12:30",
+          "Sun 16:55",
+          "[price]"
+         ]
+        ]
+       }
+      ],
+      "chips": [
+       "▸ 9 steps",
+       "2 sites read",
+       "flights.csv in scratch"
+      ]
+     }
+    ],
+    "live": {
+     "text": "checking a third site",
+     "waits_on": "A",
+     "since_ms": 12000,
+     "state": "running"
+    }
+   },
+   {
+    "id": "c2",
+    "title": "rate-limit",
+    "state": "running",
+    "waiting": 0,
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "touched_ms": 20000,
+    "turns": [
+     {
+      "key": "t2",
+      "you": "Add a per-client rate limit and a /health endpoint, review it, update the README.",
+      "by": {
+       "agent": "J4n",
+       "slot": 6,
+       "model": "",
+       "effort": ""
+      },
+      "places": [
+       {
+        "kind": "folder",
+        "label": "~/code/shop"
+       }
+      ],
+      "at_ms": 180000,
+      "usd_micros": 190000,
+      "state": "running",
+      "blocks": [],
+      "split": {
+       "done_when": "the project check is green",
+       "done_default": true,
+       "left": 2,
+       "plan_seen": true,
+       "items": [
+        {
+         "n": 1,
+         "goal": "rate limit in limits.py",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "sonnet",
+          "effort": "high"
+         },
+         "kind": "write",
+         "state": "done",
+         "mark": {
+          "kind": "proved"
+         },
+         "why": "write work in Python: sonnet · high is proved 11 of 12 here",
+         "took_ms": 60000
+        },
+        {
+         "n": 2,
+         "goal": "/health route",
+         "by": {
+          "agent": "codex",
+          "slot": 2,
+          "model": "gpt-5",
+          "effort": "medium"
+         },
+         "kind": "write",
+         "state": "done",
+         "mark": {
+          "kind": "held_proved"
+         },
+         "why": "a small route: codex · medium is cheaper and proved 7 of 8",
+         "took_ms": 120000
+        },
+        {
+         "n": 3,
+         "goal": "review the diff",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "opus",
+          "effort": "medium"
+         },
+         "kind": "review",
+         "depends": [
+          1,
+          2
+         ],
+         "state": "running",
+         "why": "review needs the strongest reader",
+         "took_ms": 20000
+        },
+        {
+         "n": 4,
+         "goal": "README section",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "haiku",
+          "effort": "low"
+         },
+         "kind": "quick",
+         "depends": [
+          3
+         ],
+         "state": "idle",
+         "why": "a short text: haiku · low"
+        }
+       ]
+      }
+     }
+    ],
+    "held": {
+     "n": 1,
+     "max": 3,
+     "item": "/health route",
+     "by": {
+      "agent": "codex",
+      "slot": 2,
+      "model": "gpt-5",
+      "effort": "medium"
+     },
+     "reason": "It said the tests pass, but no test ran after its last write. J4n sent it back to run them.",
+     "since_ms": 12000
+    }
+   },
+   {
+    "id": "c3",
+    "title": "tax receipts",
+    "state": "waiting",
+    "waiting": 1,
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    },
+    "touched_ms": 60000,
+    "turns": [
+     {
+      "key": "t3",
+      "you": "Sum the receipts of last year by month.",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "haiku",
+       "effort": "low"
+      },
+      "places": [
+       {
+        "kind": "folder",
+        "label": "~/Documents/tax"
+       }
+      ],
+      "at_ms": 240000,
+      "usd_micros": 4000,
+      "state": "waiting",
+      "blocks": [
+       {
+        "kind": "text",
+        "text": "I need to read the receipts folder first."
+       }
+      ],
+      "chips": [
+       "▸ 2 steps"
+      ]
+     }
+    ],
+    "live": {
+     "text": "waiting to read the folder",
+     "waits_on": "B",
+     "since_ms": 60000,
+     "state": "waiting"
+    }
+   },
+   {
+    "id": "c4",
+    "title": "notes",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "hint": "Ask anything; it runs in a scratch folder and asks before it reaches out."
+   },
+   {
+    "id": "c5",
+    "title": "nightly build",
+    "state": "failed",
+    "place": {
+     "kind": "host",
+     "label": "build-host"
+    },
+    "touched_ms": 7200000,
+    "turns": [
+     {
+      "key": "t5",
+      "you": "Run the nightly build on the build host and tell me what broke.",
+      "by": {
+       "agent": "codex",
+       "slot": 2,
+       "model": "gpt-5",
+       "effort": "low"
+      },
+      "places": [
+       {
+        "kind": "host",
+        "label": "build-host"
+       }
+      ],
+      "at_ms": 7200000,
+      "took_ms": 180000,
+      "usd_micros": 120000,
+      "state": "failed",
+      "blocks": [
+       {
+        "kind": "text",
+        "text": "The build stopped at the link step: the linker ran out of memory."
+       },
+       {
+        "kind": "code",
+        "text": "error: linking with `cc` failed: signal: 9 (SIGKILL)"
+       }
+      ],
+      "chips": [
+       "▸ 14 steps",
+       "build.log"
+      ]
+     }
+    ],
+    "live": {
+     "text": "stopped: the link step failed",
+     "since_ms": 7200000,
+     "state": "failed"
+    }
+   }
+  ]
+ },
+ "asks": {
+  "cards": [
+   {
+    "ask": "a1",
+    "letter": "A",
+    "kind": "approval",
+    "verb": "Open a new site",
+    "target": "fares-c.example.com",
+    "risk": "mid",
+    "risk_n": 50,
+    "asked_ms": 12000,
+    "task": "t11",
+    "chat": "Lisbon flights",
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    },
+    "why": "a host this task has not used",
+    "line": "browser.nav https://fares-c.example.com/search?from=home&to=lisbon",
+    "choices": [
+     {
+      "id": "yes",
+      "label": "Once",
+      "key": 1,
+      "primary": true
+     },
+     {
+      "id": "session",
+      "label": "Task",
+      "key": 2,
+      "widens": true
+     },
+     {
+      "id": "no",
+      "label": "No",
+      "key": 0,
+      "no": true
+     }
+    ],
+    "grant": {
+     "rule": "open pages on fare sites A–C [read, navigate]",
+     "axes": [
+      {
+       "name": "effect",
+       "value": "read",
+       "level": 0
+      },
+      {
+       "name": "place",
+       "value": "browser · personal",
+       "level": 1
+      },
+      {
+       "name": "reach",
+       "value": "named hosts",
+       "level": 2
+      },
+      {
+       "name": "data",
+       "value": "public",
+       "level": 0
+      },
+      {
+       "name": "undo",
+       "value": "nothing to undo",
+       "level": 0
+      }
+     ],
+     "pins": [],
+     "passes": [
+      "open a results page on fare site C",
+      "go back to fare site A"
+     ],
+     "asks": [
+      "sign in on any site",
+      "submit a form",
+      "open a site not named"
+     ],
+     "earlier": [
+      "opened fare site A · 2m",
+      "opened fare site B · 1m"
+     ]
+    }
+   },
+   {
+    "ask": "a2",
+    "letter": "B",
+    "kind": "approval",
+    "verb": "Read",
+    "target": "~/Documents/tax",
+    "risk": "low",
+    "risk_n": 20,
+    "asked_ms": 60000,
+    "task": "t13",
+    "chat": "tax receipts",
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    },
+    "why": "outside the task's place",
+    "line": "ls ~/Documents/tax && cat ~/Documents/tax/*.pdf",
+    "choices": [
+     {
+      "id": "yes",
+      "label": "Once",
+      "key": 1,
+      "primary": true
+     },
+     {
+      "id": "session",
+      "label": "Task",
+      "key": 2,
+      "widens": true
+     },
+     {
+      "id": "no",
+      "label": "No",
+      "key": 0,
+      "no": true
+     }
+    ],
+    "grant": {
+     "rule": "read files under ~/Documents/tax [read]",
+     "axes": [
+      {
+       "name": "effect",
+       "value": "read",
+       "level": 0
+      },
+      {
+       "name": "place",
+       "value": "outside the task folder",
+       "level": 2
+      },
+      {
+       "name": "reach",
+       "value": "none",
+       "level": 0
+      },
+      {
+       "name": "data",
+       "value": "private",
+       "level": 1
+      },
+      {
+       "name": "undo",
+       "value": "nothing to undo",
+       "level": 0
+      }
+     ],
+     "pins": [],
+     "passes": [
+      "cat ~/Documents/tax/2025-03.pdf",
+      "ls ~/Documents/tax"
+     ],
+     "asks": [
+      "any write",
+      "a folder outside ~/Documents/tax"
+     ],
+     "earlier": []
+    }
+   }
+  ]
+ },
+ "tasks": {
+  "list": [
+   {
+    "id": "t20",
+    "goal": "review the diff",
+    "state": "running",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "opus",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 20000,
+    "ended_ms": 0,
+    "spent_micros": 30000,
+    "chat": "c2",
+    "plan_left": 3,
+    "plan_seen": true,
+    "done_when": "the project check is green"
+   },
+   {
+    "id": "t21",
+    "goal": "scrape plan prices",
+    "state": "running",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "sonnet",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "browser",
+     "label": "browser · work",
+     "account": 4
+    },
+    "started_ms": 360000,
+    "ended_ms": 0,
+    "spent_micros": 80000,
+    "chat": "c1",
+    "mark": {
+     "kind": "stuck",
+     "detail": "same call 4×"
+    }
+   },
+   {
+    "id": "t11",
+    "goal": "Lisbon flights",
+    "state": "waiting",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "sonnet",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    },
+    "started_ms": 120000,
+    "ended_ms": 0,
+    "spent_micros": 50000,
+    "chat": "c1"
+   },
+   {
+    "id": "t13",
+    "goal": "tax receipts",
+    "state": "waiting",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "haiku",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    },
+    "started_ms": 240000,
+    "ended_ms": 0,
+    "spent_micros": 4000,
+    "chat": "c3"
+   },
+   {
+    "id": "t14",
+    "goal": "rate limit in limits.py",
+    "state": "done",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "sonnet",
+     "effort": "high"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 300000,
+    "ended_ms": 240000,
+    "spent_micros": 60000,
+    "chat": "c2",
+    "mark": {
+     "kind": "proved"
+    }
+   },
+   {
+    "id": "t16",
+    "goal": "/health route",
+    "state": "done",
+    "by": {
+     "agent": "codex",
+     "slot": 2,
+     "model": "gpt-5",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 360000,
+    "ended_ms": 240000,
+    "spent_micros": 40000,
+    "chat": "c2",
+    "mark": {
+     "kind": "held_proved",
+     "detail": "held 1×"
+    }
+   },
+   {
+    "id": "t15",
+    "goal": "fix flaky login test",
+    "state": "done",
+    "by": {
+     "agent": "codex",
+     "slot": 2,
+     "model": "gpt-5",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 540000,
+    "ended_ms": 240000,
+    "spent_micros": 20000,
+    "chat": "c2",
+    "mark": {
+     "kind": "tampered",
+     "detail": "tests touched · 2 asserts gone"
+    }
+   },
+   {
+    "id": "t17",
+    "goal": "tidy the CSS",
+    "state": "done",
+    "by": {
+     "agent": "pi",
+     "slot": 3,
+     "model": "qwen3",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 720000,
+    "ended_ms": 540000,
+    "spent_micros": 10000,
+    "chat": "c2",
+    "mark": {
+     "kind": "unproven",
+     "detail": "3 holds"
+    }
+   },
+   {
+    "id": "t18",
+    "goal": "summarise notes",
+    "state": "done",
+    "by": {
+     "agent": "pi",
+     "slot": 3,
+     "model": "qwen3",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "started_ms": 4200000,
+    "ended_ms": 4140000,
+    "spent_micros": 2000,
+    "chat": "c4",
+    "mark": {
+     "kind": "no_plan"
+    }
+   },
+   {
+    "id": "t19",
+    "goal": "nightly build",
+    "state": "failed",
+    "by": {
+     "agent": "codex",
+     "slot": 2,
+     "model": "gpt-5",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "host",
+     "label": "build-host"
+    },
+    "started_ms": 7200000,
+    "ended_ms": 7020000,
+    "spent_micros": 120000,
+    "chat": "c5"
+   }
+  ]
+ },
+ "log": {
+  "events": [
+   {
+    "seq": 4100,
+    "at_ms": 245000,
+    "kind": "run.start",
+    "text": "claude · sonnet · medium started t11",
+    "task": "t11",
+    "data": {
+     "line": "claude · sonnet · medium started t11",
+     "n": 0
+    }
+   },
+   {
+    "seq": 4101,
+    "at_ms": 225000,
+    "kind": "ask.open",
+    "text": "approval A: open a new site",
+    "task": "t11",
+    "data": {
+     "line": "approval A: open a new site",
+     "n": 1
+    }
+   },
+   {
+    "seq": 4102,
+    "at_ms": 205000,
+    "kind": "ask.step",
+    "text": "decider: mid, ask the operator",
+    "task": "t11",
+    "data": {
+     "line": "decider: mid, ask the operator",
+     "n": 2
+    }
+   },
+   {
+    "seq": 4103,
+    "at_ms": 185000,
+    "kind": "gate.pass",
+    "text": "ls src/ passed (read)",
+    "task": "t14",
+    "data": {
+     "line": "ls src/ passed (read)",
+     "n": 3
+    }
+   },
+   {
+    "seq": 4104,
+    "at_ms": 165000,
+    "kind": "run.message",
+    "text": "found two fare sites",
+    "task": "t11",
+    "data": {
+     "line": "found two fare sites",
+     "n": 4
+    }
+   },
+   {
+    "seq": 4105,
+    "at_ms": 145000,
+    "kind": "task.settled",
+    "text": "t14 settled: proved",
+    "task": "t14",
+    "data": {
+     "line": "t14 settled: proved",
+     "n": 5
+    }
+   },
+   {
+    "seq": 4106,
+    "at_ms": 125000,
+    "kind": "browser.act",
+    "text": "opened fare site B",
+    "task": "t11",
+    "data": {
+     "line": "opened fare site B",
+     "n": 6
+    }
+   },
+   {
+    "seq": 4107,
+    "at_ms": 105000,
+    "kind": "gate.ask",
+    "text": "docker compose up -d db asks again: compose.yaml changed",
+    "task": "t12",
+    "data": {
+     "line": "docker compose up -d db asks again: compose.yaml changed",
+     "n": 7
+    }
+   },
+   {
+    "seq": 4108,
+    "at_ms": 85000,
+    "kind": "run.stop",
+    "text": "t16 stopped: no test ran after its last write",
+    "task": "t16",
+    "data": {
+     "line": "t16 stopped: no test ran after its last write",
+     "n": 8
+    }
+   },
+   {
+    "seq": 4109,
+    "at_ms": 65000,
+    "kind": "hold",
+    "text": "held t16 · 1 of 3",
+    "task": "t16",
+    "data": {
+     "line": "held t16 · 1 of 3",
+     "n": 9
+    }
+   },
+   {
+    "seq": 4110,
+    "at_ms": 45000,
+    "kind": "task.settled",
+    "text": "t16 settled: held, then proved",
+    "task": "t16",
+    "data": {
+     "line": "t16 settled: held, then proved",
+     "n": 10
+    }
+   },
+   {
+    "seq": 4111,
+    "at_ms": 25000,
+    "kind": "usage",
+    "text": "claude-1 5h at 42%",
+    "task": "",
+    "data": {
+     "line": "claude-1 5h at 42%",
+     "n": 11
+    }
+   }
+  ]
+ },
+ "palette": {
+  "commands": [
+   {
+    "group": "go",
+    "name": "Lisbon flights",
+    "run": "c1",
+    "keys": "Ctrl+1"
+   },
+   {
+    "group": "go",
+    "name": "rate-limit",
+    "run": "c2",
+    "keys": "Ctrl+2"
+   },
+   {
+    "group": "go",
+    "name": "Tasks",
+    "run": "tasks",
+    "keys": ""
+   },
+   {
+    "group": "go",
+    "name": "Log",
+    "run": "log",
+    "keys": ""
+   },
+   {
+    "group": "do",
+    "name": "new chat",
+    "run": "fresh",
+    "keys": ""
+   },
+   {
+    "group": "do",
+    "name": "undo the last change",
+    "run": "undo",
+    "keys": ""
+   },
+   {
+    "group": "do",
+    "name": "stop the running task",
+    "run": "abort",
+    "keys": ""
+   },
+   {
+    "group": "setting",
+    "name": "palette",
+    "run": "app.palette",
+    "keys": "Ctrl+Alt+P"
+   },
+   {
+    "group": "setting",
+    "name": "motion",
+    "run": "app.motion",
+    "keys": "Ctrl+Alt+M"
+   }
+  ],
+  "asked": [
+   "what did the nightly build break?",
+   "which task spent the most today?"
+  ]
+ },
+ "settings": {
+  "summary": [
+   "J4n works with claude and codex; new chats start on claude · sonnet · medium.",
+   "A line runs in a scratch folder unless you pick a place; it asks before it reaches outside it.",
+   "Approvals you give once stay with the task; nothing is allowed for always."
+  ],
+  "sections": [
+   "Look",
+   "Approval",
+   "Agents",
+   "Places",
+   "Usage"
+  ],
+  "rows": [
+   {
+    "key": "app.palette",
+    "name": "Palette",
+    "section": "Look",
+    "kind": "choice",
+    "value": "tidewater",
+    "default": "tidewater",
+    "choices": [
+     "tidewater",
+     "verdigris",
+     "lichen",
+     "damson",
+     "sumi"
+    ],
+    "help": "the colours of the app",
+    "live": true
+   },
+   {
+    "key": "app.mode",
+    "name": "Mode",
+    "section": "Look",
+    "kind": "choice",
+    "value": "dark",
+    "default": "system",
+    "choices": [
+     "system",
+     "dark",
+     "light"
+    ],
+    "help": "dark or light, or as the desktop",
+    "live": true
+   },
+   {
+    "key": "app.motion",
+    "name": "Motion",
+    "section": "Look",
+    "kind": "bool",
+    "value": true,
+    "default": true,
+    "help": "animations; off, nothing moves",
+    "live": true
+   },
+   {
+    "key": "approval.inside",
+    "name": "Inside the place",
+    "section": "Approval",
+    "kind": "bool",
+    "value": true,
+    "default": true,
+    "help": "edits inside the task's place pass without a card",
+    "live": true
+   },
+   {
+    "key": "approval.always",
+    "name": "Always grants",
+    "section": "Approval",
+    "kind": "bool",
+    "value": false,
+    "default": false,
+    "help": "let a yes stand for every later task",
+    "locked": "the safety pack keeps it off"
+   },
+   {
+    "key": "agents.default",
+    "name": "Default model",
+    "section": "Agents",
+    "kind": "choice",
+    "value": "claude · sonnet · medium",
+    "default": "claude · sonnet · medium",
+    "choices": [
+     "claude · sonnet · medium",
+     "claude · opus · medium",
+     "codex · gpt-5 · medium"
+    ],
+    "help": "what a new chat starts on",
+    "live": true
+   },
+   {
+    "key": "places.scratch",
+    "name": "Scratch folder",
+    "section": "Places",
+    "kind": "text",
+    "value": "/home/user/.j4n/scratch",
+    "default": "/home/user/.j4n/scratch",
+    "help": "where a chat with no folder works"
+   },
+   {
+    "key": "usage.stop",
+    "name": "Stop at",
+    "section": "Usage",
+    "kind": "number",
+    "value": 97,
+    "default": 97,
+    "help": "stop starting work when an account's window reaches this %",
+    "live": true
+   },
+   {
+    "key": "keys.openrouter",
+    "name": "OpenRouter key",
+    "section": "Agents",
+    "kind": "text",
+    "value": "set",
+    "default": "unset",
+    "help": "typed in the TUI's key editor",
+    "secret": true,
+    "locked": "keys are typed where J4n runs"
+   }
+  ]
+ },
+ "usage": {
+  "accounts": [
+   {
+    "name": "claude-1",
+    "agent": "claude",
+    "slot": 1,
+    "plan": "max",
+    "window_pct": 42,
+    "week_pct": 61,
+    "stop_pct": 97,
+    "resets": "2h",
+    "days": [
+     {
+      "day": "-13d",
+      "by_agent": [
+       [
+        "claude",
+        360000
+       ],
+       [
+        "pi",
+        630000
+       ]
+      ]
+     },
+     {
+      "day": "-12d",
+      "by_agent": [
+       [
+        "claude",
+        990000
+       ],
+       [
+        "pi",
+        360000
+       ]
+      ]
+     },
+     {
+      "day": "-11d",
+      "by_agent": [
+       [
+        "claude",
+        720000
+       ],
+       [
+        "pi",
+        990000
+       ]
+      ]
+     },
+     {
+      "day": "-10d",
+      "by_agent": [
+       [
+        "claude",
+        450000
+       ],
+       [
+        "pi",
+        720000
+       ]
+      ]
+     },
+     {
+      "day": "-9d",
+      "by_agent": [
+       [
+        "claude",
+        1080000
+       ],
+       [
+        "pi",
+        450000
+       ]
+      ]
+     },
+     {
+      "day": "-8d",
+      "by_agent": [
+       [
+        "claude",
+        810000
+       ],
+       [
+        "pi",
+        1080000
+       ]
+      ]
+     },
+     {
+      "day": "-7d",
+      "by_agent": [
+       [
+        "claude",
+        540000
+       ],
+       [
+        "pi",
+        810000
+       ]
+      ]
+     },
+     {
+      "day": "-6d",
+      "by_agent": [
+       [
+        "claude",
+        1170000
+       ],
+       [
+        "pi",
+        540000
+       ]
+      ]
+     },
+     {
+      "day": "-5d",
+      "by_agent": [
+       [
+        "claude",
+        900000
+       ],
+       [
+        "pi",
+        1170000
+       ]
+      ]
+     },
+     {
+      "day": "-4d",
+      "by_agent": [
+       [
+        "claude",
+        630000
+       ],
+       [
+        "pi",
+        900000
+       ]
+      ]
+     },
+     {
+      "day": "-3d",
+      "by_agent": [
+       [
+        "claude",
+        360000
+       ],
+       [
+        "pi",
+        630000
+       ]
+      ]
+     },
+     {
+      "day": "-2d",
+      "by_agent": [
+       [
+        "claude",
+        990000
+       ],
+       [
+        "pi",
+        360000
+       ]
+      ]
+     },
+     {
+      "day": "-1d",
+      "by_agent": [
+       [
+        "claude",
+        720000
+       ],
+       [
+        "pi",
+        990000
+       ]
+      ]
+     },
+     {
+      "day": "-0d",
+      "by_agent": [
+       [
+        "claude",
+        450000
+       ],
+       [
+        "pi",
+        720000
+       ]
+      ]
+     }
+    ],
+    "today": [
+     {
+      "goal": "rate limit in limits.py",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "high"
+      },
+      "usd_micros": 60000
+     },
+     {
+      "goal": "review the diff",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "opus",
+       "effort": "medium"
+      },
+      "usd_micros": 30000
+     },
+     {
+      "goal": "Lisbon flights",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "medium"
+      },
+      "usd_micros": 50000
+     }
+    ],
+    "series": [
+     {
+      "at_ms": 18000000,
+      "pct": 0.0
+     },
+     {
+      "at_ms": 17100000,
+      "pct": 2.4
+     },
+     {
+      "at_ms": 16200000,
+      "pct": 4.8
+     },
+     {
+      "at_ms": 15300000,
+      "pct": 7.2
+     },
+     {
+      "at_ms": 14400000,
+      "pct": 9.6
+     },
+     {
+      "at_ms": 13500000,
+      "pct": 12.0
+     },
+     {
+      "at_ms": 12600000,
+      "pct": 14.4
+     },
+     {
+      "at_ms": 11700000,
+      "pct": 16.8
+     },
+     {
+      "at_ms": 10800000,
+      "pct": 19.2
+     },
+     {
+      "at_ms": 9900000,
+      "pct": 21.6
+     },
+     {
+      "at_ms": 9000000,
+      "pct": 24.0
+     },
+     {
+      "at_ms": 8100000,
+      "pct": 26.4
+     },
+     {
+      "at_ms": 7200000,
+      "pct": 28.8
+     },
+     {
+      "at_ms": 6300000,
+      "pct": 31.2
+     },
+     {
+      "at_ms": 5400000,
+      "pct": 33.6
+     },
+     {
+      "at_ms": 4500000,
+      "pct": 36.0
+     },
+     {
+      "at_ms": 3600000,
+      "pct": 38.4
+     },
+     {
+      "at_ms": 2700000,
+      "pct": 40.8
+     },
+     {
+      "at_ms": 1800000,
+      "pct": 42
+     },
+     {
+      "at_ms": 900000,
+      "pct": 42
+     }
+    ]
+   },
+   {
+    "name": "codex-1",
+    "agent": "codex",
+    "slot": 2,
+    "plan": "plus",
+    "window_pct": 81,
+    "week_pct": 47,
+    "stop_pct": 97,
+    "resets": "40m",
+    "days": [
+     {
+      "day": "-13d",
+      "by_agent": [
+       [
+        "codex",
+        160000
+       ]
+      ]
+     },
+     {
+      "day": "-12d",
+      "by_agent": [
+       [
+        "codex",
+        440000
+       ]
+      ]
+     },
+     {
+      "day": "-11d",
+      "by_agent": [
+       [
+        "codex",
+        320000
+       ]
+      ]
+     },
+     {
+      "day": "-10d",
+      "by_agent": [
+       [
+        "codex",
+        200000
+       ]
+      ]
+     },
+     {
+      "day": "-9d",
+      "by_agent": [
+       [
+        "codex",
+        480000
+       ]
+      ]
+     },
+     {
+      "day": "-8d",
+      "by_agent": [
+       [
+        "codex",
+        360000
+       ]
+      ]
+     },
+     {
+      "day": "-7d",
+      "by_agent": [
+       [
+        "codex",
+        240000
+       ]
+      ]
+     },
+     {
+      "day": "-6d",
+      "by_agent": [
+       [
+        "codex",
+        520000
+       ]
+      ]
+     },
+     {
+      "day": "-5d",
+      "by_agent": [
+       [
+        "codex",
+        400000
+       ]
+      ]
+     },
+     {
+      "day": "-4d",
+      "by_agent": [
+       [
+        "codex",
+        280000
+       ]
+      ]
+     },
+     {
+      "day": "-3d",
+      "by_agent": [
+       [
+        "codex",
+        160000
+       ]
+      ]
+     },
+     {
+      "day": "-2d",
+      "by_agent": [
+       [
+        "codex",
+        440000
+       ]
+      ]
+     },
+     {
+      "day": "-1d",
+      "by_agent": [
+       [
+        "codex",
+        320000
+       ]
+      ]
+     },
+     {
+      "day": "-0d",
+      "by_agent": [
+       [
+        "codex",
+        200000
+       ]
+      ]
+     }
+    ],
+    "today": [
+     {
+      "goal": "/health route",
+      "by": {
+       "agent": "codex",
+       "slot": 2,
+       "model": "gpt-5",
+       "effort": "medium"
+      },
+      "usd_micros": 40000
+     },
+     {
+      "goal": "nightly build",
+      "by": {
+       "agent": "codex",
+       "slot": 2,
+       "model": "gpt-5",
+       "effort": "low"
+      },
+      "usd_micros": 120000
+     }
+    ],
+    "series": [
+     {
+      "at_ms": 18000000,
+      "pct": 0.0
+     },
+     {
+      "at_ms": 17100000,
+      "pct": 4.5
+     },
+     {
+      "at_ms": 16200000,
+      "pct": 9.0
+     },
+     {
+      "at_ms": 15300000,
+      "pct": 13.5
+     },
+     {
+      "at_ms": 14400000,
+      "pct": 18.0
+     },
+     {
+      "at_ms": 13500000,
+      "pct": 22.5
+     },
+     {
+      "at_ms": 12600000,
+      "pct": 27.0
+     },
+     {
+      "at_ms": 11700000,
+      "pct": 31.5
+     },
+     {
+      "at_ms": 10800000,
+      "pct": 36.0
+     },
+     {
+      "at_ms": 9900000,
+      "pct": 40.5
+     },
+     {
+      "at_ms": 9000000,
+      "pct": 45.0
+     },
+     {
+      "at_ms": 8100000,
+      "pct": 49.5
+     },
+     {
+      "at_ms": 7200000,
+      "pct": 54.0
+     },
+     {
+      "at_ms": 6300000,
+      "pct": 58.5
+     },
+     {
+      "at_ms": 5400000,
+      "pct": 63.0
+     },
+     {
+      "at_ms": 4500000,
+      "pct": 67.5
+     },
+     {
+      "at_ms": 3600000,
+      "pct": 72.0
+     },
+     {
+      "at_ms": 2700000,
+      "pct": 76.5
+     },
+     {
+      "at_ms": 1800000,
+      "pct": 81
+     },
+     {
+      "at_ms": 900000,
+      "pct": 81
+     }
+    ]
+   }
+  ]
+ },
+ "connect": {
+  "deciders": "decider: claude · haiku · low, then the rules",
+  "agents": [
+   {
+    "name": "claude",
+    "slot": 1,
+    "version": "2.1.3",
+    "health": "ready",
+    "stop_point": true,
+    "models": [
+     {
+      "model": "opus",
+      "efforts": [
+       "low",
+       "medium",
+       "high"
+      ],
+      "default": "medium"
+     },
+     {
+      "model": "sonnet",
+      "efforts": [
+       "low",
+       "medium",
+       "high"
+      ],
+      "default": "medium"
+     },
+     {
+      "model": "haiku",
+      "efforts": [
+       "low"
+      ],
+      "default": "low"
+     }
+    ],
+    "accounts": [
+     {
+      "name": "claude-1",
+      "slot": 1,
+      "plan": "max",
+      "window_pct": 42,
+      "quarantined": true,
+      "signin": "signed_in"
+     },
+     {
+      "name": "claude-2",
+      "slot": 5,
+      "plan": "pro",
+      "window_pct": 12,
+      "quarantined": true,
+      "signin": "signed_out"
+     }
+    ],
+    "standing": [
+     {
+      "model": "sonnet",
+      "effort": "high",
+      "cells": [
+       {
+        "kind": "write",
+        "proved": 11,
+        "finished": 12
+       },
+       {
+        "kind": "review",
+        "proved": 4,
+        "finished": 4
+       },
+       {
+        "kind": "read",
+        "proved": 9,
+        "finished": 9
+       },
+       {
+        "kind": "quick",
+        "proved": 3,
+        "finished": 3
+       }
+      ]
+     },
+     {
+      "model": "opus",
+      "effort": "medium",
+      "cells": [
+       {
+        "kind": "write",
+        "proved": 5,
+        "finished": 5
+       },
+       {
+        "kind": "review",
+        "proved": 8,
+        "finished": 9
+       },
+       {
+        "kind": "read",
+        "proved": 2,
+        "finished": 2
+       },
+       {
+        "kind": "quick",
+        "proved": 0,
+        "finished": 0
+       }
+      ]
+     },
+     {
+      "model": "haiku",
+      "effort": "low",
+      "cells": [
+       {
+        "kind": "write",
+        "proved": 1,
+        "finished": 3
+       },
+       {
+        "kind": "review",
+        "proved": 0,
+        "finished": 1
+       },
+       {
+        "kind": "read",
+        "proved": 6,
+        "finished": 6
+       },
+       {
+        "kind": "quick",
+        "proved": 12,
+        "finished": 13
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "codex",
+    "slot": 2,
+    "version": "0.9.0",
+    "health": "ready",
+    "stop_point": true,
+    "models": [
+     {
+      "model": "gpt-5",
+      "efforts": [
+       "low",
+       "medium",
+       "high"
+      ],
+      "default": "medium"
+     }
+    ],
+    "accounts": [
+     {
+      "name": "codex-1",
+      "slot": 2,
+      "plan": "plus",
+      "window_pct": 81,
+      "quarantined": true,
+      "signin": "signed_in"
+     }
+    ],
+    "standing": [
+     {
+      "model": "gpt-5",
+      "effort": "medium",
+      "cells": [
+       {
+        "kind": "write",
+        "proved": 7,
+        "finished": 8
+       },
+       {
+        "kind": "review",
+        "proved": 2,
+        "finished": 3
+       },
+       {
+        "kind": "read",
+        "proved": 4,
+        "finished": 4
+       },
+       {
+        "kind": "quick",
+        "proved": 5,
+        "finished": 5
+       }
+      ]
+     },
+     {
+      "model": "gpt-5",
+      "effort": "low",
+      "cells": [
+       {
+        "kind": "write",
+        "proved": 2,
+        "finished": 4
+       },
+       {
+        "kind": "review",
+        "proved": 0,
+        "finished": 0
+       },
+       {
+        "kind": "read",
+        "proved": 3,
+        "finished": 3
+       },
+       {
+        "kind": "quick",
+        "proved": 6,
+        "finished": 7
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "pi",
+    "slot": 3,
+    "version": "0.4.1",
+    "health": "needs_sign_in",
+    "stop_point": false,
+    "models": [
+     {
+      "model": "qwen3",
+      "efforts": [
+       "low"
+      ],
+      "default": "low"
+     }
+    ],
+    "accounts": [
+     {
+      "name": "local",
+      "slot": 3,
+      "plan": "local",
+      "window_pct": 0,
+      "quarantined": false,
+      "signin": "waiting"
+     }
+    ],
+    "standing": []
+   }
+  ]
+ },
+ "packs": {
+  "packs": [
+   {
+    "name": "base",
+    "on": true,
+    "line": "the core pages, views and rules",
+    "counts": [
+     {
+      "kind": "pages",
+      "n": 9
+     },
+     {
+      "kind": "views",
+      "n": 31
+     },
+     {
+      "kind": "rules",
+      "n": 12
+     }
+    ],
+    "parts": [
+     {
+      "name": "main page",
+      "source": "packs/base/pages/main.toml"
+     },
+     {
+      "name": "gate rules",
+      "source": "packs/base/rules/gate.toml"
+     }
+    ]
+   },
+   {
+    "name": "kit",
+    "on": true,
+    "line": "tools a task can call: search, read a page, run a check",
+    "counts": [
+     {
+      "kind": "tools",
+      "n": 14
+     }
+    ],
+    "parts": [
+     {
+      "name": "search",
+      "source": "packs/kit/tools/search.toml"
+     }
+    ]
+   },
+   {
+    "name": "browser",
+    "on": false,
+    "widens": true,
+    "line": "J4n drives a browser window per account",
+    "counts": [
+     {
+      "kind": "tools",
+      "n": 8
+     },
+     {
+      "kind": "asks",
+      "n": 6
+     }
+    ],
+    "parts": [
+     {
+      "name": "page actions",
+      "source": "packs/browser/tools/page.toml"
+     }
+    ]
+   },
+   {
+    "name": "lab",
+    "on": false,
+    "experimental": true,
+    "line": "trial features, off by default",
+    "counts": [
+     {
+      "kind": "views",
+      "n": 3
+     }
+    ],
+    "parts": [
+     {
+      "name": "bench view",
+      "source": "packs/lab/views/bench.toml"
+     }
+    ]
+   }
+  ]
+ },
+ "first_run": {
+  "running": true,
+  "checks": [
+   {
+    "name": "agents",
+    "state": "done",
+    "detail": "claude 2.1.3 · codex 0.9.0 · pi needs a sign-in"
+   },
+   {
+    "name": "default chat model",
+    "state": "done",
+    "detail": "claude · sonnet · medium"
+   },
+   {
+    "name": "places",
+    "state": "done",
+    "detail": "scratch folder ready · 2 folders seen"
+   },
+   {
+    "name": "test run",
+    "state": "running",
+    "detail": "a one-line task on haiku · low"
+   },
+   {
+    "name": "browser accounts",
+    "state": "waiting",
+    "detail": "personal: sign in ↗"
+   },
+   {
+    "name": "skips",
+    "state": "idle",
+    "detail": "nothing skipped"
+   }
+  ],
+  "sentences": [
+   "J4n found claude and codex; pi needs a sign-in.",
+   "New chats start on claude · sonnet · medium.",
+   "A line with no folder runs in a scratch folder."
+  ]
+ },
+ "term": {
+  "place": {
+   "kind": "scratch",
+   "label": "scratch · t21"
+  },
+  "keys": {
+   "agent": "claude",
+   "slot": 1,
+   "model": "sonnet",
+   "effort": "high"
+  },
+  "blocks": [
+   {
+    "cmd": "python3 -c 'import csv…' > flights.csv",
+    "output": [],
+    "by": "claude",
+    "exit": 0,
+    "ms": 80
+   },
+   {
+    "cmd": "pytest -q tests/test_limits.py",
+    "output": [
+     "..F",
+     "FAILED tests/test_limits.py::test_burst - assert 429 == 200",
+     "1 failed, 2 passed in 0.41s"
+    ],
+    "by": "you",
+    "exit": 1,
+    "ms": 410
+   },
+   {
+    "cmd": "docker compose up -d db",
+    "output": [],
+    "by": "claude",
+    "exit": null,
+    "ms": 0,
+    "held": "C"
+   }
+  ]
+ },
+ "browser": {
+  "account": "personal",
+  "slot": 2,
+  "place": {
+   "kind": "browser",
+   "label": "browser · personal",
+   "account": 2
+  },
+  "url": "https://fares-b.example.com/results",
+  "title": "results",
+  "acting": "reading results 2/3",
+  "actions": [
+   {
+    "verb": "open",
+    "target": "fares-a.example.com",
+    "done": true
+   },
+   {
+    "verb": "fill",
+    "target": "from · to · dates",
+    "done": true
+   },
+   {
+    "verb": "read",
+    "target": "results table, 2 of 3 pages",
+    "done": false
+   }
+  ],
+  "scraped_head": [
+   "airline",
+   "out",
+   "back",
+   "price"
+  ],
+  "scraped": [
+   [
+    "[airline A]",
+    "Fri 18:05",
+    "Sun 20:40",
+    "[price]"
+   ],
+   [
+    "[airline B]",
+    "Fri 07:15",
+    "Sun 21:10",
+    "[price]"
+   ]
+  ],
+  "windows": [
+   {
+    "account": "personal",
+    "slot": 2,
+    "state": "open",
+    "signin": false
+   },
+   {
+    "account": "work",
+    "slot": 4,
+    "state": "signed in",
+    "signin": true
+   }
+  ]
+ },
+ "ui": {
+  "surface": "chat",
+  "tab": 0,
+  "split_tab": 1,
+  "split": true
+ }
+}

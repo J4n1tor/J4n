@@ -7,6 +7,7 @@
 pub mod approval;
 pub mod chat;
 pub mod connect;
+pub mod panels;
 pub mod settings;
 pub mod shell;
 pub mod tasks;
@@ -33,11 +34,14 @@ pub struct Store {
     pub first_run: connect::FirstRunModel,
     pub term: term_browser::TermModel,
     pub browser: term_browser::BrowserModel,
-    /// What the window shows now: the group, the tab, the side stack.
+    /// What the window shows now: the group, the tab, the panels.
     pub ui: Ui,
     /// The rows as the wire sent them, per topic (live only).
     #[serde(skip)]
     pub wire: Wire,
+    /// What lives only for this run: the window's size, the notice, the asks seen.
+    #[serde(skip)]
+    pub run: panels::PanelsRun,
 }
 
 impl Store {
@@ -63,7 +67,10 @@ impl Store {
             Server::Value { topic: Topic::Usage, value, .. } => settings::from_usage_value(self, &value),
             Server::Value { topic: Topic::Busy, value, .. } => shell::from_busy_value(self, &value),
             Server::Value { .. } | Server::Same { .. } => {}
-            Server::Asks { open, .. } => approval::from_asks(self, &open),
+            Server::Asks { open, .. } => {
+                approval::from_asks(self, &open);
+                self.announce(crate::now_ms());
+            }
             Server::Events { events, .. } => tasks::from_events(self, &events),
             Server::Ack { said, .. } => shell::acked(self, &said),
             Server::Error { why, code, .. } => self.shell.note = Some(Note { text: format!("{code:?}: {why}"), bad: true }),
@@ -77,10 +84,11 @@ impl Store {
     /// A message of the chat feed of `thread`: its rows, folded into that chat's turns. Rows do not name their thread
     /// (STAGE4B §2.4), so each feed watches one thread on a connection of its own and says which.
     pub fn apply_chat(&mut self, thread: &str, msg: Server) {
-        let Server::Rows { reset, rows, put, drop, order, .. } = msg else { return };
+        let Server::Rows { reset, rows, put, drop, order, from, .. } = msg else { return };
         let thread = if thread.is_empty() { "main" } else { thread };
         self.wire.chat.entry(thread.to_string()).or_default().apply(reset, rows, put, drop, order);
         chat::from_chat_rows(self, thread);
+        self.chats.by_id_mut(thread).older = from;
     }
 }
 
@@ -227,7 +235,7 @@ impl RunState {
 }
 
 /// A notice from J4n (a toast in the TUI) or from the app itself.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Note {
     pub text: String,
@@ -329,18 +337,14 @@ pub struct Ui {
     /// The waiting card in focus, by its letter (A–Z), and whether it is open (Tab).
     pub card: Option<char>,
     pub card_open: bool,
-    pub side: Side,
-    /// A narrow window (under 900) shows one surface: the side stack's terminal or browser link in place of the surface
-    /// when the narrow bar opened it.
-    pub narrow_part: Option<SidePart>,
-}
-
-/// A part of the side stack a narrow window can bring forward in place of the surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SidePart {
-    Terminal,
-    Browser,
+    /// Counts each ask for a card to take the keys (Tab, a letter): the card already in focus takes them back too.
+    #[serde(skip)]
+    pub card_asked: u32,
+    /// Which panels are shown, their sides and the docks' sizes.
+    pub panels: panels::Panels,
+    /// The one panel drawn as an overlay drawer, opened by its button or key when the window has no room to dock it. Not
+    /// remembered across runs.
+    pub drawer: Option<panels::Panel>,
 }
 
 impl Default for Ui {
@@ -356,26 +360,9 @@ impl Default for Ui {
             place_right: false,
             card: None,
             card_open: false,
-            side: Side::default(),
-            narrow_part: None,
+            card_asked: 0,
+            panels: panels::Panels::default(),
+            drawer: None,
         }
-    }
-}
-
-/// The side stack: Waiting on you on top, Terminal under it, Browser at the foot.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Side {
-    pub waiting_open: bool,
-    pub term_open: bool,
-    pub browser_open: bool,
-    /// The heights the dividers were dragged to, in logical pixels (bodies, without the 30 px headers).
-    pub waiting_h: f32,
-    pub browser_h: f32,
-}
-
-impl Default for Side {
-    fn default() -> Side {
-        Side { waiting_open: true, term_open: true, browser_open: false, waiting_h: 300.0, browser_h: 220.0 }
     }
 }

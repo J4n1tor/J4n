@@ -99,7 +99,8 @@ pub fn start(store: Entity<Store>, project: Option<String>, cx: &mut App) {
     }
     let (to_window, mut incoming) = unbounded::<Incoming>();
     let (outbox, actions) = channel::<Client>();
-    cx.set_global(super::Outbox::live(outbox));
+    let writers = super::Feeds::default();
+    cx.set_global(super::Outbox::live(outbox, writers.clone()));
     {
         let tx = to_window.clone();
         std::thread::Builder::new().name("j4n-app read".into()).spawn(move || read(tx)).ok();
@@ -109,7 +110,7 @@ pub fn start(store: Entity<Store>, project: Option<String>, cx: &mut App) {
         std::thread::Builder::new().name("j4n-app send".into()).spawn(move || send(actions, tx)).ok();
     }
     // The chat feeds follow the chats on screen.
-    let mut feeds = Feeds::default();
+    let mut feeds = Feeds { writers, ..Feeds::default() };
     cx.observe(&store, move |store, cx| feeds.follow(store.read(cx), &to_window)).detach();
     cx.spawn(async move |cx| {
         while let Some(event) = incoming.next().await {
@@ -228,6 +229,8 @@ fn pump(link: &mut Link, tx: &UnboundedSender<Incoming>, last_log: &mut Option<u
 struct Feeds {
     left: Option<Feed>,
     right: Option<Feed>,
+    /// Each feed's writing half, shared with the [`super::Outbox`].
+    writers: super::Feeds,
 }
 
 /// A chat feed's thread: the chat it watches, and how to end it.
@@ -235,18 +238,22 @@ struct Feed {
     thread: String,
     ended: Arc<AtomicBool>,
     stop: Arc<Mutex<Option<Stop>>>,
+    writers: super::Feeds,
 }
 
 impl Feed {
-    fn start(thread: String, tx: UnboundedSender<Incoming>) -> Feed {
+    fn start(thread: String, tx: UnboundedSender<Incoming>, writers: super::Feeds) -> Feed {
         let (ended, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
-        let (t, e, s) = (thread.clone(), ended.clone(), stop.clone());
-        std::thread::Builder::new().name("j4n-app chat".into()).spawn(move || chat_feed(&t, &e, &s, &tx)).ok();
-        Feed { thread, ended, stop }
+        let (t, e, s, w) = (thread.clone(), ended.clone(), stop.clone(), writers.clone());
+        std::thread::Builder::new().name("j4n-app chat".into()).spawn(move || chat_feed(&t, &e, &s, &tx, &w)).ok();
+        Feed { thread, ended, stop, writers }
     }
 
     fn end(self) {
         self.ended.store(true, Ordering::SeqCst);
+        if let Ok(mut writers) = self.writers.lock() {
+            writers.remove(&self.thread);
+        }
         if let Some(stop) = self.stop.lock().ok().and_then(|mut s| s.take()) {
             stop.stop();
         }
@@ -259,23 +266,24 @@ impl Feeds {
         let open: Vec<&str> = s.chats.open(&s.ui.closed).map(|c| c.id.as_str()).collect();
         let left = open.get(s.ui.tab).copied().unwrap_or(s.shell.thread.as_str());
         let right = (s.ui.split && s.ui.split_tab != s.ui.tab).then(|| open.get(s.ui.split_tab).copied()).flatten().filter(|r| *r != left);
-        Self::keep(&mut self.left, Some(left).filter(|l| !l.is_empty()), tx);
-        Self::keep(&mut self.right, right, tx);
+        Self::keep(&mut self.left, Some(left).filter(|l| !l.is_empty()), tx, &self.writers);
+        Self::keep(&mut self.right, right, tx, &self.writers);
     }
 
-    fn keep(feed: &mut Option<Feed>, want: Option<&str>, tx: &UnboundedSender<Incoming>) {
+    fn keep(feed: &mut Option<Feed>, want: Option<&str>, tx: &UnboundedSender<Incoming>, writers: &super::Feeds) {
         if feed.as_ref().map(|f| f.thread.as_str()) == want {
             return;
         }
         if let Some(old) = feed.take() {
             old.end();
         }
-        *feed = want.map(|thread| Feed::start(thread.to_string(), tx.clone()));
+        *feed = want.map(|thread| Feed::start(thread.to_string(), tx.clone(), writers.clone()));
     }
 }
 
 /// One chat feed: connect, watch the chat of `thread`, pass its rows on; reconnect after an end, until the feed is ended.
-fn chat_feed(thread: &str, ended: &AtomicBool, stop: &Mutex<Option<Stop>>, tx: &UnboundedSender<Incoming>) {
+/// While it watches, its writing half is in `writers`, so the window can ask the chat's older turns on this connection.
+fn chat_feed(thread: &str, ended: &AtomicBool, stop: &Mutex<Option<Stop>>, tx: &UnboundedSender<Incoming>, writers: &super::Feeds) {
     while !ended.load(Ordering::SeqCst) {
         if let Ok((mut conn, hello)) = connect_conn() {
             if let (Ok(handle), Ok(mut slot)) = (conn.stopper(), stop.lock()) {
@@ -288,6 +296,9 @@ fn chat_feed(thread: &str, ended: &AtomicBool, stop: &Mutex<Option<Stop>>, tx: &
             // The chat J4n opened on is the connection's own; any other is entered (the top, `""`, is never a tab).
             let entered = thread == hello.thread || conn.send(&Client::Enter { id: super::next_id(), chat: thread.to_string() }).is_ok();
             if entered && conn.send(&watch(Topic::Chat, thread, None)).is_ok() {
+                if let (Ok(writer), Ok(mut all)) = (conn.writer(), writers.lock()) {
+                    all.insert(thread.to_string(), writer);
+                }
                 while let Ok(Some(msg)) = conn.take() {
                     if matches!(msg, Server::Rows { topic: Topic::Chat, .. }) && tx.unbounded_send(Incoming::Chat(thread.to_string(), msg)).is_err() {
                         return;

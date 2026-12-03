@@ -11,6 +11,9 @@ scripts/app-check all        # also the unit tests and clippy with warnings as e
 $HOME/.cache/j4n-app-target/release/j4n-app --fixture app/fixtures/demo.json
 $HOME/.cache/j4n-app-target/release/j4n-app             # live: attaches to `j4n serve` (setting wire.on) through $J4N_HOME/run
 scripts/app-shot chat app/fixtures/demo.json 1280x800 out.png
+# the icon: the desktop file named by the window's app id, and the icon it names
+install -Dm644 app/dist/j4n-app.desktop ~/.local/share/applications/j4n-app.desktop
+install -Dm644 app/assets/icon/j4n-app.svg ~/.local/share/icons/hicolor/scalable/apps/j4n-app.svg
 ```
 
 Options: `--fixture FILE`, `--screen NAME` (shell chat split approval[-open|-closed][:X[n]] tasks log palette settings usage connect
@@ -23,7 +26,7 @@ packs first-run terminal browser), `--size WxH`, `--palette tidewater|verdigris|
 |---|---|---|
 | `src/theme/` | the role tokens, the five palettes in both modes (`palettes.toml`), the motion switch | the foundation |
 | `src/parts/` | every shared part: scales, `Kc`, `Grp`, place tag, chip, caps header, model label, time, switch, status dot, `Mk`, motion, the text field | the foundation |
-| `src/shell/` | the window: header, rail, tab strip, side stack, status line, narrow and wide layouts, the keys | the foundation |
+| `src/shell/` | the window: header, rail (or the bottom bar when narrow), tab strip, panels, status line, the layout at each width, the keys | the foundation |
 | `src/source/` | live (two `Link`s on their own threads) and fixture sources, the `Outbox` a screen sends through | the foundation |
 | `src/model/<group>.rs` | the view-model of a screen group, every §Data field; a field the core does not send yet names its §Data row | that screen group |
 | `src/screens/<group>.rs` | the screen group's views, filling the registry's slots in its `register` | that screen group |

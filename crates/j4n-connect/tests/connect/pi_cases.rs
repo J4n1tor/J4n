@@ -69,7 +69,7 @@ fn the_real_omp_capture_replays() {
     assert!(joined(&evs, reasoning).contains("9.9 > 9.11"));
     assert!(!joined(&evs, text).is_empty());
     assert!(evs.iter().any(|e| matches!(e, RunEv::Shell { cmd, exit: 0, .. } if cmd == "cat a.txt")));
-    assert!(evs.iter().any(|e| matches!(e, RunEv::Tool { name, end: true, detail } if name == "write" && !detail.starts_with("failed"))));
+    assert!(evs.iter().any(|e| matches!(e, RunEv::Tool { name, end: true, detail, .. } if name == "write" && !detail.starts_with("failed"))));
     assert!(evs.iter().any(|e| matches!(e, RunEv::Changed(p) if !p.is_empty())), "a write that went well is a change: {evs:?}");
     assert!(session.is_some());
     assert!(model.is_some_and(|m| m.contains("glm")));
@@ -200,6 +200,8 @@ fn a_pi_turn_runs_live_and_its_session_is_named_by_the_child() {
     assert_eq!(b.events("run.shell").len(), 1);
     assert!(b.events("run.tool_call").len() == 1);
     assert_eq!(row.spent, row.spent.max(1), "the cost is counted");
+    // pi says no list over RPC: its 0 left is no plan seen (OP1)
+    assert_eq!(b.events("task.settled")[0].data["list"], "not seen");
 }
 
 #[test]

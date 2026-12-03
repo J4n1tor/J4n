@@ -77,7 +77,6 @@ struct Open {
     /// What each tool call is (`execute`, `edit`…), by its id, for when it ends.
     kinds: HashMap<String, Tool>,
     cost: f64,
-    plan_left: u32,
     cancelled: bool,
     task: String,
     site: String,
@@ -237,7 +236,8 @@ impl Inner {
                 let cmd = u.pointer("/rawInput/command").and_then(Value::as_str).map(String::from);
                 let target = paths.first().cloned().unwrap_or_default();
                 turn.kinds.insert(id, Tool { kind, title: title.clone(), cmd, paths });
-                turn.out.send(RunEv::Tool { name: title, detail: target, end: false });
+                let hash = u.get("rawInput").map(|i| j4n_core::doer::call_hash(&title, &i.to_string())).unwrap_or_default();
+                turn.out.send(RunEv::Tool { name: title, detail: target, end: false, hash });
             }
             "tool_call_update" => {
                 let status = text("status");
@@ -253,14 +253,19 @@ impl Inner {
                     let cmd = u.pointer("/rawInput/command").and_then(Value::as_str).map(String::from).or(tool.cmd).or_else(|| Some(text("title")).filter(|t| !t.is_empty())).unwrap_or(tool.title);
                     turn.out.send(RunEv::Shell { cmd, out, exit: i32::from(failed) });
                 } else {
-                    turn.out.send(RunEv::Tool { name: tool.title, detail: if failed { format!("failed: {}", clip(&out, 160)) } else { clip(&out, 160) }, end: true });
+                    turn.out.send(RunEv::Tool { name: tool.title, detail: if failed { format!("failed: {}", clip(&out, 160)) } else { clip(&out, 160) }, end: true, hash: String::new() });
                     if !failed && matches!(tool.kind.as_str(), "edit" | "delete" | "move") && !tool.paths.is_empty() {
                         turn.out.send(RunEv::Changed(tool.paths));
                     }
                 }
             }
             "plan" => {
-                turn.plan_left = u.get("entries").and_then(Value::as_array).map_or(0, |e| e.iter().filter(|x| x.get("status").and_then(Value::as_str) != Some("completed")).count() as u32);
+                // a plan update is the whole list again: it is said as the doer's list, the one source of what is left
+                let entries = u.get("entries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+                let status = |x: &Value, s: &str| x.get("status").and_then(Value::as_str) == Some(s);
+                let open = entries.iter().filter(|x| !status(x, "completed")).count().min(u32::MAX as usize) as u32;
+                let active = entries.iter().find(|x| status(x, "in_progress")).and_then(|x| x.get("content")).and_then(Value::as_str).map(|w| clip(w.trim(), 120)).unwrap_or_default();
+                turn.out.send(RunEv::List { open, total: entries.len().min(u32::MAX as usize) as u32, active });
             }
             "usage_update" => {
                 if let Some(total) = u.pointer("/cost/amount").and_then(Value::as_f64) {
@@ -394,7 +399,7 @@ impl Session {
     fn begin(&self, out: Emit, task: String, site: String, read_only: ReadOnly) {
         *lock(&self.inner.activity) = Some(Instant::now());
         lock(&self.inner.decided).clear();
-        *lock(&self.inner.turn) = Some(Open { out, para: String::new(), said: None, kinds: HashMap::new(), cost: 0.0, plan_left: 0, cancelled: false, task, site, read_only, refused: Vec::new(), told: 0 });
+        *lock(&self.inner.turn) = Some(Open { out, para: String::new(), said: None, kinds: HashMap::new(), cost: 0.0, cancelled: false, task, site, read_only, refused: Vec::new(), told: 0 });
     }
 
     /// `initialize` and then `session/new` (or `session/load` in `resume`): the id of the session, and whether it was loaded.
@@ -445,7 +450,7 @@ impl Session {
                         // opencode ends the turn when a request is answered no, with nothing said: the agent is told what was refused and to go on without it, so the
                         // task ends with an answer and not with the refusal; twice at most
                         if turn.refused.is_empty() || turn.said.as_deref().is_some_and(|s| !s.trim().is_empty()) || turn.told >= 2 || cancelled {
-                            Some(RunEv::End { answer: turn.said.clone(), todo_left: turn.plan_left })
+                            Some(RunEv::End { answer: turn.said.clone() })
                         } else {
                             turn.told += 1;
                             again = true;
@@ -610,7 +615,7 @@ impl Doer for Acp {
     }
 
     fn caps(&self) -> Caps {
-        Caps { live: false, resume: true, walled: self.c.guard.is_some(), ..Caps::default() }
+        Caps { live: false, resume: true, walled: self.c.guard.is_some(), plan: true, ..Caps::default() }
     }
 
     fn shutdown(&self) {
@@ -709,7 +714,8 @@ impl Run for AcpRun {
                 self.session.stop();
                 Ok(())
             }
-            RunCtl::Told { .. } => Ok(()),
+            // no stop is said (`Caps::stop` is off): nothing waits for a word
+            RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release => Ok(()),
             RunCtl::Steer(_) => Err(Problem::refused(&self.id, "the protocol has no steer: the run is stopped and started again")),
         }
     }
@@ -735,7 +741,7 @@ mod tests {
             decided: Mutex::new(HashMap::new()),
         };
         let (out, seen) = Emit::channel();
-        *lock(&inner.turn) = Some(Open { out, para: String::new(), said: None, kinds: HashMap::new(), cost: 0.0, plan_left: 0, cancelled: false, task: "t1".into(), site: "/p".into(), read_only: ReadOnly::No, refused: Vec::new(), told: 0 });
+        *lock(&inner.turn) = Some(Open { out, para: String::new(), said: None, kinds: HashMap::new(), cost: 0.0, cancelled: false, task: "t1".into(), site: "/p".into(), read_only: ReadOnly::No, refused: Vec::new(), told: 0 });
         let options = json!([{ "optionId": "allow", "name": "Allow once", "kind": "allow_once" }]);
         // the agent's request puts the question; the answer before it, which has replied and now puts the head, comes after it
         inner.permission(json!(1), &json!({ "toolCall": { "toolCallId": "c1", "title": "rm -rf x", "kind": "execute", "rawInput": { "command": "rm -rf x" } }, "options": options }));

@@ -11,6 +11,45 @@ api = 1
 # that applies is run): the folder's `.venv/bin/python` (a path in the folder, found when the file is there), then `uv run` where `uv.lock` is
 # there and `uv` is on the `PATH` (`if_found`; frozen and offline, so a check never installs or downloads), then the machine's `python3`.
 
+# The project's own test script at the top of the folder comes first: it is how the project runs its suite, so a doer's green run of it
+# is the check's own command, and the check is not run again. It applies only where the script can run (`if_found`: its run bit set), and
+# a check started for a task is given the commit the task began at: there a script the task added or changed is passed over, as a
+# change of the script is no proof of the work. The three rows share one name, `script`. Their command is the project's own file, so it is
+# not one of the check lines a charter's `checks` says yes to.
+
+[[check]]
+id = "05-script"
+doc = "A project's own `run_tests.sh` at the top of the folder."
+files = ["run_tests.sh"]
+top = true
+if_found = true
+argv = ["./run_tests.sh"]
+timeout = "15m"
+pass_env = ["VIRTUAL_ENV"]
+unrunnable = ["read-only file system"]
+
+[[check]]
+id = "052-script"
+doc = "A project's own `test.sh` at the top of the folder."
+files = ["test.sh"]
+top = true
+if_found = true
+argv = ["./test.sh"]
+timeout = "15m"
+pass_env = ["VIRTUAL_ENV"]
+unrunnable = ["read-only file system"]
+
+[[check]]
+id = "051-script"
+doc = "A project's own `scripts/test.sh`."
+files = ["scripts/test.sh"]
+top = true
+if_found = true
+argv = ["scripts/test.sh"]
+timeout = "15m"
+pass_env = ["VIRTUAL_ENV"]
+unrunnable = ["read-only file system"]
+
 [[check]]
 id = "1-cargo"
 doc = "A Rust project's tests."

@@ -14,6 +14,7 @@ use super::{Registry, Slot};
 use crate::model::Store;
 use crate::model::settings::{Setting, SettingKind};
 use crate::source::{Outbox, next_id};
+use crate::private::Private;
 use crate::theme::{Mode, Palette, Theme};
 use gpui::{App, AppContext, Div, Entity, Focusable, SharedString, Styled, Window, px};
 use j4n_wire::Client;
@@ -33,7 +34,7 @@ const COLUMN: f32 = 760.0;
 
 /// The page's side gutter: 16 in a narrow window, else 24.
 fn gutter(window: &Window) -> f32 {
-    if f32::from(window.viewport_size().width) < crate::shell::NARROW { crate::parts::sp::S16 } else { crate::parts::sp::S24 }
+    if f32::from(window.viewport_size().width) < crate::shell::layout::WIDE_FROM { crate::parts::sp::S16 } else { crate::parts::sp::S24 }
 }
 
 /// One line of words cut with "…" to the room it is given (the caller sets that room: `flex_1` in a row, the width of a
@@ -79,44 +80,59 @@ fn set_app(key: &str, value: &Json, cx: &mut App) {
             let mode = Mode::by_name(word).unwrap_or(system);
             let palette = theme.palette;
             theme.set(palette, mode);
+            theme.follow = word == crate::remember::SYSTEM;
         }
         "app.motion" => theme.motion = value.as_bool().unwrap_or(true),
+        "app.private" => theme.private = Private::by_name(word).unwrap_or_default(),
         _ => {}
     }
     // Every view takes its colours from the theme: all are drawn again, not only this one.
     cx.refresh_windows();
 }
 
-/// The rows to show: J4n's, with the app's own look rows first (from the fixture when it has them, else made here), their
+/// The rows to show: J4n's, with the app's own look rows first (each from the fixture when it has it, else made here), their
 /// values read from the theme.
 fn rows_with_app(rows: &[Setting], theme: &Theme) -> Vec<Setting> {
     let mut out: Vec<Setting> = rows.to_vec();
-    if !out.iter().any(|r| r.key.starts_with(APP)) {
-        let row = |key: &str, name: &str, help: &str, kind: SettingKind, choices: Vec<String>, default: Json| Setting {
-            key: key.into(),
-            name: name.into(),
-            section: "Look".into(),
-            kind,
-            choices,
-            default,
-            help: help.into(),
-            live: true,
-            ..Setting::default()
-        };
-        let palettes = Palette::ALL.iter().map(|p| p.name().to_string()).collect();
-        let modes = vec!["system".into(), "dark".into(), "light".into()];
-        let made = vec![
-            row("app.palette", "Palette", "the colours of the app", SettingKind::Choice, palettes, Json::from("tidewater")),
-            row("app.mode", "Mode", "dark or light, or as the desktop", SettingKind::Choice, modes, Json::from("system")),
-            row("app.motion", "Motion", "animations; off, nothing moves", SettingKind::Bool, Vec::new(), Json::from(true)),
-        ];
-        out.splice(0..0, made);
+    let row = |key: &str, name: &str, help: &str, kind: SettingKind, choices: Vec<String>, default: Json| Setting {
+        key: key.into(),
+        name: name.into(),
+        section: "Look".into(),
+        kind,
+        choices,
+        default,
+        help: help.into(),
+        live: true,
+        ..Setting::default()
+    };
+    let palettes = Palette::ALL.iter().map(|p| p.name().to_string()).collect();
+    let modes = vec!["dark".into(), "light".into(), crate::remember::SYSTEM.into()];
+    let made = vec![
+        row("app.palette", "Palette", "the colours of the app", SettingKind::Choice, palettes, Json::from("tidewater")),
+        row("app.mode", "Mode", "dark or light, or the desktop's at each start", SettingKind::Choice, modes, Json::from("dark")),
+        row("app.motion", "Motion", "animations; off, nothing moves", SettingKind::Bool, Vec::new(), Json::from(true)),
+        row(
+            "app.private",
+            "Sharing",
+            "while the screen is shared: on hides every account's usage, bars shows only the windows' %",
+            SettingKind::Choice,
+            Private::ALL.iter().map(|p| p.name().to_string()).collect(),
+            Json::from("off"),
+        ),
+    ];
+    // A row the fixture lacks goes after the app rows it has.
+    for made in made {
+        if !out.iter().any(|r| r.key == made.key) {
+            let at = out.iter().rposition(|r| r.key.starts_with(APP)).map_or(0, |i| i + 1);
+            out.insert(at, made);
+        }
     }
     for row in out.iter_mut() {
         match row.key.as_str() {
             "app.palette" => row.value = Json::from(theme.palette.name()),
-            "app.mode" if row.value.as_str() != Some("system") => row.value = Json::from(theme.mode.name()),
+            "app.mode" => row.value = Json::from(if theme.follow { crate::remember::SYSTEM } else { theme.mode.name() }),
             "app.motion" => row.value = Json::from(theme.motion),
+            "app.private" => row.value = Json::from(theme.private.name()),
             _ => {}
         }
     }

@@ -40,6 +40,8 @@ pub const ID: &str = "claude";
 
 /// How long the CLI is given to answer `--version` or `auth status`.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
+/// The longest a child's stops wait for the loop's word when its first run has no stop to answer.
+const HOOK_WAIT: Duration = Duration::from_secs(120);
 
 /// The setting that gives a print-mode child its list tools (`TaskCreate`, `TaskUpdate`, `TaskList`): claude 2.1.310 leaves them to the
 /// interactive program and to some models, so the doer's open list (`todo_left`) is empty in a headless run without it.
@@ -112,8 +114,9 @@ pub struct Config {
     /// Children kept at once, and how long an idle one is kept (the plan's numbers).
     pub live_max: usize,
     pub idle: Duration,
-    /// How long a child may stay mute after it has been sent its message.
-    pub init_timeout: Duration,
+    /// How long a child may stay mute after it has been sent its message; None: as long as the run says (`StartCx::start_wait`, the
+    /// setting `doer.start_wait`).
+    pub init_timeout: Option<Duration>,
 }
 
 impl Default for Config {
@@ -134,7 +137,7 @@ impl Default for Config {
             project: Default::default(),
             live_max: 3,
             idle: Duration::from_secs(600),
-            init_timeout: Duration::from_secs(30),
+            init_timeout: None,
         }
     }
 }
@@ -305,7 +308,7 @@ impl Doer for Claude {
     }
 
     fn caps(&self) -> Caps {
-        Caps { live: true, resume: true, compact: true, skills: true, tools: true, ..Caps::default() }
+        Caps { live: true, resume: true, compact: true, skills: true, tools: true, plan: true, stop: true, keeps_folder: true, ..Caps::default() }
     }
 
     fn shutdown(&self) {
@@ -336,7 +339,7 @@ impl Doer for Claude {
         let mut session = None;
         match resume.as_deref().map(|id| self.pool.reusable(id, &want, &dir)) {
             Some(Reuse::Live(s)) => {
-                s.begin(turn.clone(), cx.out.clone());
+                s.begin(turn.clone(), cx.out.clone(), cx.stop);
                 if s.prompt(&text).is_ok() {
                     session = Some(s);
                 } else {
@@ -365,15 +368,17 @@ impl Doer for Claude {
                 let mut full = argv.clone();
                 full.extend(resume.iter().flat_map(|id| ["--resume".to_string(), id.clone()]));
                 let launch = cx.wrap(Launch { login: self.cfg.login.clone(), ..Launch::new(full, dir.clone(), env.clone()) });
-                let s = Session::spawn(&launch, want, &env, (resume.is_none() && which == profile::Which::Lean).then_some(dir.clone()))
+                // the child's own wait for the hook's answer is longer than this, so the run's word, or its own let go, always reaches it
+                let stop_wait = cx.stop.unwrap_or(HOOK_WAIT);
+                let s = Session::spawn(&launch, want, &env, (resume.is_none() && which == profile::Which::Lean).then_some(dir.clone()), stop_wait)
                     .map_err(|e| Problem::refused(ID, format!("could not start `{}`: {e}", self.cfg.program)))?;
                 self.pool.insert(s.clone());
-                s.begin(turn, cx.out.clone());
+                s.begin(turn, cx.out.clone(), cx.stop);
                 if let Err(e) = s.prompt(&text) {
                     s.stop();
                     return Err(Problem::refused(ID, e));
                 }
-                watch(Arc::downgrade(&s), self.cfg.init_timeout);
+                watch(Arc::downgrade(&s), self.cfg.init_timeout.unwrap_or(cx.start_wait));
                 s
             }
         };
@@ -411,6 +416,8 @@ impl Run for ClaudeRun {
                 self.session.told(&local, why);
                 Ok(())
             }
+            RunCtl::Hold(reason) => self.session.word(Some(&reason)),
+            RunCtl::Release => self.session.word(None),
             // claude has no abort: the child goes (the pool drops it at the next start), the transcript stays, and a new run
             // resumes it
             RunCtl::Abort | RunCtl::Kill => {

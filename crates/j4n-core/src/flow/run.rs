@@ -483,7 +483,7 @@ impl Go {
 
     fn finish(&self, answer: String) {
         self.event("flow.ended", json!({ "flow": self.flow.id() }));
-        self.out.send(RunEv::End { answer: Some(answer), todo_left: 0 });
+        self.out.send(RunEv::End { answer: Some(answer) });
     }
 
     /// Where the walk is when it is at the step `id`.

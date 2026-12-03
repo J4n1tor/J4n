@@ -4,7 +4,7 @@
 
 use crate::model::connect::{Check, FirstRunModel, sentence_runs};
 use crate::model::{RunState, Store, Surface};
-use crate::parts::{Dot, Grp, GrpItem, GrpTone, age, sp, status_dot, ty, wordmark};
+use crate::parts::{Dot, Grp, GrpItem, GrpTone, Press, age, sp, status_dot, ty, wordmark};
 use crate::theme::{ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -90,10 +90,9 @@ impl FirstRunView {
             div()
                 .id(("first-run-act", n))
                 .flex_none()
-                .cursor_pointer()
                 .text_color(t.accent)
                 .font_weight(FontWeight::SEMIBOLD)
-                .hover(|d| d.underline())
+                .press_with(t, |d| d.underline())
                 .child(SharedString::from(c.act.clone()))
                 .on_click(cx.listener(|this, _, _, cx| this.update(cx, |s| s.ui.surface = Surface::Connect)))
                 .into_any_element()
@@ -125,7 +124,7 @@ impl FirstRunView {
             .child(right)
     }
 
-    fn sentences(&self, m: &FirstRunModel, t: &Tokens, scale: f32) -> Div {
+    fn sentences(&self, m: &FirstRunModel, t: &Tokens) -> Div {
         let value = HighlightStyle {
             color: Some(t.accent),
             font_weight: Some(FontWeight::SEMIBOLD),
@@ -136,7 +135,7 @@ impl FirstRunView {
             .flex()
             .flex_col()
             .gap(px(sp::S24))
-            .child(wordmark(t, ty::WORD, scale))
+            .child(wordmark(t, ty::WORD))
             .child(div().flex().flex_col().text_size(px(ty::SENTENCE)).line_height(relative(2.1)).text_color(t.text_muted).children(m.sentences.iter().map(|s| {
                 let mut text = String::new();
                 let mut marks = Vec::new();
@@ -159,7 +158,7 @@ fn cap(name: &str) -> String {
 }
 
 impl Render for FirstRunView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<FirstRunView>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<FirstRunView>) -> impl IntoElement {
         let t = cx.theme().t;
         let m = self.store.read(cx).first_run.clone();
         let checking = m.running && !m.started;
@@ -171,7 +170,7 @@ impl Render for FirstRunView {
         } else {
             ("Start", "Every word can change later in Settings.".to_string())
         };
-        let body = if checking { self.checklist(&m, &t, cx) } else { self.sentences(&m, &t, window.scale_factor()) };
+        let body = if checking { self.checklist(&m, &t, cx) } else { self.sentences(&m, &t) };
         let foot = div()
             .flex()
             .items_center()

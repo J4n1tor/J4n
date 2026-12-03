@@ -14,8 +14,8 @@ use super::{Registry, Slot};
 use crate::model::approval::CardKind;
 use crate::model::term_browser::{BrowserModel, TermBlock};
 use crate::model::{Note, Store};
-use crate::parts::{Dot, agent_dot, Grp, GrpItem, GrpTone, MONO_FONT, age, caps, kc, model_label, place, r, sp, status_dot, ty, with_key};
-use crate::shell::keys::{BackToInput, OpenPalette};
+use crate::parts::{Dot, Grp, GrpItem, GrpTone, MONO_FONT, Press, age, agent_dot, caps, empty_state, kc, model_label, place, r, sp, status_dot, ty, with_key};
+use crate::shell::keys::{BackToInput, OpenPalette, PopOut};
 use crate::source::{Outbox, say};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
@@ -55,9 +55,12 @@ const CURSOR_H: f32 = 14.0;
 /// The window's chords a focused terminal keeps for itself (`terminal.md` §4.3b): a shell or a TUI in it needs Ctrl+K, Ctrl+W,
 /// Esc and the rest. Only Ctrl+Space is the app's there, the prefix: Ctrl+Space then Esc goes back to the message box, then K
 /// opens Ctrl+K; Ctrl+Space twice sends it on.
-const TERMINAL_KEEPS: [&str; 20] = [
+/// Ctrl+` is not kept: it is the Terminal panel's own key, and pressed in a focused terminal it hides the panel. The panels'
+/// other chords are kept (Ctrl+J is a line feed in a shell); Ctrl+Space then O takes the panel out to its window or back.
+const TERMINAL_KEEPS: [&str; 30] = [
     "ctrl-k", "ctrl-p", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9", "ctrl-w", "ctrl-\\",
-    "ctrl-b", "ctrl-`", "escape", "ctrl-alt-p", "ctrl-alt-l", "ctrl-alt-m", "ctrl-q",
+    "alt-1", "alt-2", "alt-3", "alt-4", "ctrl-b", "ctrl-j", "ctrl-shift-a", "ctrl-shift-o", "ctrl-alt-left", "ctrl-alt-right", "ctrl-alt-up", "ctrl-alt-down", "escape",
+    "ctrl-alt-p", "ctrl-alt-l", "ctrl-alt-m", "ctrl-q",
 ];
 
 pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window, cx: &mut App) {
@@ -68,7 +71,10 @@ pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window,
     cx.bind_keys(TERMINAL_KEEPS.map(|keys| KeyBinding::new(keys, NoAction, Some("Terminal"))));
     let s = store.clone();
     cx.on_action(move |_: &TakeOver, cx| take_over(&s, cx));
+    panel_views(reg, store, cx);
+}
 
+pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, cx: &mut App) {
     let term = cx.new(|cx| TermView::new(store.clone(), cx));
     reg.put_focus(Slot::Terminal, term.read(cx).focus.clone());
     reg.put(Slot::Terminal, term);
@@ -165,7 +171,8 @@ impl TermView {
     }
 
     /// Every key of a focused terminal is the terminal's: typed at the prompt while the operator has the keys, else dropped (an
-    /// agent types there). After the prefix, Esc goes back to the message box and K opens Ctrl+K.
+    /// agent types there). After the prefix, Esc goes back to the message box, K opens Ctrl+K and O takes the panel out to its
+    /// own window (or docks it back from there).
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<TermView>) {
         cx.stop_propagation();
         let k = &ev.keystroke;
@@ -174,6 +181,7 @@ impl TermView {
             match k.key.as_str() {
                 "escape" => window.dispatch_action(Box::new(BackToInput), cx),
                 "k" => window.dispatch_action(Box::new(OpenPalette), cx),
+                "o" => window.dispatch_action(Box::new(PopOut), cx),
                 _ => {}
             }
             cx.notify();
@@ -238,7 +246,7 @@ impl Render for TermView {
             .overflow_y_scroll()
             .text_size(px(ty::ROW));
         if term.blocks.is_empty() && term.place.label.is_empty() {
-            return body.child(div().text_color(t.text_muted).child("No terminal open"));
+            return body.p_0().child(empty_state(&t, "No terminal open.", Some("J4n opens one when a task runs a program.")));
         }
         let now = crate::now_ms();
         body.children(term.blocks.iter().enumerate().map(|(n, b)| match b.held {
@@ -247,7 +255,7 @@ impl Render for TermView {
         }))
         .child(prompt(&t, &self.line, term.keys.is_none(), focused))
         .when(self.armed, |d| {
-            d.child(div().flex().gap(px(sp::S12)).text_color(t.text_faint).child(with_key(&t, "back", "Esc")).child(with_key(&t, "go", "K")))
+            d.child(div().flex().gap(px(sp::S12)).text_color(t.text_faint).child(with_key(&t, "back", "Esc")).child(with_key(&t, "go", "K")).child(with_key(&t, "window", "O")))
         })
     }
 }
@@ -410,9 +418,8 @@ fn term_head(store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let hover = t.text;
     let take = div()
         .id("take-over")
-        .cursor_pointer()
         .text_color(t.text_muted)
-        .hover(move |st| st.text_color(hover))
+        .press_with(t, move |st| st.text_color(hover))
         .child(with_key(t, "take over", "Ctrl+Space"))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -426,31 +433,18 @@ fn no_browser(b: &BrowserModel) -> bool {
     b.account.is_empty() && b.url.is_empty() && b.actions.is_empty()
 }
 
-/// The browser's line: collapsed (32), the account place and what J4n does now; open, the account place, the page and the
-/// window's key.
+/// The Browser panel's header: the account place, the page, and `paused` while the operator holds it.
 fn browser_head(_store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let t = &theme.t;
     let b = &s.browser;
     let row = div().flex().items_center().gap(px(sp::S8)).w_full().min_w(px(0.0)).text_size(px(ty::ROW)).whitespace_nowrap();
     if no_browser(b) {
-        return row.child(div().text_color(t.text_faint).child("no window open")).into_any_element();
+        return row.into_any_element();
     }
     let row = row.child(place(t, &b.place));
     let text = |colour| div().min_w(px(0.0)).overflow_hidden().text_color(colour);
-    if s.ui.side.browser_open {
-        return row
-            .child(text(t.text_muted).flex_1().font_family(MONO_FONT).child(SharedString::from(short_url(&b.url))))
-            .child(div().flex_none().text_color(t.text_muted).child(with_key(t, "window", "Ctrl+B")))
-            .into_any_element();
-    }
-    if b.paused {
-        return row.child(text(t.warn).child("paused")).into_any_element();
-    }
-    if b.acting.is_empty() {
-        return row.child(text(t.text_faint).child("J4n is not acting")).into_any_element();
-    }
-    row.child(status_dot(theme, "browser-acting", Dot::Runs, DOT))
-        .child(text(t.running).child(SharedString::from(format!("J4n {}", b.acting))))
+    row.child(text(t.text_muted).flex_1().font_family(MONO_FONT).child(SharedString::from(short_url(&b.url))))
+        .when(b.paused, |d| d.child(div().flex_none().text_color(t.warn).child("paused")))
         .into_any_element()
 }
 
@@ -475,7 +469,7 @@ fn browser_body(store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let b = &s.browser;
     let body = div().flex().flex_col().gap(px(sp::S10)).p(px(sp::S10)).text_size(px(ty::ROW));
     if no_browser(b) {
-        return body.child(div().text_color(t.text_muted).child("J4n opens a window here when a task needs a page.")).into_any_element();
+        return empty_state(t, "No browser window open.", Some("J4n opens one when a task needs a page.")).into_any_element();
     }
     let now = crate::now_ms();
     // The action not done yet: under way while J4n acts, stopped where it was when the operator paused it.

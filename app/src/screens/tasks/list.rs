@@ -4,7 +4,7 @@
 use super::{Forward, Next, Open, Prev, show_chat};
 use crate::model::tasks::{Task, TaskGroup, TasksModel};
 use crate::model::{Note, RunState, Store, Surface};
-use crate::parts::{Dot, age, caps, mark, model_label, place, sp, status_dot, tick_for, ty, usd, with_key};
+use crate::parts::{Dot, Press, age, caps, mark, model_label, place, sp, status_dot, tick_for, ty, usd, with_key};
 use crate::shell::keys::BackToInput;
 use crate::source::{self, Outbox};
 use crate::theme::{Theme, ThemeExt};
@@ -175,7 +175,7 @@ impl TasksView {
             .border_t_1()
             .border_color(t.border_subtle)
             .text_size(px(ty::ROW))
-            .cursor_pointer()
+            .press_on(t, selected)
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 this.select(&id, cx);
                 window.focus(&this.focus);
@@ -183,7 +183,7 @@ impl TasksView {
                     this.open(window, cx);
                 }
             }));
-        row = if selected { row.bg(t.selection) } else { row.hover(|s| s.bg(t.selection.opacity(0.5))) };
+        row = row.when(selected, |r| r.bg(t.selection));
         let done = group == TaskGroup::Done;
         let mut tail = div().w(px(MARK_W)).flex().flex_none().overflow_hidden();
         if let Some(m) = &task.mark {
@@ -256,7 +256,8 @@ impl Render for TasksView {
             .px(px(sp::S12))
             .text_size(px(ty::ROW))
             .text_color(t.text_muted)
-            .child(SharedString::from(format!("{} in 24h", usd(spent_day))))
+            // The day's spend is left out while the screen is shared (`app.private`).
+            .when(theme.private.shows_spend(), |d| d.child(SharedString::from(format!("{} in 24h", usd(spent_day)))))
             .child(div().flex_1())
             .when(can_stop, |d| d.child(with_key(&t, "stop", "x")))
             .when(picked.is_some(), |d| d.child(with_key(&t, "open", "↵")));
@@ -284,7 +285,7 @@ impl Render for TasksView {
                 .child(caps(&t, &format!("{} · {}", title(g), ts.len())));
             if fold {
                 header = header
-                    .cursor_pointer()
+                    .press(&t)
                     .child(div().text_size(px(ty::CAPS)).text_color(t.text_faint).child(if open { "▾" } else { "▸" }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.store.update(cx, |s, cx| {

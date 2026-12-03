@@ -22,4 +22,3 @@ app/assets/fonts/FragmentMono-Regular.ttf
 app/assets/fonts/HankenGrotesk-Regular.ttf
 app/assets/fonts/HankenGrotesk-SemiBold.ttf
 app/assets/fonts/HankenGrotesk-ExtraBold.ttf
-app/assets/fonts/RubikMonoOne-Regular.ttf

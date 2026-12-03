@@ -29,6 +29,19 @@ pub struct Row {
     /// Why a task that ended well did not do its job (`task.settled` says `not_run`): a check that could not run is no evidence, and no pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_run: Option<String>,
+    /// The lines that ended with exit 0 after its last change (`task.settled.green`): what a check started for it need not run again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub green: Vec<String>,
+    /// The commit its work began at (`task.settled.base`), for a task that worked in a repository: a check started for it passes over the
+    /// project's own test script when the task changed it.
+    #[serde(default, skip_serializing)]
+    pub base: Option<String>,
+    /// Why a task that ended well is not shown done (`task.settled.unproven`): a claim or a done-when it could not show, a hold it was let go from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<String>,
+    /// What it changed of what judges the work, in a task not about it (`task.settled.tampered`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tampered: Option<String>,
     #[serde(default)]
     pub todo_left: u32,
     /// The words of the item of the doer's list that was in hand when it ended with some left.
@@ -417,6 +430,10 @@ impl Fold for Book {
                     answer: None,
                     reason: None,
                     not_run: None,
+                    green: Vec::new(),
+                    base: None,
+                    unproven: None,
+                    tampered: None,
                     todo_left: 0,
                     active: String::new(),
                     session: None,
@@ -478,6 +495,9 @@ impl Fold for Book {
                     row.answer = text(d, "answer");
                     row.reason = text(d, "reason");
                     row.not_run = text(d, "not_run");
+                    row.green = d.get("green").and_then(|g| serde_json::from_value(g.clone()).ok()).unwrap_or_default();
+                    row.base = text(d, "base");
+                    (row.unproven, row.tampered) = (text(d, "unproven"), text(d, "tampered"));
                     row.active = text(d, "active").unwrap_or_default();
                     row.todo_left = d.get("todo_left").and_then(Json::as_u64).unwrap_or(0).min(u32::MAX.into()) as u32;
                     row.changed = d.get("changed").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();

@@ -165,7 +165,8 @@ pub struct UsageModel {
     pub accounts: Vec<Account>,
     /// The usage value as J4n sent it (live), for what the cards do not show yet.
     pub raw: Json,
-    /// The account card opened to its window over time (U2), by name; empty: the cards.
+    /// The account card opened to its window over time (U2), by the account's own name, not the one `app.private` draws;
+    /// empty: the cards.
     pub open: String,
 }
 
@@ -370,7 +371,7 @@ pub fn from_usage_value(store: &mut Store, value: &Json) {
     store.usage.accounts = accounts;
 }
 
-/// The words a group may carry that name the plan.
+/// The words a group's plan part starts with.
 const PLANS: [&str; 8] = ["free", "pro", "plus", "max", "team", "business", "enterprise", "api"];
 
 fn account_of_group(group: &str, at: usize) -> Account {
@@ -381,7 +382,8 @@ fn account_of_group(group: &str, at: usize) -> Account {
     for part in parts.iter().skip(1) {
         if let Some(back) = part.strip_prefix("limited, back in ") {
             account.notes.push(format!("limited, back in {back}"));
-        } else if PLANS.contains(&part.to_lowercase().as_str()) {
+        } else if PLANS.contains(&part.split(' ').next().unwrap_or_default().to_lowercase().as_str()) {
+            // `max`, or `max $200/mo` when the plan row has a price.
             account.plan = part.to_string();
         } else if login.is_empty() && *part != "default" {
             login = part.to_string();

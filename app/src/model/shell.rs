@@ -19,6 +19,11 @@ pub struct ShellModel {
     pub note: Option<Note>,
     /// The thread a line goes to when none is named (from J4n's hello).
     pub thread: String,
+    /// The topics this J4n serves (from its hello): a panel whose topic is not among them says so.
+    #[serde(skip)]
+    pub topics: Vec<String>,
+    /// A fixture's topics J4n would not serve, so a fixture shows the panels' unserved states.
+    pub unserved: Vec<String>,
 }
 
 /// How the app is connected.
@@ -76,6 +81,7 @@ pub fn hello(store: &mut Store, hello: &Hello) {
     store.shell.conn.server = format!("{} {}", hello.name, hello.version);
     store.shell.conn.head = hello.head;
     store.shell.thread = hello.thread.clone();
+    store.shell.topics = hello.topics.clone();
     // A head behind the last event held is another Log (J4n's folder was made anew): what is held is of the old one.
     if store.log.events.last().is_some_and(|e| e.seq > hello.head) {
         store.log.events.clear();
@@ -102,16 +108,16 @@ pub fn acked(store: &mut Store, said: &Said) {
 
 impl Busy {
     /// The status line's right side: what J4n waits on and for how long, or nothing. `first_ask`: the first open card's
-    /// letter and when it was asked (0: not known).
-    pub fn words(&self, now_ms: u64, first_ask: Option<(char, u64)>) -> String {
+    /// letter, when it was asked (0: not known) and its kind's word (`approval`, `question`).
+    pub fn words(&self, now_ms: u64, first_ask: Option<(char, u64, &str)>) -> String {
         let waited = |since: u64| crate::parts::age(now_ms.saturating_sub(since));
         if let Some(taking) = &self.taking {
             return format!("J4n is taking a line ({})", waited(taking.since_ms));
         }
         if self.asks > 0 {
             return match first_ask {
-                Some((letter, at)) if at > 0 => format!("J4n waits on: approval {letter} ({})", waited(at)),
-                Some((letter, _)) => format!("J4n waits on: approval {letter}"),
+                Some((letter, at, kind)) if at > 0 => format!("J4n waits on: {kind} {letter} ({})", waited(at)),
+                Some((letter, _, kind)) => format!("J4n waits on: {kind} {letter}"),
                 None => "J4n waits on you".into(),
             };
         }

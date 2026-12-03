@@ -3,11 +3,12 @@
 //! review · read · quick, cells proved / finished over 30 days; a row opens the items' *why this model* lines), and the
 //! deciders as one line with *+ add* `a`.
 
+use crate::private::{self, Private};
 use crate::model::Store;
 use crate::model::chat::Item;
 use crate::model::connect::{AccountRow, Agent, Health, KINDS, SignIn, Standing};
 use super::PAGE_W;
-use crate::parts::{Dot, agent_dot, plain_dot, age, caps, chip, kc, r, sp, status_dot, tag, ty};
+use crate::parts::{Dot, Press, age, agent_dot, caps, chip, kc, plain_dot, r, sp, status_dot, tag, ty};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -91,7 +92,7 @@ impl ConnectView {
                     .pt(px(sp::S8))
                     .border_t_1()
                     .border_color(t.border_subtle)
-                    .children(a.accounts.iter().map(|acc| self.account(acc, t, cx))),
+                    .children(a.accounts.iter().map(|acc| self.account(acc, &a.name, theme.private, t, cx))),
             );
         }
         card
@@ -118,9 +119,11 @@ impl ConnectView {
         grid.child(div().pt(px(sp::S4)).text_size(px(ty::CAPS)).text_color(t.text_faint).child("proved / finished · 30 days"))
     }
 
-    fn account(&self, acc: &AccountRow, t: &Tokens, cx: &mut Context<ConnectView>) -> Div {
+    /// `agent`: the card's, which names the account while the screen is shared (`app.private`).
+    fn account(&self, acc: &AccountRow, agent: &str, p: Private, t: &Tokens, cx: &mut Context<ConnectView>) -> Div {
+        let (label, signed_in) = private::connect_state(acc, agent, p);
         let (state, state_colour) = match acc.signin {
-            SignIn::SignedIn => (plan(acc), if acc.window_pct >= 80.0 { t.warn } else { t.text_muted }),
+            SignIn::SignedIn => (signed_in, if private::connect_warns(acc, p) { t.warn } else { t.text_muted }),
             SignIn::Open => ("sign-in window open".to_string(), t.running),
             SignIn::Waiting => ("waiting for the sign-in".to_string(), t.warn),
             SignIn::Failed => ("the sign-in failed".to_string(), t.error),
@@ -139,7 +142,7 @@ impl ConnectView {
             .gap(px(sp::S8))
             .text_size(px(ty::ROW))
             .child(agent_dot(t, acc.slot, 6.0))
-            .child(div().flex_none().child(SharedString::from(acc.name.clone())))
+            .child(div().flex_none().child(SharedString::from(label)))
             .when(acc.quarantined, |d| d.child(tag(t, "quarantined", None)))
             .child(div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_color(state_colour).child(SharedString::from(state)))
             .child(div().flex_1())
@@ -148,21 +151,14 @@ impl ConnectView {
                     div()
                         .id(SharedString::from(format!("signin-{name}")))
                         .flex_none()
-                        .cursor_pointer()
                         .when(strong, |d| d.text_color(t.accent).font_weight(FontWeight::SEMIBOLD))
                         .when(!strong, |d| d.text_color(t.text_muted))
-                        .hover(|d| d.underline())
+                        .press_with(t, |d| d.underline())
                         .child(act)
                         .on_click(cx.listener(move |this, _, _, cx| this.sign_in(name.clone(), cx))),
                 )
             })
     }
-}
-
-/// `max · 5h 42%`
-fn plan(acc: &AccountRow) -> String {
-    let pct = format!("5h {:.0}%", acc.window_pct);
-    if acc.plan.is_empty() { pct } else { format!("{} · {pct}", acc.plan) }
 }
 
 /// The card's first line: the agent's dot and name, version and where it was found, and on the right its health.
@@ -213,9 +209,8 @@ fn standing_row(t: &Tokens, row: &Standing, key: &str, open: bool) -> gpui::Stat
         .items_center()
         .py(px(sp::S4))
         .rounded(px(r::TAG))
-        .cursor_pointer()
         .when(open, |d| d.bg(t.selection))
-        .hover(|d| d.bg(t.selection))
+        .press_on(t, open)
         .child(div().w(px(LABEL_W)).flex_none().px(px(sp::S4)).text_color(t.text_muted).child(SharedString::from(label)))
         .children(KINDS.iter().map(|kind| {
             let cell = div().flex_1().min_w(px(0.0));
@@ -280,8 +275,7 @@ impl Render for ConnectView {
                     .flex_none()
                     .items_center()
                     .gap(px(sp::S6))
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(t.text))
+                    .press_with(&t, |d| d.text_color(t.text))
                     .child("+ add")
                     .child(kc(&t, "a"))
                     .on_click(cx.listener(|this, _, _, cx| this.add(cx))),

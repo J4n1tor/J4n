@@ -55,7 +55,7 @@ fn a_failed_command_is_a_shell_event_with_its_real_exit_code() {
     assert_eq!(r.ends, 1, "the result frame ends the turn once");
     assert!(r.evs.iter().any(|e| matches!(e, RunEv::Shell { cmd, out, exit: 3 } if cmd == "sh -c 'echo oops >&2; exit 3'" && out == "oops")), "{:?}", r.evs);
     assert!(
-        r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: false } if name == "Bash" && detail.contains("exits 3"))),
+        r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: false, .. } if name == "Bash" && detail.contains("exits 3"))),
         "the call is said before its result: {:?}",
         r.evs
     );
@@ -67,7 +67,7 @@ fn the_report_is_the_text_that_settled_last_and_it_is_the_loops_own_tail() {
     let r = replay("bash-exit-3-2.1.309.jsonl");
     let said = "The command exited with code 3 and printed \"oops\" to stderr.";
     assert_eq!(texts(&r.evs).concat(), said, "streamed once, not again when it settled");
-    assert!(matches!(r.evs.last(), Some(RunEv::End { answer: Some(a), todo_left: 0 }) if a == said), "{:?}", r.evs.last());
+    assert!(matches!(r.evs.last(), Some(RunEv::End { answer: Some(a) }) if a == said), "{:?}", r.evs.last());
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn an_older_read_turn_still_reads_and_the_new_kinds_of_frame_say_nothing() {
     let r = replay("read-turn-2.1.295.jsonl");
     assert_eq!(r.ends, 1);
     assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, end: false, .. } if name == "Read")));
-    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, end: true, detail } if name == "Read" && detail.contains("hello"))));
+    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, end: true, detail, .. } if name == "Read" && detail.contains("hello"))));
     assert!(!r.evs.iter().any(|e| matches!(e, RunEv::Notice(_) | RunEv::Error(_))), "{:?}", r.evs);
     assert!(matches!(r.evs.last(), Some(RunEv::End { answer: Some(a), .. }) if a.trim() == "hello"));
     let m = r.evs.iter().find_map(|e| if let RunEv::Metrics(m) = e { Some(*m) } else { None }).expect("a meter");
@@ -161,9 +161,9 @@ fn a_tool_turn_reasoning_tools_and_a_result_that_names_only_an_id() {
     assert!(r.evs.iter().any(|e| matches!(e, RunEv::Message { role: Role::Reasoning, text } if text.contains("list the files"))));
     // the result frame names only the id: the command comes from the call
     assert!(r.evs.iter().any(|e| matches!(e, RunEv::Shell { cmd, out, exit: 0 } if cmd == "ls -1" && out.contains("Cargo.toml"))));
-    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: false } if name == "Bash" && detail == "List files")));
+    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: false, .. } if name == "Bash" && detail == "List files")));
     // array-form content on a flagged result: a failed Read
-    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: true } if name == "Read" && detail.starts_with("failed: ") && detail.contains("[package]"))));
+    assert!(r.evs.iter().any(|e| matches!(e, RunEv::Tool { name, detail, end: true, .. } if name == "Read" && detail.starts_with("failed: ") && detail.contains("[package]"))));
     // settled text that was never streamed has its place, once
     assert_eq!(texts(&r.evs), vec!["Two entries: Cargo.toml and src."]);
     assert!(matches!(r.evs.last(), Some(RunEv::End { answer: Some(a), .. }) if a == "Two entries: Cargo.toml and src."));
@@ -334,7 +334,10 @@ fn a_kind_of_frame_that_cannot_be_read_is_said_once_in_a_run_and_the_kinds_that_
 fn a_question_cannot_be_asked_outside_a_turn_and_a_cancelled_one_is_named() {
     let req = json!({ "type": "control_request", "request_id": "r9", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" } } }).to_string();
     let mut tr = Translator::new(&BTreeMap::new());
-    assert!(tr.line(&req, None).ask.is_none());
+    let outside = tr.line(&req, None);
+    assert!(outside.ask.is_none());
+    // the child waits for an answer to every question: outside a turn it is a no at once, never silence
+    assert_eq!(outside.reply, Some(("r9".to_string(), Ok(json!({ "behavior": "deny", "message": "no turn is open: J4n allows nothing outside a turn" })))));
     let other = json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "hook_callback" } }).to_string();
     let dir = Scratch::new("t");
     assert!(tr.line(&other, Some(&turn(dir.path()))).ask.is_none(), "only can_use_tool is a question");
@@ -449,7 +452,7 @@ fn finish(text: &str) -> String {
 
 fn answer_of(lines: Vec<String>) -> Option<String> {
     match replay_lines(&lines, &BTreeMap::new()).evs.pop() {
-        Some(RunEv::End { answer, .. }) => answer,
+        Some(RunEv::End { answer }) => answer,
         other => panic!("no end: {other:?}"),
     }
 }
@@ -654,8 +657,11 @@ fn result() -> String {
     json!({"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s","usage":{}}).to_string()
 }
 
+/// What is left when the turn ends, as the engine counts it: the open items of the last list the turn said (none said: 0).
 fn left(lines: &[String]) -> Option<u32> {
-    replay_lines(lines, &BTreeMap::new()).evs.iter().rev().find_map(|e| if let RunEv::End { todo_left, .. } = e { Some(*todo_left) } else { None })
+    let evs = replay_lines(lines, &BTreeMap::new()).evs;
+    let end = evs.iter().position(|e| matches!(e, RunEv::End { .. }))?;
+    Some(evs[..end].iter().rev().find_map(|e| if let RunEv::List { open, .. } = e { Some(*open) } else { None }).unwrap_or(0))
 }
 
 #[test]
@@ -710,6 +716,30 @@ fn a_change_of_the_doers_list_is_said_once_with_the_words_of_the_item_in_progres
     let all = lists(&lines);
     let said: Vec<(u32, u32, &str)> = all.iter().map(|(o, t, a)| (*o, *t, a.as_str())).collect();
     assert_eq!(said, [(1, 1, ""), (2, 2, ""), (2, 2, "writing tests"), (1, 2, ""), (1, 2, "Fix the docs"), (0, 2, "")], "the same update twice says nothing the second time");
+}
+
+#[test]
+fn each_turn_says_the_list_it_ends_with_even_untouched_and_a_list_emptied_is_said_as_none_open() {
+    // a session's second turn that does not touch the list still ends with it said: the engine counts what is left from it alone
+    let two = [tool("a", "TaskCreate", json!({"subject": "x"})), tool("b", "TaskCreate", json!({"subject": "y"})), result(), result()];
+    let evs = replay_lines(&two, &BTreeMap::new()).evs;
+    let said: Vec<&str> = evs.iter().filter_map(|e| match e { RunEv::List { open: 2, total: 2, .. } => Some("list"), RunEv::List { .. } => Some("other"), RunEv::End { .. } => Some("end"), _ => None }).collect();
+    assert_eq!(said, ["other", "list", "end", "list", "end"], "{evs:?}");
+    // one emptied after it was said is said as 0 of 0, so the count is not left at what it was
+    let emptied = [tool("a", "TodoWrite", json!({"todos": [{"content": "a", "status": "pending"}]})), tool("b", "TodoWrite", json!({"todos": []})), result()];
+    assert_eq!(lists(&emptied), [(1, 1, String::new()), (0, 0, String::new())]);
+    assert_eq!(left(&emptied), Some(0));
+    // in a session that is kept, a later turn that empties the list says 0 of 0 too, though the earlier turn's end said nothing of it;
+    // a turn after that, which does not touch the emptied list, says none
+    let later = [
+        tool("a", "TodoWrite", json!({"todos": [{"content": "a", "status": "pending"}, {"content": "b", "status": "pending"}]})),
+        result(),
+        tool("b", "TodoWrite", json!({"todos": []})),
+        result(),
+        tool("c", "Bash", json!({"command": "ls"})),
+        result(),
+    ];
+    assert_eq!(lists(&later), [(2, 2, String::new()), (0, 0, String::new())], "said once at the tool, once when emptied, then nothing");
 }
 
 #[test]

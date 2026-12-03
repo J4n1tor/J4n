@@ -20,7 +20,7 @@ use crate::ask::{Answer, AskShape, AskSpec};
 use crate::change::Actor;
 use crate::compact::{MustKeep, clip_notes};
 use crate::cost::{self, Plans};
-use crate::doer::{Caps, Doer, Emit, Limit, Metrics, Role, Run, RunCtl, RunEv, Signal, StartCx};
+use crate::doer::{Caps, Doer, Emit, LET_GO, Limit, Metrics, Role, Run, RunCtl, RunEv, Signal, StartCx};
 use crate::failure::{Class, Failures};
 use crate::fold::Folds;
 use crate::gate::Verdict;
@@ -65,6 +65,16 @@ const RULE: &str = "rule.after";
 /// When the warning of the wall comes, as a part of the wall, and the shortest wall that has one (setting defaults).
 const WARN_AT: f64 = 0.88;
 const WARN_MIN_MS: u64 = 120_000;
+/// How long a doer waits at its stop for the loop's word (`stop.wait`), how many times one task is held (`stop.holds`), and how long a
+/// program sent its first words may stay mute (`doer.start_wait`), when the settings do not say.
+const STOP_WAIT_MS: u64 = 120_000;
+const STOP_HOLDS: f64 = 3.0;
+/// The words of a task's line that say it is about the tests or what checks the work (`tamper.about`): its tamper is not marked.
+const TAMPER_ABOUT: &str = "test tests testing tested untested spec specs assert asserts assertion assertions fixture fixtures ci workflow workflows pipeline lint linter coverage";
+/// The words that, after a word of `tamper.about` in its part of the sentence, ask for the tests to pass (`tamper.pass`): that word is not
+/// about the tests (`tamper::about`).
+const TAMPER_PASS: &str = "pass passes passing passed green";
+const START_WAIT_MS: u64 = 180_000;
 
 /// What a doer is told when `left_ms` of its time is all there is: the files the task asks for first, then the rest.
 pub(crate) fn wall_warning(left_ms: u64) -> String {
@@ -97,6 +107,8 @@ pub struct Config {
     /// does what no rule can undo and nothing more — a task is not carried on, parked at its cap or waited out.
     pub rules: Arc<Rules>,
     pub failures: Arc<Failures>,
+    /// The words that claim the work holds and the evidence they need (law 16); none: no claim is read at a stop.
+    pub claims: Arc<crate::claim::Claims>,
     /// What the connectors' subscriptions are, for the plan cost of a request; none: the list cost alone.
     pub plans: Arc<Plans>,
     pub settings: Settings,
@@ -129,6 +141,7 @@ impl Config {
             asks: None,
             rules: Arc::default(),
             failures: Arc::default(),
+            claims: Arc::default(),
             plans: Arc::default(),
             settings: Settings::default(),
             live: None,
@@ -154,6 +167,9 @@ enum Msg {
     /// A run said it failed, and the rules have had their say (they come first in the inbox): the task, the run, the words and
     /// the kind of failure. A task still running then fails.
     Failed(String, u32, String, Class),
+    /// A run is at a stop (`run.stop`), and the rules have had their say (they come first in the inbox): the task and the run. The
+    /// stop is given its word.
+    Stopped(String, u32),
     /// The process is leaving: every open task stops as interrupted (one that waits out a limit is let go of), and nothing new is begun after.
     Close(Sender<Result<(), Problem>>),
     Stop,
@@ -292,11 +308,14 @@ impl Tasks {
             settings: live.clone(),
             rules: cfg.rules.clone(),
             failures: cfg.failures.clone(),
+            claims: cfg.claims.clone(),
             plans: plans.clone(),
             proposals: cfg.proposals.clone(),
             launch: cfg.launch.clone(),
             rstate: RuleState::default(),
             acting: None,
+            began: HashMap::new(),
+            carry: None,
             missing: HashSet::new(),
             closing: false,
         };
@@ -622,6 +641,9 @@ struct Live {
     windows: bool,
     /// The words of the item of the doer's own list that is in hand, as it last said.
     active: String,
+    /// How many items of the doer's own list were open as its run last said it (`RunEv::List`): the task settles with it as `todo_left`.
+    /// None: no list was said in this run. Each run starts with none: a run started again may be a new child that never saw the old list.
+    left: Option<u32>,
     /// The model that served the run, as the last `run.served` named it: `run.metrics` carries it, so a task's spend is per model.
     model: String,
     /// The task has not started its doer: the place asked first (`Site::hold`), and the answer says go on or stop.
@@ -633,12 +655,74 @@ struct Live {
     estimate: i64,
     /// Which of its shell lines are failed attempts.
     ran: super::ran::Ran,
+    /// The run is at a stop and waits for the loop's word; the rules that hold have their say before it is given.
+    stop: Option<Stopping>,
+    /// The run said a stop of its own: its end is not read as one again.
+    stopped: bool,
+    /// How many times the task was held at its stop; `stop.holds` is the most.
+    holds: u32,
+    /// Why the task's end is no proof (`task.settled.unproven`): a hold that could not be given.
+    unproven: Option<String>,
+    /// The run was held at its stop and has not stopped again since: an end now means the hold's check never ran.
+    hold_open: bool,
+    /// What its work changed of the tests, the check and the CI, as its last stop looked (`tamper::look`); `None` before a look.
+    touched: Option<crate::tamper::Touched>,
+    /// The paths its run said it changed, relative to its folder (the first [`super::PATHS_KEPT`]): a new file is in no diff.
+    said: Vec<String>,
+    /// Why the task is marked `tampered` (`task.settled.tampered`): what its last look found changed of what judges it, in a task not about that.
+    tampered: Option<String>,
+}
+
+/// The floor mark's words for a task held `n` times (`template` has one `{}`); with `stop.holds` at 0 nothing is ever held, and the mark
+/// says that holds are off rather than that it was held no times.
+fn held_words(n: u32, template: &str) -> String {
+    if n == 0 { "a rule would hold it, and holds are off (`stop.holds` is 0)".to_string() } else { template.replacen("{}", &n.to_string(), 1) }
+}
+
+/// The mark of a stop let go with claims it cannot show: what was said, and what its run lacks.
+fn unproven_claims(claims: &[crate::claim::Said]) -> String {
+    let lacks = |needs: &str| match needs {
+        "tested" => "no test or check ended with exit 0 after its last change",
+        "wrote" => "nothing was changed",
+        _ => "nothing was read or run",
+    };
+    let said: Vec<String> = claims.iter().map(|c| format!("\"{}\" ({})", c.phrase, lacks(&c.needs))).collect();
+    format!("it said {} and its run shows nothing for it", said.join(", "))
+}
+
+/// A stop that waits for its word.
+struct Stopping {
+    /// The `run.stop` it was written as.
+    seq: u64,
+    /// The first hold a rule asked for.
+    hold: Option<Hold>,
+    /// When the stop is the end of a run read as one (a doer with no stop of its own): the end's answer, for the settle.
+    settle: Option<Option<String>>,
+    /// The run ended while the stop waited for the rules (its doer stopped waiting first): the end's answer, settled once they have spoken.
+    ended: Option<Option<String>>,
+    /// What it claimed with nothing in its run to show for it (`run.stop.claims`): a stop no rule holds is let go marked for them.
+    claims: Vec<crate::claim::Said>,
+    /// Its done-when, when the run does not show it (`run.stop.done_met` is `no`): marked like a claim.
+    undone: Option<String>,
+    /// What it changed of the tests, the check or the CI in a task not about them (`run.stop.tamper`): the base rule `tamper` holds it once,
+    /// and a stop no rule holds is let go and says so (`run.released {why: tamper}`). The mark itself is the last look's (`Live::tampered`).
+    tamper: Option<String>,
+}
+
+/// A hold a rule asked for: its words, what a session shrunk first keeps, the rule, and the event and depth of the chain it answers.
+struct Hold {
+    text: String,
+    keep: Vec<String>,
+    rule: String,
+    cause: u64,
+    depth: u8,
 }
 
 impl Live {
     /// A task's live part as it starts, or as a start takes it back: no run yet, its timers (`[wall, warn, cool]`) and its scratch folder.
     #[allow(clippy::too_many_arguments)]
     fn new(doer: Arc<dyn Doer>, doer_id: &str, caps: Caps, place: Arc<dyn Place>, site: crate::place::Site, session: Option<SessionRef>, [wall, warn, cool]: [Option<u64>; 3], tmp: Option<PathBuf>) -> Live {
+        let ran = super::ran::Ran::new(&site.dir, caps.keeps_folder);
         Live {
             epoch: 0,
             run: None,
@@ -662,11 +746,20 @@ impl Live {
             queued: Vec::new(),
             windows: false,
             active: String::new(),
+            left: None,
             model: String::new(),
             held: false,
             tmp,
             estimate: 0,
-            ran: Default::default(),
+            ran,
+            stop: None,
+            stopped: false,
+            holds: 0,
+            unproven: None,
+            hold_open: false,
+            touched: None,
+            said: Vec::new(),
+            tampered: None,
         }
     }
 }
@@ -696,6 +789,7 @@ struct Engine {
     settings: crate::setting::Live,
     rules: Arc<Rules>,
     failures: Arc<Failures>,
+    claims: Arc<crate::claim::Claims>,
     plans: crate::cost::LivePlans,
     proposals: Option<Proposals>,
     launch: Option<Launcher>,
@@ -703,10 +797,26 @@ struct Engine {
     /// While a rule's action is carried out: the event it answers and how deep its chain is. Whatever is written meanwhile
     /// has it for a cause.
     acting: Option<(u64, u8)>,
+    /// Where each task that worked began, as its tamper look reads it (its `Site.base`, and the files its run said it made), kept once it
+    /// is over: a rule's follow-up is the same piece of work and looks from there, so putting back what the task before it changed is no
+    /// change (OPERATOR OP4).
+    began: HashMap<String, (String, Vec<String>)>,
+    /// That start, while a rule's follow-up is being begun.
+    carry: Option<(String, Vec<String>)>,
     /// The connectors whose windows were said to be missing: once each.
     missing: HashSet<String>,
     /// The process is leaving ([`Tasks::close`]): what is open has been stopped, and nothing is begun.
     closing: bool,
+}
+
+/// What is open as the run last said it, and how it was said: the last list the run said; a doer that cannot say one has not shown a
+/// plan, which a 0 would hide.
+fn open_count(live: &Live) -> (u32, &'static str) {
+    match (live.left, live.caps.plan) {
+        (Some(open), _) => (open, "said"),
+        (None, true) => (0, "none"),
+        (None, false) => (0, "not seen"),
+    }
 }
 
 /// Tell a run something; a run that panics when told is a run that refused.
@@ -825,6 +935,7 @@ impl Engine {
                 let _ = reply.send(Ok(()));
             }
             Msg::Failed(id, epoch, message, class) => self.on_failed(&id, epoch, message, class),
+            Msg::Stopped(id, epoch) => self.on_stopped(&id, epoch),
             Msg::Close(reply) => {
                 self.closing = true;
                 self.leave();
@@ -976,6 +1087,7 @@ impl Engine {
 
     /// Queued → Running: make the place ready, set the wall, start the doer.
     fn begin(&mut self, id: &str, spec: TaskSpec) {
+        let carry = self.carry.take();
         let Some(doer) = self.doers.get(&spec.doer).cloned() else {
             return self.stop(id, Why::Failed { message: format!("no doer called `{}`", spec.doer) }, Actor::Core);
         };
@@ -984,7 +1096,7 @@ impl Engine {
             Err(message) => return self.stop(id, Why::Failed { message }, Actor::Core),
         };
         let prepared = catch_unwind(AssertUnwindSafe(|| place.prepare(&Prepare { task: id, spec: &spec, root: &self.root })));
-        let site = match prepared {
+        let mut site = match prepared {
             Ok(Ok(site)) => site,
             Ok(Err(p)) => return self.stop(id, Why::Failed { message: format!("the place is not ready: {}", p.msg) }, Actor::Core),
             Err(_) => return self.stop(id, Why::Failed { message: "the place failed while getting ready".into() }, Actor::Core),
@@ -1000,12 +1112,19 @@ impl Engine {
             None => None,
         };
         let warn = spec.limits.wall_ms.and_then(|ms| self.warn_after(ms)).and_then(|at| self.timers.after(at, Timer::new(WARN).task(id)).ok());
+        // a rule's follow-up looks for a tamper from where the task it carries on began (its own checkpoint is still its rewind)
+        let mut said = Vec::new();
+        if let Some((base, made)) = carry.filter(|_| site.base.is_some()) {
+            (site.base, said) = (Some(base), made);
+        }
         let notes = site.notes.clone();
         let hold = site.hold.clone();
         let resume = spec.resume.clone();
         let caps = catch_unwind(AssertUnwindSafe(|| doer.caps())).unwrap_or_default();
         let tmp = self.task_tmp(id, &site);
-        self.live.insert(id.to_string(), Live::new(doer.clone(), &spec.doer, caps, place, site, resume.clone(), [wall, warn, None], tmp));
+        let mut live = Live::new(doer.clone(), &spec.doer, caps, place, site, resume.clone(), [wall, warn, None], tmp);
+        live.said = said;
+        self.live.insert(id.to_string(), live);
         // a task started for what a held thread read from outside is tainted from its first action
         if let (Some(from), Some(gate)) = (spec.input.get("taint_from").and_then(Json::as_str), self.asks.as_ref().and_then(|a| a.gate.as_ref())) {
             gate.taint(id, from);
@@ -1160,9 +1279,13 @@ impl Engine {
     /// Start a run of the task's doer. A doer that cannot start stops the task.
     fn run_doer(&mut self, id: &str, resume: Option<SessionRef>, text: Option<String>, compacting: bool) {
         let Some(spec) = self.book.get(id).map(|r| r.spec) else { return };
+        let (stop_ms, start_ms) = (self.settings.dur_ms("stop.wait", STOP_WAIT_MS), self.settings.dur_ms("doer.start_wait", START_WAIT_MS));
         let Some(live) = self.live.get_mut(id) else { return };
         live.epoch += 1;
         let epoch = live.epoch;
+        (live.left, live.active, live.stop, live.stopped, live.hold_open) = (None, String::new(), None, false, false);
+        // a shrinking is not work to hold: its turn has no stop to answer
+        let stop = (live.caps.stop && !compacting).then(|| Duration::from_millis(stop_ms));
         let (tx, task) = (self.tx.clone(), id.to_string());
         let out = Emit::new(move |sig| tx.send(Msg::Run(task.clone(), epoch, sig)).is_ok());
         let (place, site, tmp) = (live.place.clone(), live.site.clone(), live.tmp.clone());
@@ -1192,6 +1315,8 @@ impl Engine {
             compacting,
             out,
             tmp: scratch,
+            stop,
+            start_wait: Duration::from_millis(start_ms),
             wrap: Arc::new(wrap),
         };
         let doer = live.doer.clone();
@@ -1420,6 +1545,18 @@ impl Engine {
         spec.follows = Some(row.id.clone());
         spec.resume = row.session.clone();
         if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
+            // a rule's follow-up is the same piece of work, told the rule's words: what it was asked is still the line of the task it carries
+            // on (the tamper look reads it); a line given by anyone else is the line
+            let line = matches!(by, Actor::Rule(_)).then(|| json!(crate::tamper::line_of(&row.spec)));
+            if spec.input.is_null() && line.is_some() {
+                spec.input = json!({});
+            }
+            if let Some(o) = spec.input.as_object_mut() {
+                match line {
+                    Some(l) => o.insert("line".into(), l),
+                    None => o.remove("line"),
+                };
+            }
             spec.goal = t;
         }
         spec.compact = compact;
@@ -1440,8 +1577,11 @@ impl Engine {
                     _ => return Err(refused(id, "the money it was given has run out")),
                 }
             }
+            self.carry = self.began.get(&row.id).cloned();
         }
-        self.spawn(spec, by)
+        let new = self.spawn(spec, by);
+        self.carry = None;
+        new
     }
 
     // ---- what a run says ----
@@ -1507,16 +1647,21 @@ impl Engine {
             RunEv::Message { role: Role::Reasoning, text } => {
                 self.put(id, "run.reasoning", by, json!({ "text": text }));
             }
-            RunEv::Tool { name, detail, end } => {
+            RunEv::Tool { name, detail, end, hash } => {
                 self.boundary(id);
                 self.worked(id);
-                let kind = if end { "run.tool_result" } else { "run.tool_call" };
-                self.put(id, kind, by, json!({ "name": name, "detail": detail }));
+                if end {
+                    self.put(id, "run.tool_result", by, json!({ "name": name, "detail": detail }));
+                } else {
+                    // what makes two calls the same call: the doer's hash of the whole input, else of what it said of the call
+                    let hash = if hash.is_empty() { crate::doer::call_hash(&name, &detail) } else { hash };
+                    self.put(id, "run.tool_call", by, json!({ "name": name, "detail": detail, "hash": hash }));
+                }
             }
             RunEv::Shell { cmd, out, exit } => {
                 self.boundary(id);
                 self.worked(id);
-                let uncounted = self.live.get_mut(id).and_then(|l| l.ran.uncounted(&cmd, exit));
+                let uncounted = self.live.get_mut(id).and_then(|l| l.ran.uncounted(&cmd, exit, &out));
                 let mut data = json!({ "cmd": cmd, "out": json_tail(&out, SHELL_OUT_MAX), "exit": exit });
                 if let Some(why) = uncounted {
                     data["uncounted"] = json!(why);
@@ -1535,6 +1680,12 @@ impl Engine {
                 self.worked(id);
                 if let Some(live) = self.live.get_mut(id) {
                     live.ran.change();
+                    for p in &paths {
+                        let rel = std::path::Path::new(p).strip_prefix(&live.site.dir).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.clone());
+                        if live.said.len() < super::PATHS_KEPT && !live.said.contains(&rel) {
+                            live.said.push(rel);
+                        }
+                    }
                 }
                 let more = paths.len().saturating_sub(super::PATHS_KEPT);
                 let kept: Vec<&String> = paths.iter().take(super::PATHS_KEPT).collect();
@@ -1577,6 +1728,7 @@ impl Engine {
             RunEv::List { open, total, active } => {
                 if let Some(live) = self.live.get_mut(id) {
                     live.active = active.clone();
+                    live.left = Some(open);
                 }
                 self.put(id, "run.list", by, json!({ "open": open, "total": total, "active": active }));
             }
@@ -1606,8 +1758,226 @@ impl Engine {
                     let _ = self.tx.send(Msg::Failed(id.to_string(), epoch, message, seen.class));
                 }
             }
-            RunEv::End { answer, todo_left } => self.end(id, answer, todo_left),
+            RunEv::Stop { last } => {
+                if let Some(live) = self.live.get_mut(id) {
+                    (live.stopped, live.hold_open) = (true, false);
+                }
+                self.at_stop(id, by, last, None);
+            }
+            RunEv::End { answer } => self.end(id, answer),
         }
+    }
+
+    /// What the work changed of what judges it (the tests, the check, the CI), read with git against the commit the task began at, when it
+    /// worked; and the mark the task settles with, which is what this last look shows in a task whose line is not about them (`tamper::about`):
+    /// a tamper put back is none, and one held by any rule to the floor is one. Returns the mark's words.
+    fn tamper_look(&mut self, id: &str) -> Option<String> {
+        let line = self.book.get(id).map(|r| crate::tamper::line_of(&r.spec).to_string()).unwrap_or_default();
+        let (words, pass) = (self.settings.word("tamper.about", TAMPER_ABOUT), self.settings.word("tamper.pass", TAMPER_PASS));
+        let live = self.live.get_mut(id)?;
+        if live.work
+            && let Some(t) = live.site.base.as_deref().and_then(|b| crate::tamper::look(&live.site.dir, b, &live.said))
+        {
+            live.touched = Some(t);
+        }
+        live.tampered = live.touched.as_ref().filter(|t| !t.is_empty() && !crate::tamper::about(&line, &words, &pass)).map(crate::tamper::Touched::words);
+        live.tampered.clone()
+    }
+
+    /// The run is at a stop (`settle` None), or its end is read as one (`settle`: the end's answer): `run.stop` is written with what is open,
+    /// and once the rules have answered it the stop is given its word ([`Self::on_stopped`]). A shrinking is let go at once.
+    fn at_stop(&mut self, id: &str, by: Actor, last: String, settle: Option<Option<String>>) {
+        let only = self.book.get(id).is_some_and(|r| r.spec.shrinks_only());
+        let done = self.book.get(id).and_then(|r| crate::claim::done_of(&r.spec));
+        let Some(live) = self.live.get_mut(id) else { return };
+        if settle.is_none() && (live.compacting || only) {
+            if let Some(run) = live.run.as_mut() {
+                let _ = tell(run.as_mut(), RunCtl::Release);
+            }
+            return;
+        }
+        let (todo_left, list) = open_count(live);
+        let at = if settle.is_some() { "settle" } else { "stop" };
+        // it said something or did something: an end with neither is no work to carry on
+        let ok = !last.trim().is_empty() || live.work;
+        // what it claims, read by code, and held against what its own lines show since its last change (law 16)
+        // a shrinking's note says what was done, and claims nothing of this run
+        let shrinking = live.compacting || only;
+        let claims: Vec<crate::claim::Said> = if shrinking { Vec::new() } else { self.claims.said(&last).into_iter().filter(|c| !live.ran.shows(&c.needs, live.work)).collect() };
+        let mut data = json!({ "ok": ok, "last": answer_kept(&last), "todo_left": todo_left, "list": list, "window": live.window, "holds": live.holds, "at": at, "claims": claims.iter().map(|c| c.id.as_str()).collect::<Vec<_>>() });
+        if !claims.is_empty() {
+            data["told"] = json!(claims.iter().map(|c| c.steer.as_str()).collect::<Vec<_>>().join(" "));
+        }
+        // the task's done-when, judged by code where it names a command or a path
+        if let Some(d) = done.filter(|_| !shrinking) {
+            data["done_met"] = json!(crate::claim::done_met(&d, live.ran.green(), &live.site.dir));
+            data["done"] = json!(d);
+        }
+        let tamper = if shrinking { live.tampered.clone() } else { self.tamper_look(id) };
+        let Some(live) = self.live.get_mut(id) else { return };
+        if let Some(t) = live.touched.as_ref().filter(|t| t.said()) {
+            data["touched"] = t.json();
+            data["asserts_removed"] = json!(t.asserts_removed);
+        }
+        if let Some(words) = &tamper {
+            data["tamper"] = json!(words);
+        }
+        let epoch = live.epoch;
+        let undone = (data["done_met"] == "no").then(|| data["done"].as_str().unwrap_or_default().to_string());
+        match self.put(id, "run.stop", by, data) {
+            Some(ev) => {
+                if let Some(live) = self.live.get_mut(id) {
+                    live.stop = Some(Stopping { seq: ev.seq, hold: None, settle, ended: None, claims, undone, tamper });
+                }
+                let _ = self.tx.send(Msg::Stopped(id.to_string(), epoch));
+            }
+            // the Log could not take it: nothing holds, the run goes on as it would
+            None => match settle {
+                Some(answer) => self.settle(id, answer),
+                None => {
+                    if let Some(run) = self.live.get_mut(id).and_then(|l| l.run.as_mut()) {
+                        let _ = tell(run.as_mut(), RunCtl::Release);
+                    }
+                }
+            },
+        }
+    }
+
+    /// The rules have answered a stop: the run is held (its turn goes on, told why) or let go. A task held `stop.holds` times is let go and
+    /// marked `unproven`, and so is one whose doer stopped waiting before the hold came: a stop is never passed over in silence.
+    fn on_stopped(&mut self, id: &str, epoch: u32) {
+        let floor = self.settings.num("stop.holds", STOP_HOLDS).clamp(0.0, 1e6) as u32;
+        let Some(live) = self.live.get_mut(id).filter(|l| l.epoch == epoch) else { return };
+        let Some(stop) = live.stop.take() else { return };
+        // a claim no rule sent back (it was sent back once already) is let go marked: a stop never passes a claim it cannot show in silence
+        if stop.hold.is_none() && (!stop.claims.is_empty() || stop.undone.is_some()) {
+            let undone = stop.undone.as_ref().map(|d| format!("its done-when is not shown: {d}"));
+            let mark = [(!stop.claims.is_empty()).then(|| unproven_claims(&stop.claims)), undone].into_iter().flatten().collect::<Vec<_>>().join("; ");
+            live.unproven.get_or_insert(mark);
+            let why = if stop.claims.is_empty() { "done-when" } else { "claims" };
+            let data = json!({ "why": why, "holds": live.holds, "claims": stop.claims.iter().map(|c| c.id.as_str()).collect::<Vec<_>>() });
+            self.put_caused(id, "run.released", data, stop.seq);
+        }
+        // a tamper no rule sent back is let go, and said; the mark itself is the last look's (`tampered`, set at each stop)
+        let Some(live) = self.live.get_mut(id) else { return };
+        if stop.tamper.is_some() && stop.hold.is_none() {
+            let holds = live.holds;
+            self.put_caused(id, "run.released", json!({ "why": "tamper", "holds": holds }), stop.seq);
+        }
+        let Some(live) = self.live.get_mut(id) else { return };
+        if let Some(answer) = stop.settle {
+            return self.settle_held(id, answer, stop.hold, stop.seq, floor, &stop.claims);
+        }
+        // the run is over (it ended before the rules spoke, or it is gone): a hold finds nothing to hold, and the task is marked for it
+        let over = stop.ended.is_some() || live.run.is_none();
+        let (word, data) = match stop.hold {
+            None => {
+                if let Some(run) = live.run.as_mut().filter(|_| !over) {
+                    let _ = tell(run.as_mut(), RunCtl::Release);
+                }
+                return self.after_stop(id, stop.ended);
+            }
+            Some(h) if live.holds >= floor => {
+                if let Some(run) = live.run.as_mut().filter(|_| !over) {
+                    let _ = tell(run.as_mut(), RunCtl::Release);
+                }
+                // what it still claimed with nothing to show, and a done-when not shown, are named as at any other mark
+                let undone = stop.undone.as_ref().map(|d| format!("its done-when is not shown: {d}"));
+                let also = [(!stop.claims.is_empty()).then(|| unproven_claims(&stop.claims)), undone].into_iter().flatten();
+                live.unproven = Some(std::iter::once(held_words(live.holds, "held {} times at its stop and still not done")).chain(also).collect::<Vec<_>>().join("; "));
+                ("run.released", json!({ "why": if floor == 0 { "off" } else { "floor" }, "holds": live.holds, "rule": h.rule }))
+            }
+            Some(h) => {
+                let told = match live.run.as_mut().filter(|_| !over) {
+                    Some(run) => tell(run.as_mut(), RunCtl::Hold(h.text.clone())),
+                    None => Err(refused(id, LET_GO)),
+                };
+                match told {
+                    Ok(()) => {
+                        (live.holds, live.hold_open) = (live.holds + 1, true);
+                        ("run.held", json!({ "reason": h.text, "holds": live.holds, "rule": h.rule, "at": "stop" }))
+                    }
+                    // the doer stopped waiting: its wait ran out, or its turn ended by itself
+                    Err(p) if p.msg == LET_GO => {
+                        live.unproven = Some("its stop was let go before the hold came: the wait (`stop.wait`) ran out".into());
+                        ("run.released", json!({ "why": "deadline", "holds": live.holds, "rule": h.rule }))
+                    }
+                    // anything else (a child gone, its input closed) is said as itself, not as a wait that ran out
+                    Err(p) => {
+                        live.unproven = Some(format!("the hold could not be given: {}", p.msg));
+                        ("run.released", json!({ "why": "refused", "holds": live.holds, "rule": h.rule, "error": p.msg }))
+                    }
+                }
+            }
+        };
+        // a held stop is a boundary: what was said before it is narration, and the report is what the turn says after
+        if word == "run.held" {
+            self.boundary(id);
+        }
+        self.put_caused(id, word, data, stop.seq);
+        self.after_stop(id, stop.ended);
+    }
+
+    /// A run that ended while its stop waited for the rules is settled now that they have spoken.
+    fn after_stop(&mut self, id: &str, ended: Option<Option<String>>) {
+        if let Some(answer) = ended {
+            self.settle(id, answer);
+        }
+    }
+
+    /// The end of a run with no stop of its own, read as a stop: with no hold it settles as it would. A hold is a follow-up turn in the
+    /// task's session, begun as the rule's own action so its chain is counted (`auto`) and cut where a rule's chain is; the session is
+    /// shrunk first when the context is nearly full (`compact.at`). With no session to carry on in, or past `stop.holds` follow-ups in a
+    /// row, the task settles marked `unproven`.
+    fn settle_held(&mut self, id: &str, answer: Option<String>, hold: Option<Hold>, seq: u64, floor: u32, claims: &[crate::claim::Said]) {
+        // a mark here names the claims the run could not show, as a stop's does
+        let with_claims = |text: String| if claims.is_empty() { text } else { format!("{text}; {}", unproven_claims(claims)) };
+        let Some(h) = hold else { return self.settle(id, answer) };
+        let (session, auto, compactions, branch) = self.book.get(id).map(|r| (r.session.is_some(), r.auto, r.compactions, is_branch(&r.spec))).unwrap_or_default();
+        let Some(live) = self.live.get_mut(id) else { return };
+        let (resumes, window) = (live.caps.resume, live.window.unwrap_or(0.0));
+        if branch {
+            // a follow-up of a branch would be a branch the branch started: depth one
+            live.unproven = Some(with_claims("a rule held it at its end, and a branch is not carried on".into()));
+            let mut n = New::of("rule.dropped", Actor::Core, json!({ "rule": h.rule, "why": "the event is a branch's, and a branch starts no branch (depth one)", "cause": h.cause }));
+            n.task = Some(id.to_string());
+            self.append(n);
+            return self.settle(id, answer);
+        }
+        let why = if !(session && resumes) {
+            Some(("no-session", "a rule held it at its end, and it has no session to carry on in".to_string()))
+        } else if auto >= floor {
+            Some((if floor == 0 { "off" } else { "floor" }, held_words(auto, "carried on {} times at its end and still not done")))
+        } else {
+            None
+        };
+        if let Some((word, text)) = why {
+            live.unproven = Some(with_claims(text));
+            self.put_caused(id, "run.released", json!({ "why": word, "holds": auto, "rule": h.rule }), seq);
+            return self.settle(id, answer);
+        }
+        self.put_caused(id, "run.held", json!({ "reason": h.text, "holds": auto + 1, "rule": h.rule, "at": "settle" }), seq);
+        self.settle(id, answer);
+        let shrink = window > self.settings.num("compact.at", 0.7) && f64::from(compactions) < self.settings.num("compact.max", 3.0);
+        self.acting = Some((h.cause, h.depth));
+        match self.resume_with(id, Some(h.text), shrink.then_some(h.keep), Actor::Rule(h.rule.clone())) {
+            Ok(new) => self.rstate.mark_task(&new, h.depth + 1),
+            Err(p) => {
+                let mut n = New::of("rule.dropped", Actor::Core, json!({ "rule": h.rule, "why": p.msg, "cause": h.cause }));
+                n.task = Some(id.to_string());
+                self.append(n);
+            }
+        }
+        self.acting = None;
+    }
+
+    /// Write an event of task `id` that answers the event `cause`.
+    fn put_caused(&mut self, id: &str, kind: &str, data: Json, cause: u64) -> Option<Ev> {
+        let mut n = New::of(kind, Actor::Core, data).task(id).cause(cause);
+        if let Some(t) = self.book.thread(id) {
+            n = n.thread(&t);
+        }
+        self.append(n)
     }
 
     fn worked(&mut self, id: &str) {
@@ -1829,7 +2199,7 @@ impl Engine {
         self.start_walk(id, &child);
     }
 
-    fn end(&mut self, id: &str, answer: Option<String>, todo_left: u32) {
+    fn end(&mut self, id: &str, answer: Option<String>) {
         if self.live.get(id).is_some_and(|l| l.compacting) {
             return self.compaction_over(id, true, answer);
         }
@@ -1843,6 +2213,32 @@ impl Engine {
             }
             return;
         }
+        // a doer with no stop of its own, or whose stop never came, has its end read as one: the rules that hold have their say first
+        if let Some(live) = self.live.get(id).filter(|l| !l.stopped) {
+            let last = answer.clone().filter(|a| !a.trim().is_empty()).or_else(|| live.report.clone()).unwrap_or_else(|| live.tail.clone());
+            let by = self.doer_actor(id);
+            return self.at_stop(id, by, last, Some(answer));
+        }
+        // held, then ended without stopping again (claude ends a turn by itself past its own cap of blocks in a row): not passed in silence.
+        // What it did since the hold is looked at again, so a tamper put back after it is no mark and one made after it is one
+        if self.live.get(id).is_some_and(|l| l.hold_open) {
+            self.tamper_look(id);
+        }
+        if let Some(live) = self.live.get_mut(id).filter(|l| l.hold_open) {
+            live.hold_open = false;
+            live.unproven.get_or_insert_with(|| "it was held at its stop, then its turn ended without stopping again: what the hold asked for was never read".into());
+        }
+        // its stop still waits for the rules (the doer stopped waiting first): the end is settled once they have spoken, so a hold
+        // that comes now marks the task and is never dropped
+        if let Some(stop) = self.live.get_mut(id).and_then(|l| l.stop.as_mut()).filter(|s| s.settle.is_none()) {
+            stop.ended = Some(answer);
+            return;
+        }
+        self.settle(id, answer);
+    }
+
+    /// Settle a task whose run is over: its answer, what is open and what changed (`task.settled`).
+    fn settle(&mut self, id: &str, answer: Option<String>) {
         let by = self.doer_actor(id);
         let Some(live) = self.live.get_mut(id) else { return };
         let tail = std::mem::take(&mut live.tail);
@@ -1860,6 +2256,11 @@ impl Engine {
         let did_work = live.work;
         let not_run = live.not_run.take();
         let (window, active) = (live.window, std::mem::take(&mut live.active));
+        let (todo_left, list) = open_count(live);
+        let (holds, unproven) = (live.holds, live.unproven.take());
+        let green = live.ran.green().to_vec();
+        let base = live.site.base.clone().filter(|_| did_work);
+        let (touched, tampered) = (live.touched.take().filter(crate::tamper::Touched::said), live.tampered.take());
         if !tail.trim().is_empty() && answer.as_deref() != Some(tail.as_str()) {
             self.put(id, "run.message", by.clone(), json!({ "role": "assistant", "text": tail, "narration": true }));
         }
@@ -1874,6 +2275,7 @@ impl Engine {
             "answer": answer.as_deref().map(answer_kept),
             "reason": reason,
             "todo_left": todo_left,
+            "list": list,
             "changed": Changed::of(&settled),
             "window": window,
         });
@@ -1882,6 +2284,28 @@ impl Engine {
         }
         if let Some(why) = not_run {
             data["not_run"] = json!(why);
+        }
+        if holds > 0 {
+            data["held"] = json!(holds);
+        }
+        if let Some(why) = unproven {
+            data["unproven"] = json!(why);
+        }
+        // the lines that ended well after its last change: a check started for it that would run one of them again is not run
+        if !green.is_empty() {
+            data["green"] = json!(green);
+        }
+        // the commit its work began at: a check started for it passes over a test script of the project's that the task changed
+        if let Some(b) = base {
+            data["base"] = json!(b);
+        }
+        // what it changed of the tests, the check and the CI, and the mark when the task was not about them
+        if let Some(t) = touched {
+            data["touched"] = t.json();
+            data["asserts_removed"] = json!(t.asserts_removed);
+        }
+        if let Some(why) = tampered {
+            data["tampered"] = json!(why);
         }
         // what the session held: this turn's size, the floor and history, and whether it found the cache cold
         if let Some(row) = self.book.get(id)
@@ -1899,6 +2323,9 @@ impl Engine {
     fn release(&mut self, id: &str) -> Settled {
         let Some(live) = self.live.remove(id) else { return Settled::default() };
         self.ledgers.remove(id);
+        if let Some(base) = live.site.base.clone() {
+            self.began.insert(id.to_string(), (base, live.said.clone()));
+        }
         let ask_timers = live.ask.into_iter().flat_map(|a| [a.timer, a.after]).flatten();
         for t in live.wall.into_iter().chain(live.warn).chain(live.cool).chain(ask_timers).chain(self.rstate.forget(id)) {
             self.timers.cancel(t);
@@ -2140,7 +2567,7 @@ impl Engine {
             (Some(h), Some(a)) => format!("the session was shrunk: {} → {}", context::k(h), context::k(a)),
             _ => "the session was shrunk".to_string(),
         };
-        let mut data = json!({ "ok": true, "answer": answer, "reason": null, "todo_left": 0, "changed": Changed::of(&settled), "window": window });
+        let mut data = json!({ "ok": true, "answer": answer, "reason": null, "todo_left": 0, "list": "not seen", "changed": Changed::of(&settled), "window": window });
         if let Some(row) = self.book.get(id)
             && let Some(session) = row.session.as_ref()
             && let Some(ctx) = context::turn(&self.book.of_session(row.spec.thread.as_deref(), session), id, self.plans.now().cache_ms(&session.doer), context::Price::of(&self.book, &session.doer, &row.model, &self.plans.now(), &self.settings.now().settings).as_ref())
@@ -2265,12 +2692,17 @@ impl Engine {
         let then = match act.what {
             Do::Start { .. } => "start",
             Do::Steer(_) => "steer",
+            Do::Hold { .. } => "hold",
             Do::Notice(_) => "notice",
             Do::Alert { .. } => "alert",
             Do::Park => "park",
+            Do::Cool { .. } => "cool",
             Do::Label { .. } => "label",
             Do::Propose(_) => "propose",
-            _ => "cool",
+            Do::Ask { .. } => "ask",
+            // a wait and a refusal are not carried out (`run_act`)
+            Do::Arm { .. } => "wait",
+            Do::Dropped(_) => "dropped",
         };
         let mut fired = New::of("rule.fired", by.clone(), json!({ "rule": act.rule, "then": then }));
         (fired.task, fired.thread) = (act.task.clone(), act.thread.clone());
@@ -2299,6 +2731,18 @@ impl Engine {
                     let mut spec = TaskSpec::new(text, &doer);
                     spec.thread = row.as_ref().and_then(|r| r.spec.thread.clone()).or_else(|| act.thread.clone()).filter(|_| !*detached);
                     if let Some(r) = row {
+                        // what that task ran green after its last change: a check started for it does not run one of them again
+                        // and the commit its work began at, against which the check finds the project's own script unchanged
+                        let mut input = serde_json::Map::new();
+                        if !r.green.is_empty() {
+                            input.insert("green".into(), json!(r.green));
+                        }
+                        if let Some(b) = &r.base {
+                            input.insert("base".into(), json!(b));
+                        }
+                        if !input.is_empty() {
+                            spec.input = Json::Object(input);
+                        }
                         (spec.place, spec.tune) = (r.spec.place, r.spec.tune);
                     }
                     match place.as_deref() {
@@ -2312,6 +2756,22 @@ impl Engine {
                 Ok(())
             }
             Do::Steer(text) => self.ctl(&about()?, Ctl::Steer(text.clone()), by.clone()),
+            // the stop it answers is given its word once every rule has had its say (`on_stopped`): the first hold names the rule, and each says its reason
+            Do::Hold { text, keep } => {
+                let id = about()?;
+                let stop = self.live.get_mut(&id).and_then(|l| l.stop.as_mut()).filter(|s| s.seq == act.cause);
+                let stop = stop.ok_or_else(|| refused(&id, "it is not waiting at that stop: a hold answers a `run.stop` while it waits"))?;
+                match stop.hold.as_mut() {
+                    // a second rule that holds the same stop adds its reason: the doer is told both, and neither is spent unsaid
+                    Some(h) if !h.text.contains(text.as_str()) => {
+                        h.text.push('\n');
+                        h.text.push_str(text);
+                    }
+                    Some(_) => {}
+                    None => stop.hold = Some(Hold { text: text.clone(), keep: keep.clone(), rule: act.rule.clone(), cause: act.cause, depth: act.depth }),
+                }
+                Ok(())
+            }
             Do::Notice(text) => {
                 let mut n = New::of("run.notice", by.clone(), json!({ "text": text, "rule": act.rule }));
                 if let Some(k) = &act.key {

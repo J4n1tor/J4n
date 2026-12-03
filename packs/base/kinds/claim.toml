@@ -1,0 +1,22 @@
+api = 1
+
+# The words with which a doer says its work holds, and the evidence in its own run that must be there for them (law 16: proof before
+# claims). They are read by code at each stop, from what the doer said last, and by no model. A claim said with nothing to show for it is
+# put on `run.stop`: the rule `claims` sends it back once with the row's `steer`, and a stop that still says it with nothing to show is
+# let go and the task marked `unproven`. The evidence is what the run's own lines show since its last change: `tested`, a test or check
+# line that ended with exit 0; `wrote`, a change; `ran`, any line, tool or change.
+[[kind]]
+id = "claim"
+doc = "Words that claim the work holds, and the evidence the run must show for them."
+examples = [
+  { id = "tests-pass", doc = "The tests are said to pass.", says = ["tests pass", "all tests pass"], unless = ["not", "should"], needs = "tested", steer = "Run the tests and show what they say." },
+  { id = "saved", doc = "Something is said to be saved.", says = ["saved"], needs = "wrote", steer = "Show the change you made." },
+]
+
+[kind.fields]
+doc = { ty = "text", doc = "What the claim is." }
+says = { ty = "list<str>", required = true, doc = "Phrases, any one of which in a sentence of what the doer said last (whole words, without case) is the claim; a `#` stands for a number (`# items`)." }
+unless = { ty = "list<str>", doc = "Words that, in the same sentence, make it no claim: `not`, `if`, `should`." }
+nothing = { ty = "list<str>", doc = "Phrases that say nothing went wrong (`0 failed`, `no errors`): taken out of the sentence before its `unless` words are read, so `All 12 tests pass, 0 failed.` is a claim." }
+needs = { ty = "enum:tested|wrote|ran", required = true, doc = "The evidence the claim needs in the run since its last change: `tested` (a test or check line ended with exit 0), `wrote` (a change was made), `ran` (a line, a tool or a change)." }
+steer = { ty = "text", required = true, doc = "What the doer is told when it said the claim with nothing to show for it." }

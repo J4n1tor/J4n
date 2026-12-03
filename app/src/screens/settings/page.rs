@@ -5,8 +5,8 @@
 use super::{COLUMN, agent_slots, gutter, one_line, rows_with_app, set, slot_of};
 use crate::model::Store;
 use crate::model::settings::{Setting, SettingKind};
-use crate::parts::{MONO_FONT, agent_dot, find_box, MenuItem, Submit, TextField, caps, chip, dd, kc, menu, r, sp, switch, ty};
-use crate::parts::{Grp, GrpItem, GrpTone};
+use crate::parts::{MONO_FONT, MenuItem, Press, Submit, TextField, agent_dot, caps, chip, dd, find_box, kc, menu, r, sp, switch, ty};
+use crate::parts::{Grp, GrpItem, GrpTone, PageKey, page_handle};
 use crate::theme::{Mode, Palette, Theme, ThemeExt, Tokens, tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -180,6 +180,15 @@ impl SettingsPage {
     }
 
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<SettingsPage>) {
+        // PageUp, PageDown, Home and End move the page (a field keeps Home and End for its caret); a jump's pin lets go, as
+        // the wheel's does.
+        if let Some(key) = PageKey::of(&ev.keystroke) {
+            self.pinned = None;
+            page_handle(&self.body, key);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if ev.keystroke.key == "/" && !ev.keystroke.modifiers.modified() {
             window.focus(&self.find.focus_handle(cx));
             cx.stop_propagation();
@@ -302,7 +311,7 @@ impl Render for SettingsPage {
             strip = strip.child(
                 chip(&t, s.name.clone(), n == front)
                     .id(("settings-chip", n))
-                    .cursor_pointer()
+                    .press(&t)
                     .on_click(cx.listener(move |this, _, _, cx| this.jump(n, cx))),
             );
         }

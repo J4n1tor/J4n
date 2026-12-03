@@ -24,3 +24,66 @@ reduce = "streak"
 of = "ev.data.exit != 0"
 when = "not ev.data.uncounted"
 key = "{task}"
+
+# Stuck v2: what a task does over and over. A call is the same call when its `hash` is: the doer's hash of everything the call was given.
+[[fold]]
+id = "calls3"
+doc = "A task's last three tool calls, counted: three once it has made three."
+on = "run.tool_call"
+reduce = "count"
+key = "{task}"
+window = 3
+
+[[fold]]
+id = "kinds3"
+doc = "How many different calls among a task's last three: one when the three were the same call."
+on = "run.tool_call"
+reduce = "distinct"
+of = "data.hash"
+key = "{task}"
+window = 3
+
+[[fold]]
+id = "calls6"
+doc = "A task's last six tool calls, counted: six once it has made six."
+on = "run.tool_call"
+reduce = "count"
+key = "{task}"
+window = 6
+
+[[fold]]
+id = "kinds6"
+doc = "How many different calls among a task's last six: two when it went back and forth between two."
+on = "run.tool_call"
+reduce = "distinct"
+of = "data.hash"
+key = "{task}"
+window = 6
+
+[[fold]]
+id = "errors3"
+doc = "A task's last three failed commands that said something, counted. A line the Gate refused and the first test run before a change are not its attempts."
+on = "run.shell"
+reduce = "count"
+when = "ev.data.exit != 0 and ev.data.out != '' and not ev.data.uncounted"
+key = "{task}"
+window = 3
+
+[[fold]]
+id = "error_texts3"
+doc = "How many different things a task's last three failed commands said: one when they failed the same way."
+on = "run.shell"
+reduce = "distinct"
+of = "data.out"
+when = "ev.data.exit != 0 and ev.data.out != '' and not ev.data.uncounted"
+key = "{task}"
+window = 3
+
+[[fold]]
+id = "monologue"
+doc = "The doer's messages in a row with no tool call or command between them, per task."
+on = "run.*"
+reduce = "streak"
+of = "kind == 'run.message'"
+when = "(kind == 'run.message' and ev.data.role == 'assistant' and not ev.data.narration) or kind == 'run.tool_call' or kind == 'run.shell'"
+key = "{task}"

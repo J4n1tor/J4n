@@ -427,6 +427,12 @@ impl Drop for Held {
 }
 
 impl Checkpoint {
+    /// The commit the tracked files stood at when the task began (a stash commit when they were dirty, else HEAD): what a diff of its work is
+    /// taken against. `None` outside git.
+    pub fn base(&self) -> Option<&str> {
+        self.manifest.git_ref.as_deref()
+    }
+
     /// What the task changed, written to `footprint.json` beside the manifest.
     pub fn end(&self) -> Result<Footprint, String> {
         let cfg = Cfg { skip: self.manifest.skip.clone(), ..Cfg::default() };

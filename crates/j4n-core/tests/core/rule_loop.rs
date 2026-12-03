@@ -52,15 +52,17 @@ fn a_task_is_carried_on_only_when_it_finished_well_with_work_left_and_a_session_
         rig.finished(&id);
         barrier(&rig);
         let others: Vec<String> = rig.tasks.book().rows().into_iter().filter(|r| r.spec.doer == "script").map(|r| r.id).collect();
-        assert_eq!(others, [id], "{why}: no second run");
-        assert!(rig.of_kind("rule.fired").is_empty(), "{why}");
+        assert_eq!(others, std::slice::from_ref(&id), "{why}: no second run");
+        // with no session the rule holds it at its end, and as there is nothing to carry on in, it is marked instead
+        let marked = rig.of_kind("task.settled").iter().any(|e| e.data["unproven"].as_str().is_some_and(|w| w.contains("no session")));
+        assert_eq!((rig.of_kind("rule.fired").is_empty(), marked), (why != "no session", why == "no session"), "{why}");
     }
 }
 
 #[test]
 fn a_chain_of_follow_ups_ends_at_the_depth_of_a_chain_of_rules_whatever_the_setting_says() {
     let stuck = Scripted::new("script", vec![leaving(1, 0.0)]);
-    let rig = Rig::based(vec![stuck.clone(), idle()], &setting("loop.followups", "20"), |_| {});
+    let rig = Rig::based(vec![stuck.clone(), idle()], &(setting("loop.followups", "20") + &setting("stop.holds", "20")), |_| {});
     let id = rig.spawn("go", "script");
     let last = rig.until_event("the chain is cut", |e| e.kind == "rule.dropped" && e.data["rule"] == "followups");
     barrier(&rig);
@@ -79,11 +81,12 @@ fn what_a_rule_wrote_says_which_rule_and_which_event_it_answered() {
     let rig = Rig::based(vec![doer, idle()], "", |_| {});
     let id = rig.spawn("go", "script");
     rig.finished("t2");
-    let settled = rig.of_kind("task.settled").into_iter().find(|e| e.task.as_deref() == Some(id.as_str())).unwrap();
+    // the doer has no stop of its own: its end is read as one, and the rule answers that
+    let settled = rig.of_kind("run.stop").into_iter().find(|e| e.task.as_deref() == Some(id.as_str())).unwrap();
     let fired = rig.of_kind("rule.fired");
     assert_eq!(fired.len(), 1);
     assert_eq!((fired[0].by.clone(), fired[0].cause, fired[0].task.as_deref()), (Actor::Rule("followups".into()), Some(settled.seq), Some(id.as_str())));
-    assert_eq!(fired[0].data, serde_json::json!({ "rule": "followups", "then": "start" }));
+    assert_eq!(fired[0].data, serde_json::json!({ "rule": "followups", "then": "hold" }));
     // what the action wrote follows from the same event, and the chain is one deeper than the event
     for kind in ["task.queued", "task.started"] {
         let e = rig.of_kind(kind).into_iter().find(|e| e.task.as_deref() == Some("t2")).unwrap();
@@ -284,7 +287,7 @@ fn the_operators_file_changes_how_long_a_limit_is_waited_by_changing_one_field_o
     let id = rig.spawn("go", "script");
     let cooling = rig.until(&id, "cooled", |r| matches!(r.state, State::Cooling { .. }));
     assert_eq!(cooling.state, State::Cooling { until_ms: 1_000 + 300_000 });
-    assert_eq!(base_tables("").ids("rule").len(), 7, "and the base pack's own rule is as it was");
+    assert_eq!(base_tables("").ids("rule").len(), 13, "and the base pack's own rule is as it was");
     let _ = CONTINUE;
 }
 
@@ -504,7 +507,8 @@ fn a_task_that_changed_something_or_read_few_places_is_left_alone() {
 
 #[test]
 fn a_task_whose_commands_keep_failing_is_asked_to_step_back_once_and_a_success_starts_the_count_again() {
-    let fail = |n: usize| (0..n).map(|i| Beat::Shell(format!("make {i}"), "error".into(), 2)).collect::<Vec<_>>();
+    // each fails its own way: the same output three times is the row `same-error`'s, not this one's
+    let fail = |n: usize| (0..n).map(|i| Beat::Shell(format!("make {i}"), format!("error {i}"), 2)).collect::<Vec<_>>();
     let mut turn = vec![Beat::Session("s".into())];
     turn.extend(fail(3));
     turn.push(Beat::Shell("make ok".into(), "".into(), 0));
@@ -525,6 +529,55 @@ fn a_task_whose_commands_keep_failing_is_asked_to_step_back_once_and_a_success_s
     let n: usize = text.strip_prefix("The last ").and_then(|t| t.split(' ').next()).and_then(|n| n.parse().ok()).expect(text);
     assert!((4..=6).contains(&n) && text.ends_with(" commands have failed. Step back: say what the failure is, then change the approach."), "{text}");
     for id in [a, b] {
+        rig.tasks.ctl(&id, Ctl::Abort, Actor::Operator).unwrap();
+    }
+}
+
+/// Stuck v2 (OPERATOR OP4): the same call three times, the same failure three times, two calls in turn six times, and six things said
+/// with no act between them each fire their own row once, on scripted repeats; a task that varies what it does fires none.
+#[test]
+fn the_stuck_rows_fire_once_each_on_scripted_repeats_and_never_on_varied_work() {
+    let tool = |n: &str, d: &str| Beat::Tool(n.into(), d.into());
+    let fail = |cmd: &str, out: &str| Beat::Shell(cmd.into(), out.into(), 2);
+    let s = || Beat::Session("s".into());
+    let same = Scripted::new("same", vec![vec![s(), tool("Bash", "ls"), tool("Bash", "ls"), tool("Bash", "ls"), tool("Bash", "ls"), Beat::Forever]]);
+    let errors = Scripted::new("errors", vec![vec![s(), fail("make a", "error: x is missing"), fail("make b", "error: x is missing"), fail("make c", "error: x is missing"), Beat::Forever]]);
+    let mut turn = vec![s()];
+    turn.extend((0..4).flat_map(|_| [tool("Read", "a.py"), tool("Edit", "a.py")]));
+    turn.push(Beat::Forever);
+    let pong = Scripted::new("pong", vec![turn]);
+    let mut turn = vec![s()];
+    turn.extend((0..6).map(|i| say(&format!("thinking {i}"))));
+    turn.push(Beat::Forever);
+    let talk = Scripted::new("talk", vec![turn]);
+    let mut turn = vec![s()];
+    turn.extend((0..8).map(|i| tool("Read", &format!("f{i}"))));
+    turn.extend([fail("make a", "error one"), fail("make b", "error two"), fail("make c", "error three"), say("a"), say("b"), tool("Grep", "x")]);
+    turn.push(Beat::Forever);
+    let varied = Scripted::new("varied", vec![turn]);
+    let rig = Rig::based(vec![same.clone(), errors.clone(), pong.clone(), talk.clone(), varied.clone(), idle()], "", |_| {});
+    let mut ids = Vec::new();
+    for (doer, rule, says) in [
+        ("same", "same-call", "You made the same tool call three times in a row, with the same input each time."),
+        ("errors", "same-error", "Your last three failed commands failed with the same output."),
+        ("pong", "ping-pong", "Your last six calls went back and forth between the same two calls."),
+        ("talk", "monologue", "You have written 6 messages in a row without running, reading or changing anything."),
+    ] {
+        let id = rig.spawn("go", doer);
+        let e = rig.until_event(rule, |e| e.kind == "task.steered" && e.task.as_deref() == Some(id.as_str()));
+        assert_eq!(e.by, Actor::Rule(rule.into()), "{}", rig.dump());
+        assert!(e.data["text"].as_str().is_some_and(|t| t.starts_with(says)), "{rule}: {}", e.data["text"]);
+        ids.push(id);
+    }
+    let id = rig.spawn("go", "varied");
+    ids.push(id);
+    barrier(&rig);
+    pause();
+    for doer in [&same, &errors, &pong, &talk] {
+        assert_eq!(steers(doer).len(), 1, "once each: {:?}", steers(doer));
+    }
+    assert!(steers(&varied).is_empty(), "{:?}", steers(&varied));
+    for id in ids {
         rig.tasks.ctl(&id, Ctl::Abort, Actor::Operator).unwrap();
     }
 }

@@ -13,7 +13,7 @@
 //! | `ask QUESTION`     | asks the operator, says what was answered                                             |
 //! | `spend USD`        | reports that it spent that much                                                       |
 //! | `wait MS`          | does nothing for that long                                                            |
-//! | `todo N`           | ends with N items left to do (the loop carries it on, up to its setting)              |
+//! | `todo N`           | ends with N items left to do, said as its list (the loop carries it on, up to its setting) |
 //! | `window F`         | reports that its context is that full, from 0 to 1                                    |
 //! | `who`              | says which child and which turn this is (a resumed session keeps its child)           |
 //! | `hang`             | goes on until it is stopped                                                           |
@@ -160,7 +160,7 @@ impl Doer for TestDoer {
     }
 
     fn caps(&self) -> Caps {
-        Caps { live: true, resume: true, compact: true, brief: self.brief, skills: false, tools: false, walled: false }
+        Caps { live: true, resume: true, compact: true, brief: self.brief, skills: false, tools: false, walled: false, plan: true, stop: false, keeps_folder: false }
     }
 
     fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
@@ -236,7 +236,7 @@ impl Play {
                 RunCtl::Steer(text) => {
                     self.out.send(RunEv::Notice(format!("steered: {text}")));
                 }
-                RunCtl::Answer { .. } | RunCtl::Told { .. } => {}
+                RunCtl::Answer { .. } | RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release => {}
             }
         }
         false
@@ -264,8 +264,8 @@ impl Play {
                 Step::Say(t) => say(t, &mut said),
                 Step::Who => say(&self.who, &mut said),
                 Step::Tool(name, detail) => {
-                    self.out.send(RunEv::Tool { name: name.clone(), detail: detail.clone(), end: false })
-                        && self.out.send(RunEv::Tool { name: name.clone(), detail: detail.clone(), end: true })
+                    self.out.send(RunEv::Tool { name: name.clone(), detail: detail.clone(), end: false, hash: String::new() })
+                        && self.out.send(RunEv::Tool { name: name.clone(), detail: detail.clone(), end: true, hash: String::new() })
                 }
                 Step::Sh(cmd, exit) => {
                     self.out.send(RunEv::Shell { cmd: cmd.clone(), out: String::new(), exit: *exit })
@@ -286,7 +286,7 @@ impl Play {
                     return;
                 }
                 Step::Silent => {
-                    self.out.send(RunEv::End { answer: None, todo_left: 0 });
+                    self.out.send(RunEv::End { answer: None });
                     return;
                 }
                 Step::Fail(t) => {
@@ -342,6 +342,10 @@ impl Play {
                 return;
             }
         }
-        self.out.send(RunEv::End { answer: said, todo_left: todo });
+        // what is left is said as the list, the one source of the count
+        if todo > 0 && !self.out.send(RunEv::List { open: todo, total: todo, active: String::new() }) {
+            return;
+        }
+        self.out.send(RunEv::End { answer: said });
     }
 }

@@ -204,7 +204,7 @@ impl Inner {
             if let Some(w) = inner.window() {
                 open.out.send(RunEv::Window(w));
             }
-            open.out.send(RunEv::End { answer: said, todo_left: 0 });
+            open.out.send(RunEv::End { answer: said });
         });
     }
 
@@ -404,7 +404,7 @@ impl Session {
                 if let Some(w) = inner.window() {
                     inner.say(RunEv::Window(w));
                 }
-                inner.say(RunEv::End { answer: Some(note), todo_left: 0 });
+                inner.say(RunEv::End { answer: Some(note) });
                 inner.close();
             }
             Err(e) => inner.fail(e),

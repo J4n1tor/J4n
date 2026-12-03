@@ -1,4 +1,4 @@
-//! Tasks (TK1, with the OPERATOR marks), the Log (L1) and Ctrl+K (K1 + K2). One view per slot, each in
+//! Tasks (TK1, with the OPERATOR marks), the Tasks panel, the Log (L1) and Ctrl+K (K1 + K2). One view per slot, each in
 //! its own file under `tasks/`; this file registers them and binds their keys.
 //!
 //! The shell focuses only the chat's field and Ctrl+K's, so the Tasks and the Log take focus themselves when their surface comes
@@ -7,6 +7,7 @@
 mod list;
 mod log;
 mod palette;
+mod panel;
 
 use super::{Pane, Registry, Slot};
 use crate::model::{Store, Surface};
@@ -43,9 +44,17 @@ pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window,
     reg.put_focus(Slot::Log, log.read(cx).focus.clone());
     reg.put(Slot::Log, log);
 
+    panel_views(reg, store, cx);
+
     let palette = cx.new(|cx| palette::PaletteView::new(store.clone(), chat_field, cx));
     reg.put_focus(Slot::Palette, palette.read(cx).field_focus(cx));
     reg.put(Slot::Palette, palette);
+}
+
+pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, cx: &mut App) {
+    let panel = cx.new(|cx| panel::TasksPanel::new(store.clone(), cx));
+    reg.put_focus(Slot::TasksPanel, panel.read(cx).focus.clone());
+    reg.put(Slot::TasksPanel, panel);
 }
 
 /// Brings a chat to the front as the tab in focus, opening its tab again if it was closed.

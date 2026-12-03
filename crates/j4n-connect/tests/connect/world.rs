@@ -65,9 +65,11 @@ pub fn frames(name: &str) -> Vec<String> {
     text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(String::from).collect()
 }
 
-/// A program: `body` as a shell script, executable.
+/// A program: `body` as a shell script, executable. A `claude` first reads the `initialize` every child is sent before its first words
+/// (logged to `$FAKE_LOG` like the rest), so that the body reads what a test wrote it for.
 pub fn script(dir: &Scratch, name: &str, body: &str) -> PathBuf {
-    let path = dir.put(name, &format!("#!/bin/sh\n{body}\n"));
+    let init = if name == "claude" { "IFS= read -r j4n_init; printf '%s\\n' \"$j4n_init\" >> \"${FAKE_LOG:-/dev/null}\"\n" } else { "" };
+    let path = dir.put(name, &format!("#!/bin/sh\n{init}{body}\n"));
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
 }

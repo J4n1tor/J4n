@@ -258,6 +258,15 @@ fn a_task_that_finished_badly_says_why_and_one_that_finished_well_says_nothing_o
     none("task.settled", json!({ "ok": true, "answer": "x" }));
 }
 
+/// A task that ended well with a mark says it where it ends, and a held stop says why it was held: a mark is never only in the Log.
+#[test]
+fn a_mark_and_a_hold_are_lines_of_their_own() {
+    let marked = json!({ "ok": true, "answer": "x", "unproven": "held 3 times at its stop and still not done", "tampered": "changed the tests (tests/t.py)" });
+    assert_eq!(one("task.settled", marked), (Role::Notice, Tone::Warn, "marked tampered: changed the tests (tests/t.py) · marked unproven: held 3 times at its stop and still not done".into()));
+    assert_eq!(one("task.settled", json!({ "ok": true, "unproven": "a claim" })).2, "marked unproven: a claim");
+    assert_eq!(one("run.held", json!({ "reason": "1 item(s) are still open.", "holds": 1 })), (Role::Notice, Tone::Dim, "held at its stop: 1 item(s) are still open.".into()));
+}
+
 #[test]
 fn an_answer_to_a_question_and_the_gates_word_are_notes() {
     assert_eq!(one("ask.answered", json!({ "answer": "yes", "via": "human" })).2, "you: yes");

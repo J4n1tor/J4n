@@ -3,11 +3,43 @@ api = 1
 # The numbers the loop's rules read (kind `setting`). A layer above the pack says its `value`.
 [[setting]]
 id = "loop.followups"
-doc = "How many times in a row a task that ended with work left is carried on by itself, in its own session."
+doc = "How many times in a row a task that ended with work left is carried on by itself in a follow-up turn of its own session, for a doer with no stop of its own (the most is also `stop.holds`). A doer with a stop (claude) is held in the same turn instead, `stop.holds` times."
 ty = "int"
 default = 3
 min = 0
 max = 20
+
+[[setting]]
+id = "stop.holds"
+doc = "How many times one task is held at its stop (a rule's `hold`) before the loop lets it end anyway, marked unproven. The default sits below claude's own cap of blocks in a row (8, which also counts the operator's own Stop hooks); a higher value may meet that cap, and a turn that ends after a hold without stopping again is marked unproven too. At 0 holds are off: a stop a rule would hold is let go at once and marked as at the floor (`run.released` says `off`)."
+ty = "int"
+default = 3
+min = 0
+max = 20
+
+[[setting]]
+id = "stop.wait"
+doc = "How long a doer waits at its stop for the loop's word; past it the turn ends and a hold that comes later marks the task unproven. Given to claude as its Stop hook's timeout."
+ty = "dur"
+default = "2m"
+
+[[setting]]
+id = "tamper.about"
+doc = "The words of a task's line that say it is about the tests or what checks the work: a task whose line holds one of them, as a whole word that a change verb before it makes the work (`add tests`, `update the fixtures`; not `do not edit the tests`, `the tests are right`, nor a path), and not asked to pass (`tamper.pass`), may change the tests, the check's configuration, the CI and the project's check rows unmarked. Any other task that does is held once at its stop, and settles marked tampered when its last look still shows it."
+ty = "str"
+default = "test tests testing tested untested spec specs assert asserts assertion assertions fixture fixtures ci workflow workflows pipeline lint linter coverage"
+
+[[setting]]
+id = "tamper.pass"
+doc = "The words that ask for the tests to pass: a word of `tamper.about` with one of them in the five words after it, in the same part of the sentence (no `so`, `that`, `which`, `but`, `when` … or `;` `:` `.` between; a path is one word), asks for the code the tests judge, not for the tests (`fix calc so the tests pass`, `fix parse so tests/test_parse.py passes`, `make sure lint, tests and build pass`), so changing the tests there is held and marked. `update the tests so they pass with the new API` and `add a test that passes an empty list` are still about the tests. Only the task's own line is read, not what J4n writes under it. Empty: no word is asked to pass."
+ty = "str"
+default = "pass passes passing passed green"
+
+[[setting]]
+id = "doer.start_wait"
+doc = "How long a program that was sent its first words may stay mute before its task fails. A first start through a wrapper that sets a tool up can take minutes."
+ty = "dur"
+default = "3m"
 
 [[setting]]
 id = "flow.map_width"

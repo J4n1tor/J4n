@@ -221,6 +221,8 @@ fn a_task_writes_what_happens_to_it_in_order() {
             "run.shell",
             "run.metrics",
             "run.message",
+            "run.list", // the one item left is said as the doer's list, the one source of the count
+            "run.stop", // a doer with no stop of its own has its end read as one, where a rule may hold it
             "task.settled",
         ]
     );
@@ -231,7 +233,9 @@ fn a_task_writes_what_happens_to_it_in_order() {
     assert_eq!(evs[3].by, Actor::Doer("script".into()));
     assert_eq!((evs[3].data["narration"].clone(), evs[3].data["text"].clone()), (json!(true), json!("let me look ")));
     assert_eq!(evs[7].data, json!({ "cmd": "ls", "out": "a.txt\n", "exit": 3 }), "the real exit code is persisted");
-    assert_eq!(evs[10].data["todo_left"], 1);
+    assert_eq!(evs[10].data, json!({ "open": 1, "total": 1, "active": "" }));
+    assert_eq!((evs[11].data["at"].clone(), evs[11].data["todo_left"].clone()), (json!("settle"), json!(1)));
+    assert_eq!((evs[12].data["todo_left"].clone(), evs[12].data["list"].clone()), (json!(1), json!("said")), "the count is the list's");
     assert!(rig.of_kind("run.reasoning_delta").is_empty() && rig.of_kind("run.delta").is_empty(), "deltas are flashed, never written");
 }
 
@@ -478,7 +482,7 @@ fn what_a_stopped_run_still_says_is_not_heard() {
     let emit = doer.emit();
     let before = rig.events().len();
     emit.send(j4n_core::doer::RunEv::Message { role: j4n_core::doer::Role::Assistant, text: "too late".into() });
-    emit.send(j4n_core::doer::RunEv::End { answer: Some("too late".into()), todo_left: 0 });
+    emit.send(j4n_core::doer::RunEv::End { answer: Some("too late".into()) });
     // the loop handles messages in order: a task made now is handled after the late ones
     let next = rig.tasks.spawn(TaskSpec::new("go", "nobody"), Actor::Operator).unwrap();
     rig.finished(&next);
@@ -580,6 +584,21 @@ fn a_retune_stops_the_run_and_starts_it_on_its_session_with_the_new_settings() {
     rig.until_event("the session", |e| e.kind == "run.session");
     assert!(rig.tasks.ctl(&id, Ctl::Retune(Tune::default()), Actor::Operator).unwrap_err().msg.contains("cannot carry on"));
     assert!(fixed.ctls().is_empty());
+}
+
+#[test]
+fn a_run_started_again_counts_only_the_list_it_says_itself() {
+    // the first run says 2 open and is retuned; the new run says no list, so the task does not settle at the old run's 2
+    let doer = Scripted::new("d", vec![vec![Beat::Session("s-1".into()), Beat::List(2, 2, "writing tests"), Beat::Forever], vec![say("done"), end("done")]]);
+    let rig = Rig::new(vec![doer.clone()]);
+    let id = rig.spawn("go", "d");
+    rig.until_event("the list", |e| e.kind == "run.list");
+    rig.tasks.ctl(&id, Ctl::Retune(Tune::default()), Actor::Operator).unwrap();
+    let row = rig.finished(&id);
+    assert_eq!((row.state, row.todo_left), (State::Done { ok: true }, 0));
+    let settled = rig.of_kind("task.settled");
+    assert_eq!(settled[0].data["list"], json!("none"), "the new run could say a list and said none: {:?}", settled[0].data);
+    assert_eq!(settled[0].data.get("active"), None, "the old run's item in hand is not the settled one");
 }
 
 // ---- questions ----
@@ -993,7 +1012,7 @@ fn a_doer_cannot_speak_after_an_error_either() {
     assert_eq!(failed(&rig, &id), "broke");
     let out = doer.emit();
     assert!(!out.send(RunEv::Message { role: Role::Assistant, text: "still here".into() }));
-    assert!(!out.send(RunEv::End { answer: None, todo_left: 0 }));
+    assert!(!out.send(RunEv::End { answer: None }));
 }
 
 /// The call being written, its size and the tokens so far are flashed to whoever listens and never written.

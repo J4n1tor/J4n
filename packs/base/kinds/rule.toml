@@ -1,7 +1,8 @@
 api = 1
 
 # A reaction to something that happened. When an event of kind `on` is written and `when` holds, the
-# rule does `then`: start a task, steer one, say something, park one, or cool one. Everything else a rule might want (kill,
+# rule does `then`: start a task, steer one, hold one at its stop, say something, park one, cool one, ask the judge, propose a
+# change, or write a label. Everything else a rule might want (kill,
 # change a Gate, spend) is not offered: a rule proposes and the loop acts. A rule only reads: its `when` and its words see the
 # event (`ev`, or its fields by name: `kind task thread by data …`), the folds (`fold.tasks[task].auto`) and the settings
 # (`set.loop.followups`). The words a rule says never carry what a doer or a model wrote unless `quote(…)` makes them inert, and
@@ -12,7 +13,7 @@ id = "rule"
 doc = "When this happens and that holds, do this: the loop's reactions, written as data."
 untrusted = "ignore"
 examples = [
-  { id = "again", doc = "A task that ended with work left is carried on in its own session.", on = "task.settled", when = "ev.data.todo_left > 0 and fold.tasks[task].auto < set.loop.followups", then = "start", follow = true, text = "{ev.data.todo_left} item(s) are still open. Carry on and finish them." },
+  { id = "again", doc = "A task that would end with work left is held at its stop and carries on.", on = "run.stop", when = "ev.data.todo_left > 0", then = "hold", text = "{ev.data.todo_left} item(s) are still open. Carry on and finish them." },
   { id = "compact-junk", doc = "A reflex: shrink the session when much of it is junk, if the judge agrees.", on = "task.settled", when = "ctx.grew >= 0.01", then = "ask", text = "the context holds more than a twentieth of junk", do = ":compact junk", limit = { per = "thread", max = 1, within = "10m" }, off = true },
   { id = "quiet", doc = "Nothing was heard of a running task for five minutes.", on = "run.*", then = "notice", text = "Nothing has been heard from this task for 5 minutes.", after = "5m", limit = { per = "task", max = 3 } },
 ]
@@ -21,7 +22,7 @@ examples = [
 doc = { ty = "text", doc = "What the rule is for." }
 on = { ty = "pattern", required = true, doc = "The event kinds it reacts to, a glob (`task.*`). Written events and flashed ones alike." }
 when = { ty = "expr", roots = ["ev", "event", "seq", "at_ms", "kind", "task", "thread", "by", "cause", "class", "data", "fold", "set", "ctx"], doc = "It reacts only when this holds; left out, always. `ctx` (the numbers of `/context`: held, window, floor, history, grew, cold, turns) is read for a rule that asks only." }
-then = { ty = "enum:start|steer|notice|control|cool|ask|propose|label", required = true, doc = "What it does. `label` writes a `label` event, what happened to a machine's answer. `propose` makes a proposal: a change to the Table that waits for the operator's yes (`:accept`, Tab) and is never made by the rule itself. A rule that starts a flow or a doer is `start`. `ask` is a reflex: at a settled boundary (`on` is `task.settled` or `chat.say`) the front puts the sentence in `text` to the judge when `when` holds, and runs `do` if it says yes; the loop never reads it, it needs `when` and a `limit` per thread, and it runs only while the setting `reflexes.on` is on. A question of a flow is asked by the flow's `ask` step." }
+then = { ty = "enum:start|steer|hold|notice|control|cool|ask|propose|label", required = true, doc = "What it does. `hold` answers a `run.stop` (`on` is `run.stop`, no `after`): the doer does not end its turn and carries on, told `text` (the `text` of each rule that holds the same stop, in turn); a doer with no stop of its own is held when it settles, as a follow-up turn in its session (its `keep` is what a session shrunk first keeps). `label` writes a `label` event, what happened to a machine's answer. `propose` makes a proposal: a change to the Table that waits for the operator's yes (`:accept`, Tab) and is never made by the rule itself. A rule that starts a flow or a doer is `start`. `ask` is a reflex: at a settled boundary (`on` is `task.settled` or `chat.say`) the front puts the sentence in `text` to the judge when `when` holds, and runs `do` if it says yes; the loop never reads it, it needs `when` and a `limit` per thread, and it runs only while the setting `reflexes.on` is on. A question of a flow is asked by the flow's `ask` step." }
 text = { ty = "fmt", roots = ["ev", "event", "seq", "at_ms", "kind", "task", "thread", "by", "cause", "class", "data", "fold", "set"], doc = "The words: the goal of a task that is started, the steer, the notice; for `ask`, the operator's sentence, which the judge reads." }
 do = { ty = "str", doc = "For `ask`: the command that runs when the judge says the sentence holds: `:compact junk`, `:fresh`, `:new`, `:context`. A reflex never runs anything that widens what J4n may do (a setting, an acceptance, a task), and one that throws context away (`:compact`, `:fresh`, `:new`) asks the operator until its calls have held." }
 off = { ty = "bool", default = false, doc = "The rule is read and checked and does nothing. A shipped reflex is off; `:reflex on <id>` turns one on." }
@@ -30,7 +31,7 @@ doer = { ty = "str", doc = "For `start` without `follow`: who does it. Left out:
 place = { ty = "str", doc = "For `start` without `follow`: where it works. `@same` is the place the task of the event worked in (a check run where the work was done); left out, the place of that task." }
 detached = { ty = "bool", default = false, doc = "For `start` without `follow`: the task belongs to no thread. A task that works beside the operator's lines (a spot check) is not the thread's last task, and a line typed does not steer it." }
 compact = { ty = "bool", default = false, doc = "For `start` with `follow`: have the session shrunk first, at this settled boundary and nowhere else, keeping what the loop knows must stay (the goal, what is left to do, what was decided, what changed) and `keep`. A doer that cannot compact goes on without, and says so." }
-keep = { ty = "list", of = { ty = "fmt", roots = ["ev", "event", "seq", "at_ms", "kind", "task", "thread", "by", "cause", "class", "data", "fold", "set"] }, default = [], doc = "For `compact`: notes added after what the loop keeps (up to 6 of 200 characters); they never replace it." }
+keep = { ty = "list", of = { ty = "fmt", roots = ["ev", "event", "seq", "at_ms", "kind", "task", "thread", "by", "cause", "class", "data", "fold", "set"] }, default = [], doc = "For `compact`, and for `hold` when the follow-up at the settle shrinks the session first: notes added after what the loop keeps (up to 6 of 200 characters); they never replace it." }
 control = { ty = "enum:park", doc = "For `control`: `park` stops the task, keeping its session, so that it can be carried on from the menu." }
 cool_for = { ty = "expr", roots = ["ev", "event", "seq", "at_ms", "kind", "task", "thread", "by", "cause", "class", "data", "fold", "set"], doc = "For `cool`: how long the task waits before it goes on by itself, a duration." }
 after = { ty = "dur", doc = "Wait this long after the last matching event of the same task before acting; a newer match starts the wait again, and so does the task beginning or ending a wait for an answer. A task that ends in the meantime takes the action with it." }

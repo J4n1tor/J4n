@@ -148,6 +148,13 @@ impl Chat {
                 }
                 (Role::Error, Tone::Bad, reason)
             }
+            // a mark is said where the task ends: what it claimed and could not show, or what it changed of what judges it
+            "task.settled" if d.get("unproven").is_some() || d.get("tampered").is_some() => {
+                let marks: Vec<String> = ["tampered", "unproven"].iter().filter_map(|k| d.get(*k).and_then(Json::as_str).map(|w| format!("marked {k}: {w}"))).collect();
+                (Role::Notice, Tone::Warn, clip(&marks.join(" · "), LINE_MAX * 2))
+            }
+            // a stop held by a rule: the turn goes on, told why
+            "run.held" => (Role::Notice, Tone::Dim, format!("held at its stop: {}", clip(&text(ev, "reason"), LINE_MAX))),
             "task.cap_reached" => (Role::Notice, Tone::Warn, "spend passed the soft cap".to_string()),
             "task.cooling" => {
                 let wait = d.get("ms").and_then(Json::as_u64).map(crate::fmt::duration).unwrap_or_default();

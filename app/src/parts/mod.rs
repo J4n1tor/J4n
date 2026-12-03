@@ -6,6 +6,7 @@ mod input;
 mod label;
 mod menu;
 mod motion;
+mod nav;
 mod scroll;
 mod state;
 
@@ -13,19 +14,18 @@ pub use grp::{Grp, GrpItem, GrpTone};
 pub use input::{INPUT_H, Submit, TextField, find_box};
 pub use label::{age, fit_words, model_label, one_line, tick_for, time, usd};
 pub use menu::{MenuItem, dd, menu};
-pub use motion::{OPEN_MS, PULSE_TICK, appear, pulse, take_pulsing};
-pub use scroll::scrollbar;
+pub use motion::{BLINK_MS, DockMotion, OPEN_MS, PULSE_TICK, appear, attention, caret_shown, pulse, take_blinking, take_pulsing};
+pub use nav::{Count, STATUS_ICON, badge, icon, nav_item};
+pub use scroll::{PageKey, page_handle, page_list, scrollbar};
 pub use state::{Dot, agent_dot, mark, mark_words, plain_dot, status_dot, switch};
 
 use crate::model::{Place, PlaceKind};
 use crate::theme::Tokens;
-use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{Div, Hsla, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyleRefinement, div, px};
 
 /// The UI family and the mono family, embedded and named exactly.
 pub const UI_FONT: &str = "Hanken Grotesk";
 pub const MONO_FONT: &str = "Fragment Mono";
-/// The wordmark's face (it is part of the logo), and nothing else.
-pub const WORDMARK_FONT: &str = "Rubik Mono One";
 
 /// The spacing scale: 2 · 4 · 6 · 8 · 10 · 12 · 16 · 24 · 36. Boards of a view are split by 1 px `border_subtle` lines, not
 /// margins.
@@ -57,7 +57,7 @@ pub mod ty {
     pub const SENTENCE: f32 = 17.0;
     /// Page titles.
     pub const TITLE: f32 = 18.0;
-    /// The wordmark.
+    /// The wordmark on the first run.
     pub const WORD: f32 = 20.0;
     pub const PROSE_LINE: f32 = 1.6;
 }
@@ -95,6 +95,17 @@ pub fn kc_on(t: &Tokens, keys: impl Into<SharedString>) -> Div {
 /// A label followed by its key hint, 6 apart.
 pub fn with_key(t: &Tokens, label: impl IntoElement, keys: impl Into<SharedString>) -> Div {
     div().flex().items_center().gap(px(sp::S6)).child(label).child(kc(t, keys))
+}
+
+/// A panel with nothing in it says so in one line (`text_muted` 13), and at most one more (`text_faint` 12).
+pub fn empty_state(t: &Tokens, line: &'static str, more: Option<&'static str>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(sp::S4))
+        .p(px(sp::S12))
+        .child(div().text_size(px(ty::BODY)).text_color(t.text_muted).child(line))
+        .children(more.map(|m| div().text_size(px(ty::ROW)).text_color(t.text_faint).child(m)))
 }
 
 /// The caps header: 11 px, upper case, `text_faint`. The spec's +0.05em letter spacing is left out: gpui 0.2.2's text style has
@@ -164,30 +175,77 @@ pub fn chip(t: &Tokens, text: impl Into<SharedString>, on: bool) -> Div {
     }
 }
 
-/// The key ring, at its native grids: 16 cells, and 32 for a window at twice the scale, so it is never resampled.
-static RING_16: &[u8] = include_bytes!("../../../assets/png/mark-16.png");
-static RING_32: &[u8] = include_bytes!("../../../assets/png/mark-32.png");
+/// The one look of a clickable: the pointer, `raised` under the pointer, `selection` while pressed. No view styles its own
+/// clickable; a test fails on a pointer cursor set anywhere but here.
+pub trait Press: StatefulInteractiveElement + Styled + Sized {
+    fn press(self, t: &Tokens) -> Self {
+        self.press_with(t, |s| s)
+    }
 
-/// The logo: the key ring, then `J4n` in Rubik Mono One (a face of capitals) with the 4 in `accent`. `size` is the
-/// wordmark's; the ring is 16 high, or 32 from a `size` of 24 up. `scale`: the window's, to pick the ring's grid.
-pub fn wordmark(t: &Tokens, size: f32, scale: f32) -> Div {
-    let ring_px = if size >= 24.0 { 32.0 } else { 16.0 };
-    let bytes = if ring_px * scale >= 32.0 { RING_32 } else { RING_16 };
-    let ring = gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec()))).size(px(ring_px)).flex_none();
+    /// With more on hover (a text or border colour) over the `raised` fill.
+    fn press_with(self, t: &Tokens, more: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        let (raised, selection) = (t.raised, t.selection);
+        self.cursor_pointer().hover(move |s| more(s.bg(raised))).active(move |s| s.bg(selection))
+    }
+
+    /// For a clickable drawn chosen (`on`): it keeps its fill under the pointer, and still shows the press.
+    fn press_on(self, t: &Tokens, on: bool) -> Self {
+        if on {
+            let selection = t.selection;
+            self.cursor_pointer().active(move |s| s.bg(selection))
+        } else {
+            self.press(t)
+        }
+    }
+}
+
+impl<E: StatefulInteractiveElement + Styled> Press for E {}
+
+/// The logo: `J4n` in Hanken Grotesk ExtraBold with the 4 in `accent`, three runs in a row (gpui shapes each run alone, so
+/// nothing kerns across them). `size` is the type size: the header's title, or the first run's larger word.
+pub fn wordmark(t: &Tokens, size: f32) -> Div {
     div()
         .flex()
         .flex_none()
-        .items_center()
-        .gap(px(sp::S6))
-        .child(ring)
-        .child(
-            div()
-                .flex()
-                .font_family(WORDMARK_FONT)
-                .text_size(px(size))
-                .text_color(t.text)
-                .child("J")
-                .child(div().text_color(t.accent).child("4"))
-                .child("n"),
-        )
+        .font_family(UI_FONT)
+        .font_weight(gpui::FontWeight::EXTRA_BOLD)
+        .text_size(px(size))
+        .text_color(t.text)
+        .child("J")
+        .child(div().text_color(t.accent).child("4"))
+        .child("n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Every clickable goes through `Press`: a pointer cursor set outside the parts is a clickable with its own look.
+    #[test]
+    fn no_view_sets_its_own_pointer() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        let own: Vec<String> = files
+            .iter()
+            .filter(|f| !f.starts_with(src.join("parts")))
+            .flat_map(|f| {
+                let text = std::fs::read_to_string(f).expect("a source file");
+                let name = f.strip_prefix(&src).unwrap_or(f).display().to_string();
+                text.lines().enumerate().filter(|(_, l)| l.contains(concat!("cursor_", "pointer()"))).map(|(n, _)| format!("{name}:{}", n + 1)).collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(own.is_empty(), "a clickable styled by its view, not by parts::Press: {own:?}");
+    }
 }

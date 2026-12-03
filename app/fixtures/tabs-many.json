@@ -1,0 +1,85 @@
+{
+ "shell": {
+  "places": [
+   {
+    "kind": "scratch",
+    "label": "scratch"
+   }
+  ],
+  "thread": "c0"
+ },
+ "chats": {
+  "list": [
+   {
+    "id": "c0",
+    "title": "Lisbon flights for the long weekend",
+    "state": "running",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c1",
+    "title": "rate-limit per client",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c2",
+    "title": "tax receipts 2026",
+    "state": "waiting",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c3",
+    "title": "notes",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c4",
+    "title": "nightly build on the host",
+    "state": "failed",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c5",
+    "title": "README rewrite",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   },
+   {
+    "id": "c6",
+    "title": "dependency upgrade",
+    "state": "running",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "turns": []
+   }
+  ]
+ }
+}

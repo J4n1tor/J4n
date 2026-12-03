@@ -59,7 +59,7 @@ impl Doer for Spot {
         let (asks, log, task, ask, out) = (self.asks.clone(), self.log.clone(), cx.task.clone(), cx.spec.goal.trim().to_string(), cx.out.clone());
         std::thread::spawn(move || {
             let said = check(&asks, &log, &task, &ask);
-            out.send(RunEv::End { answer: Some(said), todo_left: 0 });
+            out.send(RunEv::End { answer: Some(said) });
         });
         Ok(Box::new(SpotRun))
     }

@@ -18,6 +18,15 @@
 //! saying that, so a missing toolchain does not read as a red project. It ends with `RunEv::NotRun`, so that `task.settled` carries `not_run` and no
 //! screen draws it as a tick.
 //!
+//! **Already green**: a check started for a task is given the lines that task ran with exit 0 after its last change
+//! (`input.green`, from `task.settled.green`). When one of them ran the row's own command and its exit is that command's (`report::proves`: no pipe, `;` or `||` lets another exit stand for it) in the check's own folder (a line run in a folder below is no proof of the check at the top), the check passes on that
+//! run and the command is not run a second time; the answer and a notice name the line that proved it.
+//!
+//! **The project's own script**: a row that runs one of the files it is found by (`05-script`: `./run_tests.sh` at the top of the folder,
+//! before every runner's row) is the project's own way to run its suite, so a doer's green run of the script proves it. A check started for a
+//! task is given the commit the task began at (`input.base`): a script the task added or changed since is passed over, and the next row
+//! applies, as a changed script proves nothing of the work.
+//!
 //! **The mode**: the setting `check.mode` is `auto` (the rows above), `deploy` (the project is checked by deploying it: nothing runs here) or
 //! `off`; under the last two every check the doer is given ends at once, not run, and says why. Before a command runs its task is told
 //! which command, in which folder, from which row of which file. A row written to the operator's own folders while J4n runs is read
@@ -151,6 +160,28 @@ fn found(row: &CheckRow, dir: &std::path::Path) -> bool {
         return runs(dir.join(program));
     }
     std::env::var("PATH").is_ok_and(|path| std::env::split_paths(&path).any(|d| runs(d.join(program))))
+}
+
+/// Whether a row runs one of the files it is found by: the project's own script (`./run_tests.sh`).
+fn own_file(row: &CheckRow) -> bool {
+    row.argv.first().map(|p| p.trim_start_matches("./")).is_some_and(|p| row.files.iter().any(|f| f == p))
+}
+
+/// A row that runs one of the files it is found by (the project's own test script, `./run_tests.sh`) checks the work only as the project had
+/// it: where the check is given the commit its task began at (`base`), the file must be there at that commit and unchanged since, or the
+/// row is passed over and the next one applies. A change of the script is no proof of the work; a check given no commit runs it as it is.
+fn as_it_was(row: &CheckRow, dir: &std::path::Path, base: Option<&str>) -> bool {
+    let Some(file) = row.argv.first().map(|p| p.trim_start_matches("./")) else { return true };
+    let Some(base) = base.filter(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_hexdigit())) else { return true };
+    if !own_file(row) {
+        return true;
+    }
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        crate::proc::scrub(&mut cmd);
+        cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().is_ok_and(|o| o.status.success())
+    };
+    git(&["cat-file", "-e", &format!("{base}:./{file}")]) && git(&["diff", "--quiet", "--no-ext-diff", base, "--", file])
 }
 
 /// A `*` matches any run of characters within one name.
@@ -350,9 +381,11 @@ impl Check {
     }
 
     /// The command line of each row a folder has by default, as a line of words: what a shell approval for one of the project's checks reads as.
+    /// A row that runs one of the files it is found by (the project's own `./run_tests.sh`) is none: what that file does is the project's, and
+    /// a task may have written it.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
-        for l in self.now().list.iter().filter(|r| !r.named).map(|r| r.argv.join(" ")) {
+        for l in self.now().list.iter().filter(|r| !r.named && !own_file(r)).map(|r| r.argv.join(" ")) {
             if !lines.contains(&l) {
                 lines.push(l);
             }
@@ -434,7 +467,10 @@ impl Doer for Check {
         let strict = cx.spec.input.get("strict").and_then(|c| c.as_bool()).unwrap_or(false);
         // a row for the top of a folder applies in the folder the check is given only
         let top = dir == cx.site.dir;
-        let found = rows_in(&rows.list, &dir, top).find(|r| is_named(r, named)).or_else(|| rows_in(&rows.list, &dir, top).find(|r| !r.named).filter(|_| !strict)).cloned();
+        // a row that runs the project's own script applies only to the script as the task found it (`input.base`, the commit it began at)
+        let base = cx.spec.input.get("base").and_then(|b| b.as_str());
+        let rows_here = || rows_in(&rows.list, &dir, top).filter(|r| as_it_was(r, &dir, base));
+        let found = rows_here().find(|r| is_named(r, named)).or_else(|| rows_here().find(|r| !r.named).filter(|_| !strict)).cloned();
         // the notes name another command and nobody said which is this project's: not run until a person picks
         if let Some(why) = (!strict).then(|| self.undecided(found.as_ref(), found.as_ref().and_then(|r| rows.from.get(&r.id)))).flatten() {
             not_run(out, why);
@@ -446,8 +482,25 @@ impl Doer for Check {
             not_run(out, what);
             return Ok(Box::new(CheckRun { tx }));
         };
-        // what is about to run is said before it runs, not only after
         let from = rows.from.get(&row.id).map(|f| format!(", from {f}")).unwrap_or_default();
+        // the task it checks already ran this command green after its last change (`input.green`): that run is the proof, and it is not run again
+        let line = row.argv.join(" ");
+        // where it runs, as the task's lines say it: a check in a folder below the task's is that `cd` and its command
+        let at = match dir.strip_prefix(&cx.site.dir) {
+            Ok(rel) if rel.as_os_str().is_empty() => line.clone(),
+            Ok(rel) => format!("cd {} && {line}", rel.display()),
+            Err(_) => format!("cd {} && {line}", dir.display()),
+        };
+        let green = cx.spec.input.get("green").and_then(|g| g.as_array()).into_iter().flatten().filter_map(|g| g.as_str());
+        if let Some(ran) = green.into_iter().find(|g| j4n_core::report::proves(g, &at)).map(String::from) {
+            let said = format!("`{line}` ({}): passed, not run again: the task ran `{ran}` with exit 0 after its last change", row.id);
+            std::thread::spawn(move || {
+                out.send(RunEv::Notice(format!("not run: `{ran}` already passed in the task after its last change (row {}{from})", row.id)));
+                out.send(RunEv::End { answer: Some(said) });
+            });
+            return Ok(Box::new(CheckRun { tx }));
+        }
+        // what is about to run is said before it runs, not only after
         out.send(RunEv::Notice(format!("runs `{}` in {} (row {}{from})", row.argv.join(" "), dir.display(), row.id)));
         drop(rows);
         let launch = self.launch(&row, &cx, dir, top);
@@ -461,7 +514,7 @@ impl Doer for Check {
 fn not_run(out: Emit, what: String) {
     std::thread::spawn(move || {
         out.send(RunEv::NotRun(what.clone()));
-        out.send(RunEv::End { answer: Some(what), todo_left: 0 });
+        out.send(RunEv::End { answer: Some(what) });
     });
 }
 
@@ -486,7 +539,7 @@ fn run(row: &CheckRow, launch: &Launch, rx: &mpsc::Receiver<Msg>, exit_tx: Sende
         Err(e) => {
             let said = format!("{}: not run — it could not be started ({e})", row.id);
             out.send(RunEv::NotRun(said.clone()));
-            out.send(RunEv::End { answer: Some(said), todo_left: 0 });
+            out.send(RunEv::End { answer: Some(said) });
             return;
         }
     };
@@ -518,10 +571,10 @@ fn run(row: &CheckRow, launch: &Launch, rx: &mpsc::Receiver<Msg>, exit_tx: Sende
     let verdict = judge(row, exit.code, timed_out, &text);
     out.send(RunEv::Shell { cmd: row.argv.join(" "), out: tail(&text, TAIL), exit: exit.code.unwrap_or(-1) });
     match verdict {
-        Verdict::Pass => out.send(RunEv::End { answer: Some(format!("`{}` ({}): passed", row.argv.join(" "), row.id)), todo_left: 0 }),
+        Verdict::Pass => out.send(RunEv::End { answer: Some(format!("`{}` ({}): passed", row.argv.join(" "), row.id)) }),
         Verdict::Unrunnable(why) => {
             out.send(RunEv::NotRun(why.clone()));
-            out.send(RunEv::End { answer: Some(format!("`{}` ({}): not run — {why}; that is no evidence either way", row.argv.join(" "), row.id)), todo_left: 0 })
+            out.send(RunEv::End { answer: Some(format!("`{}` ({}): not run — {why}; that is no evidence either way", row.argv.join(" "), row.id)) })
         }
         Verdict::Fail(code) => out.send(RunEv::Error(format!("{} check failed (exit {code}):\n{}", row.id, tail(&text, TAIL)))),
     };

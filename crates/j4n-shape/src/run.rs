@@ -117,7 +117,7 @@ impl Shaper {
                     usd += m.usd;
                     tokens += m.tokens_in + m.tokens_out;
                 }
-                Ok(RunEv::End { answer, .. }) => break Ok(Asked { answer: answer.unwrap_or(streamed), usd, tokens }),
+                Ok(RunEv::End { answer }) => break Ok(Asked { answer: answer.unwrap_or(streamed), usd, tokens }),
                 Ok(RunEv::Error(why)) => break Err(why),
                 // a shaper has no tools; a question it asks is not answered
                 Ok(RunEv::Ask(spec)) => {

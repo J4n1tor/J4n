@@ -3,6 +3,7 @@
 //! The values are `palettes.toml`, the role tokens of `docs/dev/gpui-research/palettes.md` as that file ships them. A view asks
 //! `cx.theme().t.accent`; the palette and the mode change at run time and every view is drawn again.
 
+use crate::private::Private;
 use gpui::{App, Global, Hsla, Rgba, WindowAppearance};
 
 const PALETTES: &str = include_str!("palettes.toml");
@@ -136,13 +137,24 @@ pub struct Theme {
     pub mode: Mode,
     /// Off: no animation anywhere (the running dot holds still, collapses jump). The setting `app.motion`.
     pub motion: bool,
+    /// The mode is the desktop's, read at start: `app.mode` set to `system`. Otherwise it is dark until one is chosen.
+    pub follow: bool,
+    /// `app.private`, what is left out while the screen is shared ([`crate::private`]).
+    pub private: Private,
 }
 
 impl Global for Theme {}
 
 impl Theme {
     pub fn new(palette: Palette, mode: Mode, motion: bool) -> Theme {
-        Theme { t: tokens(palette, mode).unwrap_or_default(), palette, mode, motion }
+        Theme { t: tokens(palette, mode).unwrap_or_default(), palette, mode, motion, follow: false, private: Private::Off }
+    }
+
+    /// Dark or light, chosen here: the desktop's is no longer followed.
+    pub fn flip_mode(&mut self) {
+        let mode = if self.mode == Mode::Dark { Mode::Light } else { Mode::Dark };
+        self.set(self.palette, mode);
+        self.follow = false;
     }
 
     pub fn set(&mut self, palette: Palette, mode: Mode) {

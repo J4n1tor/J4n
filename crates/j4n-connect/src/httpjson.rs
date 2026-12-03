@@ -210,7 +210,7 @@ impl Doer for HttpJson {
                 }
             }
             match me.call(&vars) {
-                Ok(answer) => out.send(RunEv::End { answer: Some(answer), todo_left: 0 }),
+                Ok(answer) => out.send(RunEv::End { answer: Some(answer) }),
                 Err(why) => out.send(RunEv::Error(why)),
             };
         });

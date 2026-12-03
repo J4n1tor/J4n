@@ -5,9 +5,9 @@
 use super::list::ROW_LINE;
 use super::{Next, Open, OpenAside, Prev, SwitchMode, show_chat};
 use crate::model::{Note, Place, Store, Surface};
-use crate::parts::{MONO_FONT, TextField, caps, kc, place, sp, ty, with_key};
+use crate::parts::{MONO_FONT, Press, TextField, caps, kc, place, sp, ty, with_key};
 use crate::source::{self, Outbox};
-use crate::theme::{Mode, Theme, ThemeExt, Tokens};
+use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px, relative,
@@ -310,8 +310,9 @@ impl PaletteView {
                 let theme = cx.global_mut::<Theme>();
                 match key.as_str() {
                     "app.palette" => theme.set(theme.palette.next(), theme.mode),
-                    "app.mode" => theme.set(theme.palette, if theme.mode == Mode::Dark { Mode::Light } else { Mode::Dark }),
+                    "app.mode" => theme.flip_mode(),
                     "app.motion" => theme.motion = !theme.motion,
+                    "app.private" => theme.private = theme.private.next(),
                     _ => {}
                 }
                 cx.refresh_windows();
@@ -366,9 +367,8 @@ impl PaletteView {
             .px(px(sp::S12))
             .py(px(sp::S6))
             .text_size(px(ty::BODY))
-            .cursor_pointer()
             .when(on, |d| d.bg(t.selection))
-            .when(!on, |d| d.hover(|s| s.bg(t.selection.opacity(0.5))))
+            .press_on(t, on)
             .on_click(cx.listener(move |this, _, window, cx| this.run(act.clone(), window, cx)))
             .child(div().min_w(px(0.0)).truncate().text_color(if item.quiet { t.text_muted } else { t.text }).child(SharedString::from(item.label.clone())))
             .when_some(item.place.as_ref(), |d, p| d.child(place(t, p)))

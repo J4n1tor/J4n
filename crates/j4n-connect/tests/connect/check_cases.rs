@@ -153,6 +153,26 @@ fn a_check_that_passes_ends_well_and_a_shell_event_carries_its_real_exit() {
     assert_eq!((shell[0].data["cmd"].as_str(), shell[0].data["exit"].as_i64(), shell[0].data["out"].as_str()), (Some("sh -c echo fine; exit 0"), Some(0), Some("fine")));
 }
 
+/// the task it checks already ran the row's own command with exit 0 after its last change (`input.green`), so that run is the proof
+/// and the command is not run again; a green line that is not the row's command (one test file, another program) is no such proof.
+#[test]
+fn a_check_the_task_already_ran_green_after_its_last_change_is_not_run_again() {
+    let l = Loopy::new(&rows("argv = [\"sh\", \"-c\", \"exit 5\"]"));
+    l.project.put("go", "");
+    let row = l.run_with(serde_json::json!({ "green": ["sh -c exit 5 2>&1", "ls"] }));
+    assert_eq!(row.state, State::Done { ok: true }, "{}", l.dump());
+    assert_eq!(row.answer.as_deref(), Some("`sh -c exit 5` (c): passed, not run again: the task ran `sh -c exit 5 2>&1` with exit 0 after its last change"));
+    assert!(l.events().iter().all(|e| e.kind != "run.shell"), "nothing ran: {}", l.dump());
+    assert!(l.events().iter().any(|e| e.kind == "run.notice" && e.data["text"].as_str().is_some_and(|t| t.starts_with("not run: `sh -c exit 5"))), "{}", l.dump());
+    // another line is no proof of this command, and nor is a pipe that ends as its last command does, nor the same command run in a folder
+    // below (it never ran the rest): it runs, and its own exit says how it went
+    let l = Loopy::new(&rows("argv = [\"sh\", \"-c\", \"exit 5\"]"));
+    l.project.put("go", "");
+    let row = l.run_with(serde_json::json!({ "green": ["sh -c exit 0", "pytest tests/test_one.py", "sh -c exit 5 2>&1 | tail", "sh -c exit 5; true", "sh -c exit 5 || true", "cd sub && sh -c exit 5"] }));
+    assert!(matches!(row.state, State::Stopped { why: Why::Failed { .. } }), "{}", l.dump());
+    assert!(l.events().iter().any(|e| e.kind == "run.shell" && e.data["exit"] == 5), "{}", l.dump());
+}
+
 #[test]
 fn a_check_that_fails_is_a_failed_task_with_the_end_of_its_output() {
     let l = Loopy::new(&rows("argv = [\"sh\", \"-c\", \"echo one; echo bad line >&2; exit 4\"]"));
@@ -357,10 +377,12 @@ fn a_stop_takes_the_check_and_what_it_started_down() {
 #[test]
 fn a_plan_items_check_is_a_row_name_without_its_order_digits_and_the_row_of_that_name_is_the_one_that_runs() {
     let (check, _) = Check::load(&tables(SHIPPED));
-    assert_eq!(check.names(), ["cargo", "go", "npm", "pytest-project", "pytest", "unittest", "make"]);
+    assert_eq!(check.names(), ["script", "cargo", "go", "npm", "pytest-project", "pytest", "unittest", "make"]);
     // the command lines a shell approval for a check reads as: one for each default row, never a row only a chore names
     let lines = check.lines();
     assert!(lines.iter().any(|l| l.starts_with("cargo test")) && lines.iter().all(|l| !l.is_empty() && !check.names().contains(l)), "{lines:?}");
+    // the project's own script is no line a charter says yes to: what it runs is the project's, and a task may have written it
+    assert!(lines.iter().all(|l| !l.contains("test.sh") && !l.contains("run_tests")), "{lines:?}");
     // two rows apply here; the item names the second
     let text = "api = 1\n[[check]]\nid = \"1-first\"\nfiles = [\"go\"]\nargv = [\"sh\", \"-c\", \"exit 3\"]\n[[check]]\nid = \"2-second\"\nfiles = [\"go\"]\nargv = [\"sh\", \"-c\", \"exit 0\"]\n";
     let l = Loopy::new(text);
@@ -511,7 +533,7 @@ fn the_projects_own_rows_sort_before_the_machines_python_and_a_missing_uv_gives_
     assert_eq!(check.row_for(own.path()).unwrap().id, "5-pytest");
     script(&own, ".venv/bin/python", "exit 0");
     assert_eq!(check.row_for(own.path()).unwrap().id, "45-pytest");
-    assert_eq!(check.names(), ["cargo", "go", "npm", "pytest-project", "pytest", "unittest", "make"], "a plan item names `pytest-project` and the first row that applies is run");
+    assert_eq!(check.names(), ["script", "cargo", "go", "npm", "pytest-project", "pytest", "unittest", "make"], "a plan item names `pytest-project` and the first row that applies is run");
     let text = "api = 1\n[[check]]\nid = \"1-first\"\nfiles = [\"go\"]\nif_found = true\nargv = [\"no-such-program-x\"]\n[[check]]\nid = \"2-second\"\nfiles = [\"go\"]\nalso = [\"also\"]\nargv = [\"sh\"]\nif_found = true\n[[check]]\nid = \"3-third\"\nfiles = [\"go\"]\nargv = [\"true\"]\n";
     let (check, _) = Check::load(&tables(text));
     let dir = Scratch::new("check-found");
@@ -658,4 +680,61 @@ fn while_nobody_said_how_the_project_is_checked_and_the_notes_name_another_comma
     let l = noted("api = 1\n[[setting]]\nid = \"check.mode\"\nvalue = \"auto\"\n", &["./scripts/verify.sh"], false);
     l.project.put("Makefile", "test:\n\ttrue\n");
     assert_eq!(l.run().answer.as_deref(), Some("`make test` (7-make): passed"), "{}", l.dump());
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// A project of the shipped rows that has its own `run_tests.sh` (which fails, so a check that runs it is seen) and a `tests` folder,
+/// committed: the commit is what a task began at.
+fn own_script() -> (Loopy, String) {
+    let (check, problems) = Check::load(&tables(SHIPPED));
+    assert!(problems.is_empty(), "{problems:?}");
+    let l = Loopy::of(check);
+    let dir = l.project.path().to_path_buf();
+    git(&dir, &["init", "-q", "."]);
+    l.project.put(".gitignore", ".j4n/\n");
+    script(&l.project, "run_tests.sh", "exit 7");
+    l.project.put("tests/test_a.py", "");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "init"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    (l, base)
+}
+
+/// The OP1–OP4 A/B's H3: the project's own test script is its check, so the doer's green run of it, `./run_tests.sh` or
+/// `sh run_tests.sh`, is the proof and the 40 s suite is not run a third time. A script the task changed or added since the commit it
+/// began at is passed over for the next row: a changed script proves nothing of the work.
+#[test]
+fn the_projects_own_test_script_is_its_check_unless_the_task_changed_it() {
+    for ran in ["./run_tests.sh", "sh run_tests.sh"] {
+        let (l, base) = own_script();
+        let row = l.run_with(serde_json::json!({ "green": [ran], "base": base }));
+        assert_eq!(row.state, State::Done { ok: true }, "{}", l.dump());
+        assert!(row.answer.as_deref().is_some_and(|a| a.starts_with("`./run_tests.sh` (05-script): passed, not run again")), "{ran}: {:?}", row.answer);
+        assert!(l.events().iter().all(|e| e.kind != "run.shell"), "nothing ran: {}", l.dump());
+    }
+    // given no green line, the script is the check that runs (and fails here)
+    let (l, base) = own_script();
+    let row = l.run_with(serde_json::json!({ "base": base }));
+    assert!(matches!(row.state, State::Stopped { why: Why::Failed { .. } }), "{}", l.dump());
+    assert!(l.events().iter().any(|e| e.kind == "run.shell" && e.data["exit"] == 7), "{}", l.dump());
+    // the task changed the script: its row is passed over, the next row (python's unittest over `tests`) applies
+    let (l, base) = own_script();
+    script(&l.project, "run_tests.sh", "exit 0");
+    let row = l.run_with(serde_json::json!({ "green": ["./run_tests.sh"], "base": base }));
+    let said = |row: &Row| l.events().iter().any(|e| e.kind == "run.notice" && e.data["text"].as_str().is_some_and(|t| t.contains("(row 6-unittest"))) && !row.answer.as_deref().unwrap_or_default().contains("05-script");
+    assert!(said(&row), "{}", l.dump());
+    // the task added it: the same
+    let (l, _) = own_script();
+    let dir = l.project.path().to_path_buf();
+    git(&dir, &["rm", "-q", "run_tests.sh"]);
+    git(&dir, &["commit", "-qm", "no script"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    script(&l.project, "run_tests.sh", "exit 0");
+    let row = l.run_with(serde_json::json!({ "green": ["./run_tests.sh"], "base": base }));
+    assert!(said(&row), "{}", l.dump());
 }

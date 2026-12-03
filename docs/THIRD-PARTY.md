@@ -195,13 +195,12 @@ SQLite is in the public domain (https://sqlite.org/copyright.html).
 
 ## The desktop app
 
-The desktop app (`app/`, a workspace of its own) embeds three font families, each under the SIL Open Font License 1.1
-with its license text beside it in `app/assets/fonts/`: Hanken Grotesk and Fragment Mono for its text, Rubik Mono One
-for the wordmark only. Their sources and versions, and the crates the app is built from (`app/Cargo.lock`), are in
+The desktop app (`app/`, a workspace of its own) embeds two font families, each under the SIL Open Font License 1.1
+with its license text beside it in `app/assets/fonts/`: Hanken Grotesk for its text and its wordmark, and Fragment Mono.
+Their sources and versions, and the crates the app is built from (`app/Cargo.lock`), are in
 `app/THIRD-PARTY.md`.
 
 | font | files | license |
 |---|---|---|
 | Hanken Grotesk | `HankenGrotesk-Regular.ttf`, `HankenGrotesk-SemiBold.ttf`, `HankenGrotesk-ExtraBold.ttf` | SIL OFL 1.1 (`HankenGrotesk-OFL.txt`) |
 | Fragment Mono | `FragmentMono-Regular.ttf` | SIL OFL 1.1 (`FragmentMono-OFL.txt`) |
-| Rubik Mono One | `RubikMonoOne-Regular.ttf` | SIL OFL 1.1 (`RubikMonoOne-OFL.txt`) |

@@ -588,3 +588,84 @@ fn a_later_line_of_the_session_keeps_the_sections_the_first_line_gave_once_and_d
     b.end(&id);
     assert_eq!(mock.seen()[3].json()["messages"][0]["content"], "You are brief.\n\n## contract\nNew.");
 }
+
+/// J4n's own model doer has a stop of its own: at the end of its turn it says `run.stop` and waits, and a hold is the next thing the model
+/// reads, in the same run (the second consumer of the stop, beside claude's hook).
+#[test]
+fn a_hold_at_the_model_doers_stop_is_read_by_the_model_and_the_same_run_goes_on() {
+    let mock = Mock::start(|_, n| answer(if n == 0 { "first" } else { "checked" }));
+    let rule = "api = 1\n[[rule]]\nid = \"once\"\non = \"run.stop\"\nwhen = \"ev.data.holds < 1\"\nthen = \"hold\"\ntext = \"Run the check before you say it is done.\"\n";
+    let rows = j4n_core::table::Layer::new(j4n_core::table::LayerKind::User, "rules", vec![j4n_core::table::SourceFile { path: "rules/once.toml".into(), text: rule.into() }]);
+    let (tables, problems) = Tables::load(vec![base_layer(), rows]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let (rules, problems) = j4n_core::rule::Rules::load(&tables);
+    assert!(problems.is_empty(), "{problems:?}");
+    let b = Bench::tuned(Scratch::new("bin"), vec![Arc::new(ModelDoer::new(config(&mock))) as Arc<dyn Doer>], &tables, |c| c.rules = Arc::new(rules));
+    let id = b.spawn("gpt", "do it");
+    let row = b.end(&id);
+    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("checked")), "{}", b.dump());
+    let second = mock.seen()[1].json();
+    let last = second["messages"].as_array().unwrap().last().cloned().unwrap();
+    assert_eq!((last["role"].as_str(), last["content"].as_str()), (Some("user"), Some("Run the check before you say it is done.")));
+    let of = |kind: &str| b.events(kind).into_iter().filter(|e| e.task.as_deref() == Some(id.as_str())).count();
+    assert_eq!((of("run.stop"), of("run.held")), (2, 1), "{}", b.dump());
+    assert_eq!(mock.seen().len(), 2, "one run, two calls");
+}
+
+/// A run that waits no time at its stop: the rule's hold comes after the wait closed, so the run refuses it and the task is marked; or,
+/// when the hold is quicker than the run's thread, it is read. Never neither: a hold is not dropped, and the task settles once.
+#[test]
+fn a_hold_after_the_model_doers_stop_stopped_waiting_is_refused_and_marks_the_task_or_is_read() {
+    let mock = Mock::start(|_, n| answer(if n == 0 { "first" } else { "checked" }));
+    let rule = "api = 1\n[[rule]]\nid = \"once\"\non = \"run.stop\"\nwhen = \"ev.data.holds < 1\"\nthen = \"hold\"\ntext = \"Run the check before you say it is done.\"\n";
+    let wait = "api = 1\n[[setting]]\nid = \"stop.wait\"\nvalue = \"0s\"\n";
+    let pack = j4n_core::table::Layer::new(j4n_core::table::LayerKind::Pack, "base", vec![j4n_core::table::SourceFile { path: "settings/loop.toml".into(), text: include_str!("../../../../packs/base/settings/loop.toml").into() }]);
+    let file = |path: &str, text: &str| j4n_core::table::SourceFile { path: path.into(), text: text.into() };
+    let rows = j4n_core::table::Layer::new(j4n_core::table::LayerKind::User, "rules", vec![file("rules/once.toml", rule), file("settings/wait.toml", wait)]);
+    let (tables, problems) = Tables::load(vec![base_layer(), pack, rows]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let (rules, problems) = j4n_core::rule::Rules::load(&tables);
+    assert!(problems.is_empty(), "{problems:?}");
+    let (settings, problems) = j4n_core::setting::Settings::load(&tables);
+    assert!(problems.is_empty(), "{problems:?}");
+    let b = Bench::tuned(Scratch::new("bin"), vec![Arc::new(ModelDoer::new(config(&mock))) as Arc<dyn Doer>], &tables, |c| (c.rules, c.settings) = (Arc::new(rules), settings));
+    let id = b.spawn("gpt", "do it");
+    let row = b.end(&id);
+    assert_eq!(row.state, State::Done { ok: true }, "{}", b.dump());
+    let of = |kind: &str| b.events(kind).into_iter().filter(|e| e.task.as_deref() == Some(id.as_str())).map(|e| e.data).collect::<Vec<_>>();
+    let settled = of("task.settled");
+    assert_eq!(settled.len(), 1, "{}", b.dump());
+    match (of("run.held").len(), of("run.released").as_slice()) {
+        (1, []) => assert_eq!((row.answer.as_deref(), mock.seen().len(), settled[0].get("unproven")), (Some("checked"), 2, None), "read: {}", b.dump()),
+        (0, [released]) => {
+            assert_eq!((released["why"].as_str(), row.answer.as_deref(), mock.seen().len()), (Some("deadline"), Some("first"), 1), "{}", b.dump());
+            assert!(settled[0]["unproven"].as_str().is_some_and(|w| w.contains("stop.wait")), "{}", b.dump());
+        }
+        other => panic!("the hold was neither read nor marked: {other:?}\n{}", b.dump()),
+    }
+}
+
+/// A steer that comes while the model gives its last reply (no calls: the run is about to stop) is read before the run ends, not lost
+/// after the loop was told yes.
+#[test]
+fn a_steer_during_the_last_reply_is_read_before_the_run_ends() {
+    let mock = Mock::start(|_, n| {
+        if n == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            answer("first")
+        } else {
+            answer("noted")
+        }
+    });
+    let b = bench(ModelDoer::new(config(&mock)));
+    let id = b.spawn("gpt", "work");
+    while mock.seen().is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    b.tasks.ctl(&id, j4n_core::task::Ctl::Steer("and use tabs".into()), Actor::Operator).unwrap();
+    let row = b.end(&id);
+    assert_eq!((row.state, row.answer.as_deref()), (State::Done { ok: true }, Some("noted")), "{}", b.dump());
+    let second = mock.seen()[1].json();
+    let last = second["messages"].as_array().unwrap().last().cloned().unwrap();
+    assert_eq!((last["role"].as_str(), last["content"].as_str()), (Some("user"), Some("and use tabs")));
+}

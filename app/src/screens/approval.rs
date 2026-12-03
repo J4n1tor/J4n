@@ -1,18 +1,19 @@
 //! Waiting on you (and the tamper card): one card per question, all one width.
 //!
 //! - Closed: letter, verb and target, risk word, age; 38 high.
-//! - Focused (A–Z, a click): the 2 px `focus` ring, the place line and the choices (`Once 1 · Task 2 · No 0`) with `more Tab`.
+//! - Focused (A–Z, a click): the 2 px `focus` ring while the panel has the keys, the place line and the choices (`Once 1 · Task 2 · No 0`) with `more Tab`.
 //! - Open (Tab): 360 high, a 40 header, a scroll body (the line, what the grant passes, the pins, why, earlier lines) and a
 //!   44 footer. Its choices are the scope switch: a key picks, ↵ or the same key again answers.
 //!
-//! A choice that widens what is allowed is never sent on one press: the first opens the card on it (the narrow bar shows its
-//! rule), the second press or ↵ sends it with `confirm`. 0 answers no at once. Answers go out as the `answer` action; a fixture
+//! A choice that widens what is allowed is never sent on one press: the first opens the card on it, which shows its rule; the
+//! second press or ↵ sends it with `confirm`. 0 answers no at once. Answers go out as the `answer` action; a fixture
 //! takes the card away instead.
 
 use super::{Line, Registry, Slot};
 use crate::model::approval::{Card, CardKind, Choice, Grant, Risk, Tamper};
+use crate::model::panels::Panel;
 use crate::model::{Mark, MarkKind, ModelLabel, Note, Store, Surface};
-use crate::parts::{Grp, GrpItem, GrpTone, MONO_FONT, age, caps, kc, mark, model_label, one_line, place, r, scrollbar, sp, tag, ty, with_key};
+use crate::parts::{Grp, GrpItem, GrpTone, MONO_FONT, Press, age, appear, caps, kc, mark, model_label, one_line, place, r, scrollbar, sp, tag, ty, with_key};
 use crate::shell::keys::BackToInput;
 use crate::source::{Outbox, next_id};
 use crate::theme::{Theme, ThemeExt, Tokens};
@@ -20,7 +21,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, KeyBinding,
     KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
-    Window, actions, div, point, px,
+    Window, actions, div, point, px, ElementId,
 };
 use j4n_wire::Client;
 
@@ -35,8 +36,6 @@ const LINE_H: f32 = 18.0;
 const OPEN_H: f32 = 360.0;
 const OPEN_HEAD_H: f32 = 40.0;
 const OPEN_FOOT_H: f32 = 44.0;
-/// A focused card: padding 10 twice, its line 18, the place line 18, the group 26, two gaps of 8, the border.
-const FOCUSED_H: f32 = 10.0 + 18.0 + 8.0 + 18.0 + 8.0 + 26.0 + 10.0 + 2.0;
 /// The Waiting body's padding and the gap between cards.
 const PAD: f32 = sp::S12;
 const GAP: f32 = sp::S8;
@@ -44,23 +43,26 @@ const GAP: f32 = sp::S8;
 const RING: f32 = 3.0;
 /// ↑↓ in an open card's body.
 const SCROLL_STEP: f32 = 48.0;
-/// What the window keeps beside Waiting's body when an open card raises it: the header 36, the status line 26, two part
-/// headers of 30, the browser's line 32 and some terminal.
-const SIDE_KEEP: f32 = 36.0 + 26.0 + 30.0 + 30.0 + 32.0 + 120.0;
 
 pub fn register(reg: &mut Registry, store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseCard, Some("Waiting"))]);
+    panel_views(reg, store, false, window, cx);
+}
+
+/// The Waiting panel's cards and its header's count, bound to `window`: the main one, or the panel's own (`own_window`).
+pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, own_window: bool, window: &mut Window, cx: &mut App) {
     let focus = cx.focus_handle();
-    let h = win_h(window);
-    store.update(cx, |s, _| fit(s, h));
-    let cards = cx.new(|cx| Cards::new(store.clone(), focus.clone(), window, cx));
-    let bar = cx.new(|cx| Bar::new(store.clone(), focus.clone(), window, cx));
+    let cards = cx.new(|cx| Cards::new(store.clone(), focus.clone(), own_window, window, cx));
     reg.put_focus(Slot::Waiting, focus);
     reg.put(Slot::Waiting, cards);
-    reg.put(Slot::WaitingBar, bar);
     reg.put(
         Slot::WaitingHead,
-        Line::view(store, |s, th| div().text_size(px(ty::ROW)).text_color(th.t.text_muted).child(SharedString::from(s.asks.total().to_string())), cx),
+        // No count when nothing waits: the body says so.
+        Line::view(
+            store,
+            |s, th| div().text_size(px(ty::ROW)).text_color(th.t.text_muted).when(s.asks.total() > 0, |d| d.child(SharedString::from(s.asks.total().to_string()))),
+            cx,
+        ),
     );
 }
 
@@ -74,9 +76,9 @@ pub fn open_on(store: &mut Store, screen: &str) -> Result<(), String> {
     if let Some(l) = letter.filter(|l| store.asks.by_letter(*l).is_none()) {
         return Err(format!("--screen {screen}: no waiting card {l}"));
     }
+    store.show_panel(Panel::Waiting);
     let ui = &mut store.ui;
     ui.surface = Surface::Chat;
-    ui.side.waiting_open = true;
     match name {
         "approval-closed" => ui.card = None,
         "approval" | "approval-open" => {
@@ -92,64 +94,26 @@ pub fn open_on(store: &mut Store, screen: &str) -> Result<(), String> {
 
 // --- What a key or a click does --------------------------------------------------------------------------------------------
 
-/// The card the keys act on: the focused one; in the narrow bar the first when none is.
-fn target(s: &Store, narrow: bool) -> Option<Card> {
-    match s.ui.card {
-        Some(l) => s.asks.by_letter(l).cloned(),
-        None if narrow => s.asks.cards.first().cloned(),
-        None => None,
-    }
+/// The card the keys act on: the focused one.
+fn target(s: &Store) -> Option<Card> {
+    s.ui.card.and_then(|l| s.asks.by_letter(l)).cloned()
 }
 
-/// A focused or open card makes the Waiting body tall enough for itself and the closed cards, as far as the window lets it;
-/// the height it had comes back when the card closes or lets go.
-fn fit(s: &mut Store, win_h: f32) {
-    if s.ui.card.is_none() {
-        return;
-    }
-    let closed = s.asks.cards.len().saturating_sub(1) as f32;
-    let card = if s.ui.card_open { OPEN_H } else { FOCUSED_H };
-    let want = (2.0 * PAD + card + closed * (CARD_H + GAP)).min(win_h - SIDE_KEEP);
-    if s.ui.side.waiting_h < want {
-        s.asks.restore_h.get_or_insert(s.ui.side.waiting_h);
-        s.ui.side.waiting_h = want;
-    }
-}
-
-/// The body's height for the card in focus now: the one it had first, raised as far as this card needs.
-fn refit(s: &mut Store, win_h: f32) {
-    if let Some(h) = s.asks.restore_h.take() {
-        s.ui.side.waiting_h = h;
-    }
-    fit(s, win_h);
-}
-
-fn win_h(window: &Window) -> f32 {
-    f32::from(window.viewport_size().height)
-}
-
-fn focus_card(store: &Entity<Store>, letter: char, window: &Window, cx: &mut App) {
-    let h = win_h(window);
+fn focus_card(store: &Entity<Store>, letter: char, cx: &mut App) {
     store.update(cx, |s, cx| {
-        s.ui.card = Some(letter);
-        s.ui.card_open = false;
-        s.ui.side.waiting_open = true;
-        s.asks.sel = None;
-        refit(s, h);
+        s.focus_card(letter);
         cx.notify();
     });
 }
 
 /// Opens card `letter` on choice `sel`, or closes the open card.
-fn set_open(store: &Entity<Store>, letter: Option<char>, sel: Option<u8>, window: &Window, cx: &mut App) {
-    let h = win_h(window);
+fn set_open(store: &Entity<Store>, letter: Option<char>, sel: Option<u8>, cx: &mut App) {
     store.update(cx, |s, cx| {
         s.ui.card_open = letter.is_some();
         s.asks.sel = sel;
         if let Some(l) = letter {
             s.ui.card = Some(l);
         }
-        refit(s, h);
         cx.notify();
     });
 }
@@ -159,7 +123,7 @@ fn set_open(store: &Entity<Store>, letter: Option<char>, sel: Option<u8>, window
 enum Act {
     /// The answer goes out; `confirm` for a choice that widens (its second press).
     Send { confirm: bool },
-    /// The choice becomes the pick on screen: the open card's scope switch, the narrow bar's confirm.
+    /// The choice becomes the pick on screen: the open card's scope switch.
     Pick,
     /// The card opens on the choice: the first press of a choice that widens, which shows what it passes.
     Open,
@@ -167,57 +131,54 @@ enum Act {
     Diff,
 }
 
-/// The confirm rule. `shown` is the pick on screen now (an open card's, or the narrow bar's confirm), never a pick left from
-/// a card that has since closed: a choice that widens goes out only when its preview is in front of the operator.
-fn act(choice: &Choice, open: bool, narrow: bool, shown: Option<u8>) -> Act {
+/// The confirm rule. `shown` is the pick on screen now (an open card's), never a pick left from a card that has since closed:
+/// a choice that widens goes out only when its preview is in front of the operator.
+fn act(choice: &Choice, open: bool, shown: Option<u8>) -> Act {
     let again = shown == Some(choice.key);
     if choice.id == "diff" {
         Act::Diff
     } else if choice.no || again || (!open && !choice.widens) {
         Act::Send { confirm: choice.widens }
-    } else if open || narrow {
+    } else if open {
         Act::Pick
     } else {
         Act::Open
     }
 }
 
-/// The pick on screen for card `letter`: an open card's, or the narrow bar's confirm.
-fn shown(s: &Store, letter: char, narrow: bool) -> Option<u8> {
-    let here = s.ui.card == Some(letter);
-    s.asks.sel.filter(|_| here && (s.ui.card_open || narrow))
+/// The pick on screen for card `letter`: an open card's.
+fn shown(s: &Store, letter: char) -> Option<u8> {
+    s.asks.sel.filter(|_| s.ui.card == Some(letter) && s.ui.card_open)
 }
 
 /// Key `key` on card `card` (a number key, or a click on that choice). A sent card still answers: J4n may have refused it.
-fn press(store: &Entity<Store>, card: &Card, key: u8, narrow: bool, window: &mut Window, cx: &mut App) {
+fn press(store: &Entity<Store>, card: &Card, key: u8, cx: &mut App) {
     let Some(choice) = card.choice(key).cloned() else { return };
     let s = store.read(cx);
     let open = s.ui.card_open && s.ui.card == Some(card.letter);
-    match act(&choice, open, narrow, shown(s, card.letter, narrow)) {
-        Act::Diff if narrow => {}
-        Act::Diff => set_open(store, (!open).then_some(card.letter), card.primary().map(|c| c.key), window, cx),
-        Act::Send { confirm } => send(store, card, &choice, confirm, window, cx),
+    match act(&choice, open, shown(s, card.letter)) {
+        Act::Diff => set_open(store, (!open).then_some(card.letter), card.primary().map(|c| c.key), cx),
+        Act::Send { confirm } => send(store, card, &choice, confirm, cx),
         Act::Pick => store.update(cx, |s, cx| {
             s.ui.card = Some(card.letter);
             s.asks.sel = Some(key);
             cx.notify();
         }),
-        Act::Open => set_open(store, Some(card.letter), Some(key), window, cx),
+        Act::Open => set_open(store, Some(card.letter), Some(key), cx),
     }
 }
 
 /// ↵: the pick on screen, or else the card's primary choice as if its key were pressed.
-fn enter(store: &Entity<Store>, card: &Card, narrow: bool, window: &mut Window, cx: &mut App) {
-    let pick = shown(store.read(cx), card.letter, narrow).or_else(|| card.primary().map(|p| p.key));
+fn enter(store: &Entity<Store>, card: &Card, cx: &mut App) {
+    let pick = shown(store.read(cx), card.letter).or_else(|| card.primary().map(|p| p.key));
     if let Some(key) = pick {
-        press(store, card, key, narrow, window, cx);
+        press(store, card, key, cx);
     }
 }
 
 /// The answer: to J4n as `answer` when live (the card dims until J4n's next list drops it), else the fixture's card goes. The
 /// next card waiting takes the focus.
-fn send(store: &Entity<Store>, card: &Card, choice: &Choice, confirm: bool, window: &Window, cx: &mut App) {
-    let h = win_h(window);
+fn send(store: &Entity<Store>, card: &Card, choice: &Choice, confirm: bool, cx: &mut App) {
     let outbox = cx.global::<Outbox>();
     let live = outbox.is_live();
     let gone = live && !outbox.send(Client::Answer { id: next_id(), ask: card.ask.clone(), reply: choice.reply(), confirm });
@@ -239,7 +200,6 @@ fn send(store: &Entity<Store>, card: &Card, choice: &Choice, confirm: bool, wind
         s.ui.card = next;
         s.ui.card_open = false;
         s.asks.sel = None;
-        refit(s, h);
         cx.notify();
     });
 }
@@ -248,63 +208,59 @@ fn send(store: &Entity<Store>, card: &Card, choice: &Choice, confirm: bool, wind
 fn close(store: &Entity<Store>, window: &mut Window, cx: &mut App) {
     let s = store.read(cx);
     if s.ui.card_open || s.asks.sel.is_some() {
-        set_open(store, None, None, window, cx);
+        set_open(store, None, None, cx);
         return;
     }
-    let h = win_h(window);
     store.update(cx, |s, cx| {
         s.ui.card = None;
-        refit(s, h);
         cx.notify();
     });
     window.dispatch_action(Box::new(BackToInput), cx);
 }
 
 /// The keys of a focused card: 1–9 and 0, ↵, Tab, ↑↓ and A–Z. True when the key was the card's.
-fn on_key(store: &Entity<Store>, ev: &KeyDownEvent, scroll: Option<&ScrollHandle>, narrow: bool, window: &mut Window, cx: &mut App) -> bool {
+fn on_key(store: &Entity<Store>, ev: &KeyDownEvent, scroll: &ScrollHandle, window: &mut Window, cx: &mut App) -> bool {
     let k = &ev.keystroke;
     if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
         return false;
     }
     let s = store.read(cx);
-    let card = target(s, narrow);
+    let card = target(s);
     let open = s.ui.card_open && card.is_some();
     let first = s.asks.cards.first().map(|c| c.letter);
     let key = k.key.as_str();
     let one = (key.len() == 1).then(|| key.as_bytes()[0]);
     match (key, card) {
-        ("tab", _) if narrow => return false,
         ("tab", Some(c)) => {
             let to = (!open).then_some(c.letter);
-            set_open(store, to, c.primary().map(|p| p.key), window, cx);
+            set_open(store, to, c.primary().map(|p| p.key), cx);
         }
         ("tab", None) => match first {
-            Some(l) => focus_card(store, l, window, cx),
+            Some(l) => focus_card(store, l, cx),
             None => return false,
         },
         ("up" | "down", Some(_)) if open => {
-            let Some(scroll) = scroll else { return false };
             let step = if key == "up" { SCROLL_STEP } else { -SCROLL_STEP };
             let max = f32::from(scroll.max_offset().height);
             let y = (f32::from(scroll.offset().y) + step).clamp(-max, 0.0);
             scroll.set_offset(point(px(0.0), px(y)));
             window.refresh();
         }
-        ("enter", Some(c)) => enter(store, &c, narrow, window, cx),
-        (_, Some(c)) if one.is_some_and(|b| b.is_ascii_digit()) => press(store, &c, one.unwrap_or(b'0') - b'0', narrow, window, cx),
+        ("enter", Some(c)) => enter(store, &c, cx),
+        (_, Some(c)) if one.is_some_and(|b| b.is_ascii_digit()) => press(store, &c, one.unwrap_or(b'0') - b'0', cx),
         _ if one.is_some_and(|b| b.is_ascii_alphabetic()) => {
             let letter = (one.unwrap_or(b'a') as char).to_ascii_uppercase();
             if s.asks.by_letter(letter).is_none() {
                 return false;
             }
-            focus_card(store, letter, window, cx);
+            focus_card(store, letter, cx);
         }
         _ => return false,
     }
     true
 }
 
-// --- The side stack's cards ------------------------------------------------------------------------------------------------
+// --- The cards ------------------------------------------------------------------------------------------------
 
 struct Cards {
     store: Entity<Store>,
@@ -315,30 +271,29 @@ struct Cards {
     list: ScrollHandle,
     /// The card focused and whether it was open, when last seen: a new card takes the keys and starts its body at the top.
     seen: (Option<char>, bool),
+    /// The shell's count of asks for a card to take the keys, when last seen.
+    asked: u32,
     /// The scrollbar is drawn from the last frame's measure: an open card asks for one more frame.
     measured: bool,
+    /// Drawn in the panel's own window, not the main one. Only the window that draws the cards gives them the keys: a handle
+    /// focused in a window that does not draw it leaves that window's keys with nothing.
+    own_window: bool,
     _watch: Subscription,
 }
 
 impl Cards {
-    fn new(store: Entity<Store>, focus: FocusHandle, window: &mut Window, cx: &mut Context<Cards>) -> Cards {
+    fn new(store: Entity<Store>, focus: FocusHandle, own_window: bool, window: &mut Window, cx: &mut Context<Cards>) -> Cards {
         let s = store.read(cx);
         let seen = (s.ui.card, s.ui.card_open);
+        let asked = s.ui.card_asked;
         let at = seen.0.and_then(|l| s.asks.cards.iter().position(|c| c.letter == l));
-        // The shell also moves the focus (A–Z there) and closes a card (Esc in the message box), without knowing the pick or
-        // the room the card took: both are put right here.
+        // The shell also moves the focus (A–Z there) and closes a card (Esc in the message box), without knowing the pick: a
+        // pick left from a card that closed is dropped here.
         let watch = cx.observe_in(&store, window, |this: &mut Cards, store, window, cx| {
             let s = store.read(cx);
             let now = (s.ui.card, s.ui.card_open);
-            let stale = s.asks.sel.is_some() && !s.ui.card_open && f32::from(window.viewport_size().width) >= crate::shell::NARROW;
-            if now != this.seen || stale {
-                let h = win_h(window);
-                store.update(cx, |s, _| {
-                    if stale {
-                        s.asks.sel = None;
-                    }
-                    refit(s, h);
-                });
+            if s.asks.sel.is_some() && !s.ui.card_open {
+                store.update(cx, |s, _| s.asks.sel = None);
             }
             if now != this.seen {
                 this.measured = false;
@@ -346,44 +301,56 @@ impl Cards {
                     this.list.scroll_to_item(ix);
                 }
             }
+            let asked = store.read(cx).ui.card_asked;
             if now.0 != this.seen.0 {
                 this.scroll.set_offset(point(px(0.0), px(0.0)));
-                if now.0.is_some() {
-                    window.focus(&this.focus);
-                }
+            }
+            // A new card takes the keys, and so does the one in focus when Tab or its letter asks again (the keys went to
+            // the terminal or the box in between).
+            if (now.0 != this.seen.0 || asked != this.asked) && now.0.is_some() && waiting_out(&store, cx) == this.own_window {
+                window.focus(&this.focus);
             }
             this.seen = now;
+            this.asked = asked;
             cx.notify();
         });
         let list = ScrollHandle::new();
         if let Some(ix) = at {
             list.scroll_to_item(ix);
         }
-        Cards { store, focus, scroll: ScrollHandle::new(), list, seen, measured: false, _watch: watch }
+        Cards { store, focus, scroll: ScrollHandle::new(), list, seen, asked, measured: false, own_window, _watch: watch }
     }
+}
+
+/// Whether Waiting on you is out in its own window.
+fn waiting_out(store: &Entity<Store>, cx: &App) -> bool {
+    let st = store.read(cx).ui.panels.get(Panel::Waiting);
+    st.shown && st.out
 }
 
 impl Render for Cards {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Cards>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let now = crate::now_ms();
+        // The ring says where the keys are: on the focused card only while this panel has them.
+        let keys = self.focus.contains_focused(window, cx);
         let s = self.store.read(cx);
-        let (focused, open, sel, more, most_h) = (s.ui.card, s.ui.card_open, s.asks.sel, s.asks.more, s.ui.side.waiting_h);
-        let cards: Vec<(Card, Look)> = s.asks.cards.iter().map(|c| (c.clone(), Look::of(s, c, &theme, now))).collect();
+        let (focused, open, sel, more) = (s.ui.card, s.ui.card_open, s.asks.sel, s.asks.more);
+        let cards: Vec<(Card, Look)> = s.asks.cards.iter().map(|c| (c.clone(), Look::of(s, c, &theme, now, keys))).collect();
         if open && !self.measured {
             self.measured = true;
             window.request_animation_frame();
         }
-        // As high as the cards, up to the height the divider was dragged to; past it the cards scroll.
+        // The panel's body: past its height the cards scroll.
         let root = div()
             .id("waiting-cards")
             .key_context("Waiting")
             .track_focus(&self.focus)
             .track_scroll(&self.list)
             .overflow_y_scroll()
-            .max_h(px(most_h))
+            .size_full()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if on_key(&this.store, ev, Some(&this.scroll), false, window, cx) {
+                if on_key(&this.store, ev, &this.scroll, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -392,12 +359,18 @@ impl Render for Cards {
             .flex_col()
             .gap(px(GAP))
             .p(px(PAD));
-        // No cards: the shell draws the part as its header alone, which says 0.
+        if cards.is_empty() && more == 0 {
+            return root.child(small(&theme.t, "Nothing waits on you."));
+        }
         let store = &self.store;
-        root.children(cards.into_iter().enumerate().map(|(n, (c, look))| match focused == Some(c.letter) {
-            true if open => open_card(&look, &c, sel, &self.scroll, store),
-            true => focused_card(&look, &c, store),
-            false => closed_card(&look, &c, n, store),
+        // A card fades in once, when it comes; it keeps its place as it is focused or opened.
+        root.children(cards.into_iter().enumerate().map(|(n, (c, look))| {
+            let card = match focused == Some(c.letter) {
+                true if open => open_card(&look, &c, sel, &self.scroll, store),
+                true => focused_card(&look, &c, store),
+                false => closed_card(&look, &c, n, store),
+            };
+            appear(&theme, ElementId::Name(SharedString::from(format!("card-{}", c.ask))), div().flex_none().child(card))
         }))
         .when(more > 0, |d| d.child(small(&theme.t, format!("+{more} more, lettered as these are answered"))))
     }
@@ -414,10 +387,12 @@ struct Look {
     by: ModelLabel,
     /// The task's goal.
     goal: String,
+    /// The panel has the keys: the focused card draws its ring.
+    keys: bool,
 }
 
 impl Look {
-    fn of(s: &Store, c: &Card, theme: &Theme, now: u64) -> Look {
+    fn of(s: &Store, c: &Card, theme: &Theme, now: u64, keys: bool) -> Look {
         let task = s.tasks.list.iter().find(|t| t.id == c.task);
         let by = if c.by.agent.is_empty() { task.map(|t| t.by.clone()).unwrap_or_default() } else { c.by.clone() };
         Look {
@@ -427,6 +402,7 @@ impl Look {
             sent: s.asks.sent.contains(&c.ask),
             by,
             goal: task.map(|t| t.goal.clone()).unwrap_or_default(),
+            keys,
         }
     }
 }
@@ -496,17 +472,16 @@ fn closed_card(l: &Look, c: &Card, n: usize, store: &Entity<Store>) -> AnyElemen
         .justify_center()
         .h(px(CARD_H))
         .px(px(sp::S10))
-        .cursor_pointer()
         .when(l.sent, |d| d.opacity(0.45))
-        .hover(move |st| st.border_color(hover))
+        .press_with(&l.t, move |st| st.border_color(hover))
         .child(head(l, c))
-        .on_click(move |_, window, cx| focus_card(&store, letter, window, cx))
+        .on_click(move |_, _, cx| focus_card(&store, letter, cx))
         .into_any_element()
 }
 
-/// The answers as a button group: 26 high in a card, 24 in the narrow bar. `sel` is the open card's pick (filled, its key `↵`);
+/// The answers as a button group, 26 high. `sel` is the open card's pick (filled, its key `↵`);
 /// without one the primary is filled. A tamper card that is not open adds `See diff Tab`.
-fn choices(l: &Look, c: &Card, sel: Option<u8>, store: &Entity<Store>, narrow: bool) -> Grp {
+fn choices(l: &Look, c: &Card, sel: Option<u8>, store: &Entity<Store>) -> Grp {
     let open = sel.is_some();
     let mut items: Vec<GrpItem> = c
         .answers()
@@ -526,18 +501,18 @@ fn choices(l: &Look, c: &Card, sel: Option<u8>, store: &Entity<Store>, narrow: b
         })
         .collect();
     let keys: Vec<u8> = c.answers().map(|ch| ch.key).collect();
-    if c.kind == CardKind::Tamper && !open && !narrow {
+    if c.kind == CardKind::Tamper && !open {
         items.push(GrpItem::new("See diff", Some("Tab"), GrpTone::Plain));
     }
     let (store, card) = (store.clone(), c.clone());
-    let grp = Grp::new(("choices", c.letter as usize), &l.t, items).on_pick(move |n, window, cx| {
+    let grp = Grp::new(("choices", c.letter as usize), &l.t, items).on_pick(move |n, _, cx| {
         cx.stop_propagation();
         match keys.get(n) {
-            Some(k) => press(&store, &card, *k, narrow, window, cx),
-            None => set_open(&store, Some(card.letter), card.primary().map(|p| p.key), window, cx),
+            Some(k) => press(&store, &card, *k, cx),
+            None => set_open(&store, Some(card.letter), card.primary().map(|p| p.key), cx),
         }
     });
-    if narrow { grp } else { grp.tall() }
+    grp.tall()
 }
 
 /// Under the focused card's line: the place it widens, its chat and why it asks; a tamper's task, doer and what it removed.
@@ -568,7 +543,7 @@ fn tamper_words(tm: &Tamper) -> String {
 fn focused_card(l: &Look, c: &Card, store: &Entity<Store>) -> AnyElement {
     let t = &l.t;
     let (more_store, card) = (store.clone(), c.clone());
-    let foot: AnyElement = if c.choices.is_empty() { small(t, "answered in the chat").into_any_element() } else { choices(l, c, None, store, false).into_any_element() };
+    let foot: AnyElement = if c.choices.is_empty() { small(t, "answered in the chat").into_any_element() } else { choices(l, c, None, store).into_any_element() };
     frame(t, true)
         .relative()
         .flex()
@@ -582,13 +557,13 @@ fn focused_card(l: &Look, c: &Card, store: &Entity<Store>) -> AnyElement {
                 div()
                     .id(("more", c.letter as usize))
                     .flex_none()
-                    .cursor_pointer()
+                    .press(t)
                     .child(with_key(t, small(t, "more"), "Tab"))
-                    .on_click(move |_, window, cx| set_open(&more_store, Some(card.letter), card.primary().map(|p| p.key), window, cx)),
+                    .on_click(move |_, _, cx| set_open(&more_store, Some(card.letter), card.primary().map(|p| p.key), cx)),
             )
         }))
         .child(div().flex().child(foot))
-        .child(ring(t))
+        .when(l.keys, |d| d.child(ring(t)))
         .into_any_element()
 }
 
@@ -600,7 +575,7 @@ fn open_card(l: &Look, c: &Card, sel: Option<u8>, scroll: &ScrollHandle, store: 
         None => ask_body(l, c, c.grant.as_ref(), sel),
     };
     let pick = sel.or_else(|| c.primary().map(|p| p.key));
-    let foot: AnyElement = if c.choices.is_empty() { small(t, "answered in the chat").into_any_element() } else { choices(l, c, pick, store, false).into_any_element() };
+    let foot: AnyElement = if c.choices.is_empty() { small(t, "answered in the chat").into_any_element() } else { choices(l, c, pick, store).into_any_element() };
     frame(t, true)
         .relative()
         .flex()
@@ -622,7 +597,7 @@ fn open_card(l: &Look, c: &Card, sel: Option<u8>, scroll: &ScrollHandle, store: 
                     div()
                         .id(("close", c.letter as usize))
                         .flex_none()
-                        .cursor_pointer()
+                        .press(t)
                         .child(with_key(t, small(t, "close"), "Esc"))
                         .on_click(move |_, window, cx| close(&close_store, window, cx)),
                 ),
@@ -656,7 +631,7 @@ fn open_card(l: &Look, c: &Card, sel: Option<u8>, scroll: &ScrollHandle, store: 
                 .overflow_hidden()
                 .child(foot),
         )
-        .child(ring(t))
+        .when(l.keys, |d| d.child(ring(t)))
         .into_any_element()
 }
 
@@ -799,90 +774,6 @@ fn tamper_body(l: &Look, c: &Card, tm: &Tamper) -> Vec<AnyElement> {
     out
 }
 
-// --- The narrow window's bar -----------------------------------------------------------------------------------------------
-
-/// Under 900 wide: the focused card (else the first) as one line with its choices and `+n`. A choice that widens turns the bar
-/// into its confirm, naming the rule it would pass.
-struct Bar {
-    store: Entity<Store>,
-    focus: FocusHandle,
-    seen: Option<char>,
-    _watch: Subscription,
-}
-
-impl Bar {
-    fn new(store: Entity<Store>, focus: FocusHandle, window: &mut Window, cx: &mut Context<Bar>) -> Bar {
-        let seen = store.read(cx).ui.card;
-        let watch = cx.observe_in(&store, window, |this: &mut Bar, store, window, cx| {
-            let card = store.read(cx).ui.card;
-            if card != this.seen {
-                this.seen = card;
-                if card.is_some() {
-                    window.focus(&this.focus);
-                }
-            }
-            cx.notify();
-        });
-        Bar { store, focus, seen, _watch: watch }
-    }
-}
-
-impl Render for Bar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Bar>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let t = theme.t;
-        let s = self.store.read(cx);
-        let root = div()
-            .key_context("Waiting")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if on_key(&this.store, ev, None, true, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &CloseCard, window, cx| close(&this.store, window, cx)))
-            .flex()
-            .items_center()
-            .gap(px(sp::S8))
-            .text_size(px(ty::ROW));
-        let Some(c) = target(s, true) else { return root };
-        let more = s.asks.total().saturating_sub(1);
-        let pending = s.asks.sel.and_then(|k| c.choice(k)).filter(|ch| ch.widens && s.ui.card == Some(c.letter)).cloned();
-        let look = Look::of(s, &c, &theme, crate::now_ms());
-        let root = root.child(kc(&t, c.letter.to_string()));
-        if let Some(ch) = pending {
-            let rule = c.grant.as_ref().map(|g| g.rule.clone()).unwrap_or_else(|| c.line.clone());
-            let (store, card) = (self.store.clone(), c.clone());
-            let items = vec![GrpItem::new(ch.label.clone(), Some("↵"), GrpTone::On), GrpItem::new("Back", Some("Esc"), GrpTone::No)];
-            return root
-                .child(div().flex_none().text_color(t.warn).child(SharedString::from(format!("{} passes", ch.label))))
-                .child(mono(&t, rule).flex_1().min_w(px(0.0)).truncate().text_color(t.text_muted))
-                .child(Grp::new("bar-confirm", &t, items).on_pick(move |n, window, cx| {
-                    cx.stop_propagation();
-                    if n == 0 {
-                        send(&store, &card, &ch, true, window, cx);
-                    } else {
-                        close(&store, window, cx);
-                    }
-                }));
-        }
-        root.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .items_center()
-                .gap(px(sp::S6))
-                .overflow_hidden()
-                .when(look.sent, |d| d.opacity(0.45))
-                .child(div().flex_none().whitespace_nowrap().child(SharedString::from(c.verb.clone())))
-                .child(mono(&t, c.target.clone()).min_w(px(0.0)).truncate().text_color(t.text_muted)),
-        )
-        .when(!c.choices.is_empty(), |d| d.child(choices(&look, &c, None, &self.store, true)))
-        .when(more > 0, |d| d.child(div().flex_none().text_color(t.text_muted).child(SharedString::from(format!("+{more}")))))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -895,30 +786,27 @@ mod tests {
     #[test]
     fn a_widening_choice_needs_its_preview_on_screen() {
         let session = choice(3, true);
-        assert_eq!(act(&session, false, false, None), Act::Open, "closed: the first press opens the preview");
-        assert_eq!(act(&session, true, false, Some(1)), Act::Pick, "open on another pick: it becomes the pick");
-        assert_eq!(act(&session, true, false, Some(3)), Act::Send { confirm: true }, "open on it: the second press sends");
-        assert_eq!(act(&session, false, true, None), Act::Pick, "narrow: the bar turns into its confirm");
-        assert_eq!(act(&session, false, true, Some(3)), Act::Send { confirm: true });
-        assert_eq!(act(&session, false, false, None), Act::Open, "a pick left from a closed card is not shown, so it opens again");
+        assert_eq!(act(&session, false, None), Act::Open, "closed: the first press opens the preview");
+        assert_eq!(act(&session, true, Some(1)), Act::Pick, "open on another pick: it becomes the pick");
+        assert_eq!(act(&session, true, Some(3)), Act::Send { confirm: true }, "open on it: the second press sends");
+        assert_eq!(act(&session, false, None), Act::Open, "a pick left from a closed card is not shown, so it opens again");
     }
 
     #[test]
     fn once_and_no_go_at_once() {
-        assert_eq!(act(&choice(1, false), false, false, None), Act::Send { confirm: false });
-        assert_eq!(act(&choice(0, false), true, false, Some(3)), Act::Send { confirm: false });
-        assert_eq!(act(&choice(1, false), true, false, Some(3)), Act::Pick, "in an open card a key picks the scope");
+        assert_eq!(act(&choice(1, false), false, None), Act::Send { confirm: false });
+        assert_eq!(act(&choice(0, false), true, Some(3)), Act::Send { confirm: false });
+        assert_eq!(act(&choice(1, false), true, Some(3)), Act::Pick, "in an open card a key picks the scope");
     }
 
     #[test]
-    fn a_pick_is_shown_only_in_an_open_card_or_the_narrow_bar() {
+    fn a_pick_is_shown_only_in_an_open_card() {
         let mut s = Store::default();
         s.ui.card = Some('A');
         s.asks.sel = Some(3);
-        assert_eq!(shown(&s, 'A', false), None);
-        assert_eq!(shown(&s, 'A', true), Some(3));
-        assert_eq!(shown(&s, 'B', true), None);
+        assert_eq!(shown(&s, 'A'), None);
         s.ui.card_open = true;
-        assert_eq!(shown(&s, 'A', false), Some(3));
+        assert_eq!(shown(&s, 'A'), Some(3));
+        assert_eq!(shown(&s, 'B'), None);
     }
 }

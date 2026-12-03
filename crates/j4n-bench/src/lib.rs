@@ -244,7 +244,7 @@ impl Bench {
                     };
                     let _ = run.ctl(RunCtl::Answer { local: spec.local, answer });
                 }
-                Ok(RunEv::End { answer, .. }) => {
+                Ok(RunEv::End { answer }) => {
                     said.answer = answer.unwrap_or_else(|| std::mem::take(&mut said.streamed));
                     return said;
                 }

@@ -3,14 +3,14 @@
 //! and the held strip. A turn J4n split names the item count, a done-when line with `n of m left`, and the items.
 
 use super::{ChatView, Snap, live_strip};
-use crate::model::chat::{Block, Held, Item, Live, Split, Turn};
+use crate::model::chat::{Block, Held, Item, Live, STREAMING_MS, Split, Turn};
 use crate::model::{Mark, MarkKind, RunState, Store};
-use crate::parts::{Dot, agent_dot, MONO_FONT, UI_FONT, age, caps, chip, kc, mark, model_label, place, r, sp, status_dot, ty, usd, with_key};
+use crate::parts::{Dot, MONO_FONT, Press, UI_FONT, age, agent_dot, appear, caps, caret_shown, chip, kc, mark, model_label, place, r, sp, status_dot, ty, usd, with_key};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use std::collections::HashSet;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, StyledText, TextRun, WeakEntity, div, font, px, relative,
 };
 
@@ -39,17 +39,25 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     if let Some(split) = &turn.split {
         answer = answer.child(done_line(&theme, split)).child(items(&theme, turn, split, ix, &snap.open, view));
     }
-    for block in &turn.blocks {
-        answer = answer.child(block_el(&t, block));
+    // Words still arriving: a bar in `running` after the last word, on the caret's blink, gone 2 s after the last word. After
+    // prose it is the text's last glyph, so it sits on the line of the last word; after a table or code, a bar of its own.
+    let streaming = turn.state == RunState::Running && turn.changed_ms > 0 && snap.now.saturating_sub(turn.changed_ms) < STREAMING_MS;
+    let tail = streaming.then(|| if caret_shown(&theme, 0, snap.now) { t.running } else { Hsla { a: 0.0, ..t.running } });
+    let last_is_prose = matches!(turn.blocks.last(), Some(Block::Text { .. }));
+    for (n, block) in turn.blocks.iter().enumerate() {
+        answer = answer.child(block_el(&t, block, tail.filter(|_| n + 1 == turn.blocks.len())));
+    }
+    if let Some(colour) = tail.filter(|_| !last_is_prose) {
+        answer = answer.child(div().w(px(sp::S2)).h(px(ty::PROSE)).bg(colour));
     }
     if !turn.chips.is_empty() {
         answer = answer.child(chips(&t, turn, ix, &snap.open, view));
     }
     if snap.open.contains(&format!("steps:{}", turn.key)) && !turn.steps.is_empty() {
-        answer = answer.child(steps(&t, &turn.steps));
+        answer = answer.child(appear(&theme, eid(&turn.key, "steps-body"), steps(&t, &turn.steps)));
     }
     if last {
-        if let Some(live) = live_strip(chat, &s.shell.busy.work) {
+        if let Some(live) = live_strip(chat, &s.shell.busy.work, &s.asks.cards) {
             answer = answer.child(live_el(&theme, &turn.key, &live, snap.now, store));
         }
         if let Some(held) = &chat.held {
@@ -148,9 +156,8 @@ fn items(theme: &Theme, turn: &Turn, split: &Split, ix: usize, opened: &HashSet<
         let v = view.clone();
         let row = item_row(theme, it, &turn.key)
             .id(eid(&turn.key, &format!("item{}", it.n)))
-            .cursor_pointer()
             .rounded(px(r::TAG))
-            .hover(|s| s.bg(t.selection))
+            .press(t)
             .on_click(move |_, _, cx| {
                 let key = key.clone();
                 v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
@@ -218,13 +225,14 @@ fn state_glyph(t: &Tokens, state: RunState) -> (&'static str, gpui::Hsla) {
     }
 }
 
-fn block_el(t: &Tokens, block: &Block) -> AnyElement {
+/// `tail`: the streaming bar's colour, drawn after the last word of prose (other blocks leave it to the caller).
+fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
     match block {
         Block::Text { text } => div()
             .max_w(px(PROSE_MAX))
             .text_size(px(ty::PROSE))
             .line_height(relative(ty::PROSE_LINE))
-            .child(prose(t, text))
+            .child(prose(t, text, tail))
             .into_any_element(),
         Block::Table { head, rows } => table(t, head, rows).into_any_element(),
         Block::Code { text } => div()
@@ -243,27 +251,54 @@ fn block_el(t: &Tokens, block: &Block) -> AnyElement {
     }
 }
 
-/// Prose with `inline code` in the mono family on `sunken`. Unpaired backticks leave the text as it is.
-fn prose(t: &Tokens, text: &str) -> StyledText {
-    let run = |len: usize, code: bool| TextRun {
-        len,
-        font: font(if code { MONO_FONT } else { UI_FONT }),
-        color: t.text,
-        background_color: code.then_some(t.sunken),
-        underline: None,
-        strikethrough: None,
-    };
+/// The glyph a streaming reply ends with: a bar in the UI face, so it sits after the last word on its line.
+const TAIL: &str = "|";
+
+/// What a run of prose is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Run {
+    Plain,
+    Code,
+    /// The streaming bar after the last word.
+    Tail,
+}
+
+/// Prose's text and its runs: `inline code` between paired backticks (the ticks dropped); unpaired backticks leave the text as
+/// it is. `tail` adds the streaming bar as the last glyph.
+fn prose_runs(text: &str, tail: bool) -> (String, Vec<(usize, Run)>) {
+    let (mut plain, mut runs) = (String::with_capacity(text.len() + 1), Vec::new());
     if text.matches('`').count() % 2 == 1 || !text.contains('`') {
-        return StyledText::new(text.to_string()).with_runs(vec![run(text.len(), false)]);
-    }
-    let mut plain = String::with_capacity(text.len());
-    let mut runs = Vec::new();
-    for (n, part) in text.split('`').enumerate() {
-        if !part.is_empty() {
-            plain.push_str(part);
-            runs.push(run(part.len(), n % 2 == 1));
+        plain.push_str(text);
+        runs.push((text.len(), Run::Plain));
+    } else {
+        for (n, part) in text.split('`').enumerate() {
+            if !part.is_empty() {
+                plain.push_str(part);
+                runs.push((part.len(), if n % 2 == 1 { Run::Code } else { Run::Plain }));
+            }
         }
     }
+    if tail {
+        plain.push_str(TAIL);
+        runs.push((TAIL.len(), Run::Tail));
+    }
+    (plain, runs)
+}
+
+/// Prose with `inline code` in the mono family on `sunken`, and the streaming bar in `tail`'s colour when given.
+fn prose(t: &Tokens, text: &str, tail: Option<Hsla>) -> StyledText {
+    let (plain, runs) = prose_runs(text, tail.is_some());
+    let runs = runs
+        .into_iter()
+        .map(|(len, kind)| TextRun {
+            len,
+            font: font(if kind == Run::Code { MONO_FONT } else { UI_FONT }),
+            color: if kind == Run::Tail { tail.unwrap_or(t.running) } else { t.text },
+            background_color: (kind == Run::Code).then_some(t.sunken),
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
     StyledText::new(plain).with_runs(runs)
 }
 
@@ -316,7 +351,7 @@ fn chips(t: &Tokens, turn: &Turn, ix: usize, opened: &HashSet<String>, view: &We
         let shown = if open { c.replacen('▸', "▾", 1) } else { c.clone() };
         let (v, key) = (view.clone(), key.clone());
         row = row.child(
-            chip(t, shown, open).id(eid(&turn.key, "steps")).cursor_pointer().on_click(move |_, _, cx| {
+            chip(t, shown, open).id(eid(&turn.key, "steps")).press(t).on_click(move |_, _, cx| {
                 let key = key.clone();
                 v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
             }),
@@ -374,12 +409,10 @@ fn live_el(theme: &Theme, turn: &str, live: &Live, now: u64, store: &gpui::Entit
         strip = strip
             .child(div().flex_none().child("· waits on you →"))
             .child(kc(t, letter.to_string()))
-            .cursor_pointer()
+            .press(t)
             .on_click(move |_, _, cx| {
                 store.update(cx, |s, cx| {
-                    s.ui.card = Some(letter);
-                    s.ui.card_open = false;
-                    s.ui.side.waiting_open = true;
+                    s.focus_card(letter);
                     cx.notify();
                 });
             });
@@ -395,7 +428,7 @@ fn live_el(theme: &Theme, turn: &str, live: &Live, now: u64, store: &gpui::Entit
 fn held_el(t: &Tokens, held: &Held, now: u64, view: &WeakEntity<ChatView>) -> Div {
     let (v1, v2) = (view.clone(), view.clone());
     let action = |id: &'static str, label: &'static str, keys: &'static str| {
-        div().id(id).cursor_pointer().hover(|s| s.text_color(t.text)).child(with_key(t, label, keys))
+        div().id(id).press_with(t, |s| s.text_color(t.text)).child(with_key(t, label, keys))
     };
     div()
         .flex()
@@ -433,4 +466,23 @@ fn held_el(t: &Tokens, held: &Held, now: u64, view: &WeakEntity<ChatView>) -> Di
                     v2.update(cx, |this, cx| this.see_run(cx)).ok();
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Run, TAIL, prose_runs};
+
+    /// A streaming reply's bar is the prose's last glyph, so it is drawn after the last word on that word's line.
+    #[test]
+    fn the_streaming_bar_follows_the_last_word() {
+        let (text, runs) = prose_runs("Day one, then the coast", true);
+        assert!(text.ends_with(&format!("coast{TAIL}")), "{text}");
+        assert_eq!(runs.last(), Some(&(TAIL.len(), Run::Tail)));
+        assert_eq!(runs.iter().map(|r| r.0).sum::<usize>(), text.len(), "the runs cover the text");
+        let (text, runs) = prose_runs("run `ls` here", true);
+        assert_eq!(text, format!("run ls here{TAIL}"));
+        assert_eq!(runs.iter().map(|r| r.1).collect::<Vec<_>>(), [Run::Plain, Run::Code, Run::Plain, Run::Tail]);
+        let (text, runs) = prose_runs("settled", false);
+        assert_eq!((text.as_str(), runs), ("settled", vec![(7, Run::Plain)]), "no tail once the words stop");
+    }
 }

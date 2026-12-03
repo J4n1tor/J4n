@@ -74,7 +74,7 @@ pub const STATE_DIRS: [&str; 17] = [
 ];
 
 /// The core's own kinds, embedded: each step that adds a core kind adds its file here.
-const CORE: [(&str, &str); 35] = [
+const CORE: [(&str, &str); 36] = [
     ("kinds/kind.toml", include_str!("../../../packs/base/kinds/kind.toml")),
     ("kinds/event.toml", include_str!("../../../packs/base/kinds/event.toml")),
     ("kinds/fold.toml", include_str!("../../../packs/base/kinds/fold.toml")),
@@ -86,6 +86,7 @@ const CORE: [(&str, &str); 35] = [
     ("kinds/rule.toml", include_str!("../../../packs/base/kinds/rule.toml")),
     ("kinds/setting.toml", include_str!("../../../packs/base/kinds/setting.toml")),
     ("kinds/failure.toml", include_str!("../../../packs/base/kinds/failure.toml")),
+    ("kinds/claim.toml", include_str!("../../../packs/base/kinds/claim.toml")),
     ("kinds/box.toml", include_str!("../../../packs/base/kinds/box.toml")),
     ("kinds/check.toml", include_str!("../../../packs/base/kinds/check.toml")),
     ("kinds/probe.toml", include_str!("../../../packs/base/kinds/probe.toml")),

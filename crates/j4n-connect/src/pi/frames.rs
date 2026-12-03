@@ -122,7 +122,8 @@ impl Translator {
                     }
                 }
                 let detail = text("/intent").or_else(|| text("/args/command")).or_else(|| text("/args/path")).unwrap_or_default();
-                out.evs.push(RunEv::Tool { name, detail: clip(&detail, DETAIL), end: false });
+                let hash = v.pointer("/args").map(|a| j4n_core::doer::call_hash(&name, &a.to_string())).unwrap_or_default();
+                out.evs.push(RunEv::Tool { name, detail: clip(&detail, DETAIL), end: false, hash });
             }
             "tool_execution_end" => {
                 let name = text("/toolName").unwrap_or_else(|| "tool".into());
@@ -134,7 +135,7 @@ impl Translator {
                     out.evs.push(RunEv::Shell { cmd: cmd.or_else(|| text("/args/command")).unwrap_or_default(), out: result, exit: i32::from(failed) });
                 } else {
                     let detail = if failed { format!("failed: {}", clip(&result, DETAIL)) } else { clip(&result, DETAIL) };
-                    out.evs.push(RunEv::Tool { name: name.clone(), detail, end: true });
+                    out.evs.push(RunEv::Tool { name: name.clone(), detail, end: true, hash: String::new() });
                     if !failed && matches!(name.as_str(), "write" | "edit") {
                         out.evs.extend(target.map(|t| RunEv::Changed(vec![t])));
                     }

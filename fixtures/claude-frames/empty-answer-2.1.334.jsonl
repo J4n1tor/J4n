@@ -1,0 +1,5 @@
+# synthetic, in the shape of 2.1.334 (law 16): a turn that says nothing and does nothing. The stop is let go (nothing is claimed), and
+# the task fails: an empty reply is not an answer.
+{"type":"system","subtype":"init","cwd":"/work","session_id":"00000000-0000-4000-8000-0000000000e2","model":"claude-haiku-5-5","permissionMode":"default","tools":["Bash"]}
+{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"j4n-stop","input":{"session_id":"00000000-0000-4000-8000-0000000000e2","cwd":"/work","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"","background_tasks":[]},"tool_use_id":"tu-h1"}}
+{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"00000000-0000-4000-8000-0000000000e2","num_turns":1,"total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":0}}

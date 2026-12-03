@@ -1162,12 +1162,17 @@
   "tab": 1,
   "split_tab": 0,
   "split": false,
-  "side": {
-   "waiting_open": false,
-   "term_open": true,
-   "browser_open": true,
-   "waiting_h": 190,
-   "browser_h": 400
+  "panels": {
+   "waiting": {
+    "shown": false
+   },
+   "terminal": {
+    "shown": true,
+    "side": "bottom"
+   },
+   "browser": {
+    "shown": true
+   }
   }
  }
 }

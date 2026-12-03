@@ -598,6 +598,73 @@ fn with_claude_the_same_child_serves_every_line() {
     assert_eq!((started[0]["data"]["resumed"].as_bool(), started[1]["data"]["resumed"].as_bool()), (Some(false), Some(true)));
 }
 
+/// Through the real binary (OPERATOR OP2): claude is sent the `initialize` that registers J4n's Stop hook before its first words; at the Stop
+/// with an item of its list open the base pack's `followups` holds it, and the hook is answered with a block and the reason, so the same turn
+/// goes on; a request J4n never asked for is answered with an error. The fake child, like the real one, waits on each request: an answer that
+/// never came would hang the line, not fail it.
+#[test]
+fn with_claude_a_stop_with_items_open_is_held_through_the_hook_and_no_request_is_left_waiting() {
+    let d = Dirs::new("run-claude-stop-hook");
+    let (program, fixture, log) = fake_claude(&d, "stop-hook-2.1.334.jsonl");
+    let env = [("J4N_CLAUDE", program.to_str().unwrap()), ("FAKE_FIXTURE", fixture.to_str().unwrap()), ("FAKE_LOG", log.to_str().unwrap())];
+    let o = j4n(&d, &["--doer", "claude", "--model", "haiku", "--approval", "full"], Some("do the two things\n"), &env);
+    assert_eq!(o.rc, 0, "{}", o.err);
+    assert!(o.out.ends_with("all done\n"), "{}", o.out);
+    let sent: Vec<serde_json::Value> = read(&log).lines().filter(|l| l.starts_with('{')).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    assert_eq!(sent[0]["request"]["subtype"], "initialize", "{sent:?}");
+    assert_eq!(sent[0]["request"]["hooks"]["Stop"][0]["hookCallbackIds"], serde_json::json!(["j4n-stop"]));
+    let answer = |rid: &str| sent.iter().find(|v| v["type"] == "control_response" && v["response"]["request_id"] == rid).map(|v| v["response"].clone()).unwrap_or_else(|| panic!("no answer to {rid}: {sent:?}"));
+    assert_eq!(answer("u1")["subtype"], "error");
+    assert_eq!(answer("h1")["response"], serde_json::json!({ "decision": "block", "reason": "1 item(s) are still open. Carry on and finish them." }));
+    assert_eq!(answer("h2")["response"], serde_json::json!({}));
+    let events = log_events(&d);
+    let held: Vec<_> = events.iter().filter(|e| e["kind"] == "run.held").collect();
+    assert_eq!(held.len(), 1, "{:?}", kinds(&events));
+    let settled: Vec<_> = events.iter().filter(|e| e["kind"] == "task.settled").collect();
+    assert_eq!((settled.len(), settled[0]["data"]["held"].as_u64(), settled[0]["data"]["todo_left"].as_u64()), (1, Some(1), Some(0)), "one task, held once, nothing left");
+}
+
+const TESTS_CLAIM: &str = "You said the tests pass, and no test run since your last change shows exit 0. Run them so their own exit shows: alone or joined by `&&`, or with `; echo \"exit=$?\"` right after them (after a pipe, `echo \"exit=${PIPESTATUS[0]}\"`), and say what it shows.";
+
+/// One run of the fake claude on `fixture`: what J4n answered each hook (`h1`, `h2`) and the task's `task.settled`.
+fn claim_run(name: &str, fixture: &str) -> (Out, Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let d = Dirs::new(name);
+    let (program, fixture, log) = fake_claude(&d, fixture);
+    let env = [("J4N_CLAUDE", program.to_str().unwrap()), ("FAKE_FIXTURE", fixture.to_str().unwrap()), ("FAKE_LOG", log.to_str().unwrap())];
+    let o = j4n(&d, &["--doer", "claude", "--model", "haiku", "--approval", "full"], Some("fix the off-by-one\n"), &env);
+    let sent: Vec<serde_json::Value> = read(&log).lines().filter(|l| l.starts_with('{')).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let answers = ["h1", "h2"].iter().filter_map(|rid| sent.iter().find(|v| v["type"] == "control_response" && v["response"]["request_id"] == *rid).map(|v| v["response"]["response"].clone())).collect();
+    let settled = log_events(&d).into_iter().filter(|e| e["kind"] == "task.settled").map(|e| e["data"].clone()).collect();
+    (o, answers, settled)
+}
+
+/// Law 16 through the real binary, offline: claude says the tests pass with no test run in its turn. The stop is sent back once with the
+/// claim row's words; when the model then runs them green it is let go unmarked, and when it says it again with nothing run the task settles
+/// marked `unproven`.
+#[test]
+fn law_16_a_claim_with_no_event_is_sent_back_once_and_then_marked() {
+    let (o, answers, settled) = claim_run("run-law16-proved", "claim-proved-2.1.334.jsonl");
+    assert_eq!(o.rc, 0, "{}", o.err);
+    assert_eq!(answers, [serde_json::json!({ "decision": "block", "reason": TESTS_CLAIM }), serde_json::json!({})]);
+    assert_eq!((settled.len(), settled[0]["held"].as_u64(), settled[0].get("unproven")), (1, Some(1), None), "{settled:?}");
+    assert_eq!(settled[0]["green"], serde_json::json!(["pytest -q"]));
+    let (o, answers, settled) = claim_run("run-law16-unproven", "claim-unproven-2.1.334.jsonl");
+    assert_eq!(o.rc, 0, "{}", o.err);
+    assert_eq!(answers, [serde_json::json!({ "decision": "block", "reason": TESTS_CLAIM }), serde_json::json!({})], "sent back once, not twice");
+    let mark = settled[0]["unproven"].as_str().unwrap_or_default();
+    assert!(mark.contains("\"all tests pass\""), "{settled:?}");
+}
+
+/// Law 16 through the real binary, offline: a turn that says nothing and does nothing is not an answer, and the task fails.
+#[test]
+fn law_16_an_empty_reply_with_no_sign_of_work_fails_the_task() {
+    let (o, answers, settled) = claim_run("run-law16-empty", "empty-answer-2.1.334.jsonl");
+    assert_eq!(answers, [serde_json::json!({})], "nothing is claimed, so nothing is held");
+    assert_eq!((settled[0]["ok"].as_bool(), settled[0]["answer"].is_null()), (Some(false), true), "{settled:?}");
+    assert!(settled[0]["reason"].as_str().is_some_and(|r| r.contains("no answer and no sign of work")), "{settled:?}");
+    assert_ne!(o.rc, 0, "a failed task is a failed run: {}", o.out);
+}
+
 /// Through the real binary: J4n run inside the Claude desktop app (its messaging socket and token and its session id in J4n's
 /// own environment) starts claude without them, with the project scope's flags, and the operator's own variables still arrive.
 #[test]

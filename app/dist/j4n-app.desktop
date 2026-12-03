@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=J4n
+Comment=A window over a running J4n
+Exec=j4n-app
+Icon=j4n-app
+StartupWMClass=j4n-app
+Terminal=false
+Categories=Development;

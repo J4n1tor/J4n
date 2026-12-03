@@ -39,7 +39,7 @@ fn a_line_is_an_event_only_when_a_row_holds_and_a_row_with_nothing_to_say_says_n
     assert_eq!(m.line(&json!({ "type": "text", "text": "hi" })).evs, [RunEv::Text("hi".into())]);
     assert!(m.line(&json!({ "type": "text" })).evs.is_empty(), "no words, no event");
     assert!(m.line(&json!({ "type": "other", "text": "hi" })).evs.is_empty());
-    assert_eq!(m.line(&json!({ "type": "tool" })).evs, [RunEv::Tool { name: "tool".into(), detail: String::new(), end: false }], "a tool with no name is `tool`");
+    assert_eq!(m.line(&json!({ "type": "tool" })).evs, [RunEv::Tool { name: "tool".into(), detail: String::new(), end: false, hash: String::new() }], "a tool with no name is `tool`");
 }
 
 #[test]
@@ -86,4 +86,18 @@ fn values_are_shown_as_the_words_they_are() {
     assert_eq!(show(&Value::Bool(true)), "true");
     assert_eq!(show(&Value::Str("x".into())), "x");
     assert_eq!(show(&Value::List(vec![Value::Num(1.0), Value::Str("a".into())])), "[1.0,\"a\"]");
+}
+
+#[test]
+fn a_list_row_counts_a_whole_list_by_completed_or_by_status_and_names_the_entry_in_progress() {
+    let mut r = row("/t == 'todo'", "list");
+    r.text = Some("/items".into());
+    let m = mapper(vec![r]);
+    let list = |items: serde_json::Value| m.line(&json!({ "t": "todo", "items": items })).evs;
+    assert_eq!(list(json!([{ "text": "a", "completed": true }, { "text": "b", "completed": false }])), [RunEv::List { open: 1, total: 2, active: String::new() }]);
+    let status = json!([{ "content": "a", "status": "completed" }, { "content": "b", "status": "in_progress" }, { "content": "c", "status": "pending" }]);
+    assert_eq!(list(status), [RunEv::List { open: 2, total: 3, active: "b".into() }]);
+    assert_eq!(list(json!([])), [RunEv::List { open: 0, total: 0, active: String::new() }], "an emptied list is said");
+    assert!(list(json!("not a list")).is_empty() && m.line(&json!({ "t": "todo" })).evs.is_empty(), "what is not a list is no event");
+    assert!(m.lists());
 }

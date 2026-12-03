@@ -224,7 +224,8 @@ impl Doer for OneShot {
     }
 
     fn caps(&self) -> Caps {
-        Caps { live: false, resume: !self.c.resume.is_empty() && self.c.dialect == Dialect::JsonlMap, walled: self.c.guard.is_some(), ..Caps::default() }
+        let plan = self.mapper.as_ref().is_some_and(|m| m.lists());
+        Caps { live: false, resume: !self.c.resume.is_empty() && self.c.dialect == Dialect::JsonlMap, walled: self.c.guard.is_some(), plan, ..Caps::default() }
     }
 
     fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
@@ -326,7 +327,7 @@ fn wait(rx: &mpsc::Receiver<Msg>, child: &Child, out: &Emit) {
             Msg::Ctl(RunCtl::Steer(_)) => {
                 out.send(RunEv::Notice("this program takes its words once, when it starts: the line was not delivered".into()));
             }
-            Msg::Ctl(RunCtl::Answer { .. } | RunCtl::Told { .. }) => {}
+            Msg::Ctl(RunCtl::Answer { .. } | RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release) => {}
         }
     }
 }
@@ -360,11 +361,13 @@ struct Reader {
     read: u32,
     unread: u32,
     shape: crate::canary::Shape,
+    /// The doer's list as it was last said (`map` rows that emit `list`): a line that says it again unchanged says nothing.
+    listed: Option<(u32, u32, String)>,
 }
 
 impl Reader {
     fn new(dialect: Dialect, out: Emit, mapper: Option<Arc<Mapper>>, cmd: String, program: String) -> Reader {
-        Reader { dialect, out, mapper, cmd, program, all: String::new(), para: String::new(), session: None, said: None, ended: false, failed: None, answer: None, tool_error: None, decode: Vec::new(), tool: false, gauge: Gauge::new(Arc::default(), Arc::default()), lines: 0, read: 0, unread: 0, shape: Default::default() }
+        Reader { dialect, out, mapper, cmd, program, all: String::new(), para: String::new(), session: None, said: None, ended: false, failed: None, answer: None, tool_error: None, decode: Vec::new(), tool: false, gauge: Gauge::new(Arc::default(), Arc::default()), lines: 0, read: 0, unread: 0, shape: Default::default(), listed: None }
     }
 
     fn keep(&mut self, line: &str) {
@@ -433,6 +436,13 @@ impl Reader {
                 }
                 RunEv::Tool { .. } | RunEv::Shell { .. } => self.flush(),
                 RunEv::Error(e) => self.failed = Some(e.clone()),
+                RunEv::List { open, total, active } => {
+                    let now = Some((*open, *total, active.clone()));
+                    if self.listed == now {
+                        continue;
+                    }
+                    self.listed = now;
+                }
                 _ => {}
             }
             self.out.send(ev);
@@ -503,7 +513,7 @@ impl Reader {
                     if !said.is_empty() {
                         self.out.send(RunEv::Message { role: Role::Assistant, text: said.clone() });
                     }
-                    RunEv::End { answer: (!said.is_empty()).then_some(said), todo_left: 0 }
+                    RunEv::End { answer: (!said.is_empty()).then_some(said) }
                 }
             },
             Dialect::JsonLast => self.json_last(exited),
@@ -515,7 +525,7 @@ impl Reader {
                         self.said = Some(tail.trim().to_string());
                         self.out.send(RunEv::Message { role: Role::Assistant, text: tail.trim().to_string() });
                     }
-                    RunEv::End { answer: self.answer.take().or_else(|| self.said.clone()), todo_left: 0 }
+                    RunEv::End { answer: self.answer.take().or_else(|| self.said.clone()) }
                 }
             },
         };
@@ -563,6 +573,6 @@ impl Reader {
         }
         let answer = field(&["answer", "text", "result", "message"]).unwrap_or_else(|| doc.to_string());
         self.out.send(RunEv::Message { role: Role::Assistant, text: answer.clone() });
-        RunEv::End { answer: Some(answer), todo_left: 0 }
+        RunEv::End { answer: Some(answer) }
     }
 }

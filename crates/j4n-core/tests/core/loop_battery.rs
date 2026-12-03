@@ -226,8 +226,9 @@ fn unfinished_work_continues_on_the_same_session() {
     assert_eq!((second.spec.follows.as_deref(), second.auto), (Some("t1"), 1));
     let queued = rig.of_kind("task.queued").into_iter().find(|e| e.task.as_deref() == Some("t2")).unwrap();
     assert_eq!(queued.by, Actor::Rule("followups".into()), "the Log says who carried it on");
-    let settled = rig.of_kind("task.settled").into_iter().find(|e| e.task.as_deref() == Some("t1")).unwrap();
-    assert_eq!(queued.cause, Some(settled.seq), "and why");
+    // a scripted doer has no stop of its own: its end is read as one, and the hold there is the follow-up turn
+    let stop = rig.of_kind("run.stop").into_iter().find(|e| e.task.as_deref() == Some("t1")).unwrap();
+    assert_eq!((queued.cause, stop.data["at"].as_str()), (Some(stop.seq), Some("settle")), "and why");
     assert_eq!(rig.of_kind("rule.fired").len(), 1);
 
     // a child that never finishes is nudged up to the cap and then ends honestly: 1 + the setting
@@ -344,7 +345,7 @@ fn a_full_window_is_compacted_between_steps() {
 // 11 — a rule's own notes ride the compaction and the next prompt, after what the loop keeps and never instead of it.
 #[test]
 fn a_compact_strategy_adds_to_what_is_kept_and_never_replaces_it() {
-    let mine = "[[rule]]\nid = \"followups-compact\"\nkeep = [\"the goal was: {fold.tasks[task].origin}\", \"never touch vendor/\"]\n";
+    let mine = "[[rule]]\nid = \"followups\"\nkeep = [\"the goal was: {fold.tasks[task].origin}\", \"never touch vendor/\"]\n";
     let doer = compacting_doer(full_window_turns());
     let rig = Rig::based(vec![doer.clone()], mine, |_| {});
     let id = rig.spawn("build it", "script");

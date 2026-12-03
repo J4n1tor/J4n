@@ -84,10 +84,11 @@ fn the_kinds_the_log_adds_read_the_same_in_the_schema_and_in_the_struct() {
 fn the_kinds_the_loop_reads_read_the_same_in_the_schema_and_in_the_struct() {
     let (t, problems) = load(vec![]);
     assert!(problems.is_empty());
-    assert_eq!(agree::<j4n_core::rule::RuleRow>(&t).unwrap(), 46, "rule");
+    assert_eq!(agree::<j4n_core::rule::RuleRow>(&t).unwrap(), 44, "rule"); // the example `again` holds at a stop: no `follow`
     assert_eq!(agree::<j4n_core::rule::IncidentRow>(&t).unwrap(), 18, "incident");
     assert_eq!(agree::<j4n_core::setting::SettingRow>(&t).unwrap(), 20, "setting");
     assert_eq!(agree::<j4n_core::failure::FailureRow>(&t).unwrap(), 22, "failure");
+    assert_eq!(agree::<j4n_core::claim::ClaimRow>(&t).unwrap(), 22, "claim");
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,35 @@
+{
+  "shell": {
+    "places": [{"kind": "folder", "label": "~/code/shop"}],
+    "next_place": {"kind": "folder", "label": "~/code/shop"},
+    "busy": {"taking": null, "work": [{"task": "t31", "label": "writing the summary", "since_ms": 4000}], "asks": 0},
+    "thread": "c3"
+  },
+  "chats": {
+    "list": [
+      {
+        "id": "c3",
+        "title": "health check",
+        "state": "running",
+        "waiting": 0,
+        "place": {"kind": "folder", "label": "~/code/shop"},
+        "touched_ms": 300,
+        "turns": [
+          {
+            "key": "t3a",
+            "you": "What does GET /health check today?",
+            "by": {"agent": "claude", "slot": 1, "model": "sonnet", "effort": "medium"},
+            "places": [{"kind": "folder", "label": "~/code/shop"}],
+            "at_ms": 9000,
+            "task": "t31",
+            "state": "running",
+            "changed_ms": 1,
+            "blocks": [{"kind": "text", "text": "The route answers 200 with the build id and the uptime. It does not ask the database or the queue, so a"}],
+            "chips": ["▸ 2 steps"],
+            "steps": ["read routes/health.py", "read tests/test_health.py"]
+          }
+        ]
+      }
+    ]
+  }
+}

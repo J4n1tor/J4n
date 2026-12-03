@@ -15,7 +15,7 @@ use j4n_core::ask::{AskShape, AskSpec, Opt};
 use j4n_core::change::Actor;
 use j4n_core::doer::{Limit, Metrics, Role, RunEv, Served};
 use j4n_core::gate::{Action, ReadOnly, Verb, relay};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -124,6 +124,29 @@ pub struct Line {
     pub ask: Option<Pending>,
     /// The child gave up a question it asked (`control_cancel_request`).
     pub cancelled: Option<String>,
+    /// A hook J4n registered fired (`hook_callback`): the child waits for its answer.
+    pub hook: Option<HookCall>,
+    /// A `control_request` answered at once, never left waiting: its request id and the answer. One J4n does not answer gets an error,
+    /// a question asked with no turn open (background work after the turn's `result`) a no.
+    pub reply: Option<(String, Result<Value, String>)>,
+}
+
+/// A `hook_callback` the child waits on: the request id the answer carries, the hook's event (`Stop`) and what the model said last.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookCall {
+    pub request_id: String,
+    pub event: String,
+    pub last: String,
+}
+
+/// The callback id J4n registers its Stop hook under, in the `initialize` it sends first.
+pub const STOP_HOOK: &str = "j4n-stop";
+
+/// The `initialize` a child is sent before its first words: J4n's Stop hook, with how long the child waits for its answer (seconds, at least
+/// one). Only `Stop`: a sub-agent's stop would be judged by the parent's list.
+pub fn initialize(wait: std::time::Duration) -> Value {
+    let timeout = wait.as_secs().max(1);
+    json!({ "type": "control_request", "request_id": "j4n-init", "request": { "subtype": "initialize", "hooks": { "Stop": [{ "matcher": null, "hookCallbackIds": [STOP_HOOK], "timeout": timeout }] } } })
 }
 
 pub struct Translator {
@@ -159,8 +182,10 @@ pub struct Translator {
     compact_after: Option<u64>,
     /// The doer's own list, folded from its list tools, in the order the items were made.
     list: Vec<Item>,
-    /// What the last `RunEv::List` said, so that only a change is said again.
-    listed: (u32, u32, String),
+    /// What the last `RunEv::List` of this turn said, so that only a change is said again; None (not an empty list) when the turn ends.
+    listed: Option<(u32, u32, String)>,
+    /// A list tool emptied the list in this turn: an empty list is said only then, so one never made, or emptied in an earlier turn, is not.
+    emptied: bool,
     /// The model that serves the child: the full id the `init` frame names, then the one `modelUsage` shows did the turn.
     model: String,
     /// The model was said to the turn that is going on.
@@ -330,7 +355,8 @@ impl Translator {
             ctx_window: DEFAULT_WINDOW,
             compact_after: None,
             list: Vec::new(),
-            listed: (0, 0, String::new()),
+            listed: None,
+            emptied: false,
             model: String::new(),
             said: false,
             writing: HashMap::new(),
@@ -379,9 +405,19 @@ impl Translator {
             Some("assistant") => self.assistant(&v, &mut out),
             Some("stream_event") => self.delta(&v, &mut out),
             Some("user") => self.results(&v, &mut out),
-            Some("control_request") if v.pointer("/request/subtype").and_then(Value::as_str) == Some("can_use_tool") => {
-                self.permission(&v, turn, &mut out);
-            }
+            Some("control_request") => match v.pointer("/request/subtype").and_then(Value::as_str).unwrap_or("") {
+                "can_use_tool" => self.permission(&v, turn, &mut out),
+                "hook_callback" => self.hook(&v, turn, &mut out),
+                other => {
+                    // nothing J4n asked for: answered with an error at once, and said once a kind, so the child never waits on silence
+                    let id = v.get("request_id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let sub: String = other.chars().take(60).collect();
+                    if self.unread.insert(format!("control_request:{sub}")) {
+                        out.evs.push(RunEv::Notice(format!("claude asked `{sub}`, which J4n does not answer: it was told so")));
+                    }
+                    out.reply = Some((id, Err(format!("J4n does not answer `{sub}`"))));
+                }
+            },
             Some("control_cancel_request") => out.cancelled = v.get("request_id").and_then(Value::as_str).map(String::from),
             Some("result") => self.result(&v, &mut out, turn.is_some_and(|t| t.compacting)),
             Some("rate_limit_event") => self.rate_limit(&v, &mut out),
@@ -455,7 +491,8 @@ impl Translator {
                         self.fold_list(name, input.unwrap_or(&Value::Null));
                     }
                     self.boundary();
-                    out.evs.push(RunEv::Tool { name: name.to_string(), detail, end: false });
+                    let hash = j4n_core::doer::call_hash(name, &input.map(Value::to_string).unwrap_or_default());
+                    out.evs.push(RunEv::Tool { name: name.to_string(), detail, end: false, hash });
                     if own {
                         out.evs.extend(self.said_list());
                     }
@@ -469,6 +506,7 @@ impl Translator {
     /// (`completed` and `deleted` close it, `in_progress` makes it the one at work) and `TodoWrite` (older claude) sends the whole list.
     /// Any other tool counts as nothing.
     fn fold_list(&mut self, name: &str, input: &Value) {
+        let had = !self.list.is_empty();
         let text = |k: &str| input.get(k).and_then(Value::as_str);
         let words = |i: &Value| ["activeForm", "subject", "content"].iter().find_map(|k| i.get(*k).and_then(Value::as_str)).map(|w| clip(w.trim(), 120));
         match name {
@@ -496,17 +534,19 @@ impl Translator {
             }
             _ => {}
         }
+        self.emptied |= had && self.list.is_empty();
     }
 
-    /// The list as it stands, when it is not what was last said: how many are open, how many there are and the words of the one at work.
+    /// The list as it stands, when it is not what was last said in this turn: how many are open, how many there are and the words of the
+    /// one at work. A list emptied in this turn is said as 0 of 0, in the turn that made it or a later one; one never made is not said.
     fn said_list(&mut self) -> Option<RunEv> {
         let open = self.list.iter().filter(|i| i.open).count().min(u32::MAX as usize) as u32;
         let active = self.list.iter().find(|i| i.open && i.doing).map(|i| i.words.clone()).unwrap_or_default();
         let now = (open, self.list.len().min(u32::MAX as usize) as u32, active);
-        if now.1 == 0 || now == self.listed {
+        if self.listed.as_ref() == Some(&now) || (now.1 == 0 && !self.emptied) {
             return None;
         }
-        self.listed = now.clone();
+        self.listed = Some(now.clone());
         Some(RunEv::List { open: now.0, total: now.1, active: now.2 })
     }
 
@@ -613,15 +653,32 @@ impl Translator {
                 continue;
             }
             let detail = clip(&output, 200);
-            out.evs.push(RunEv::Tool { name: name.clone(), detail: if is_error { format!("failed: {detail}") } else { detail }, end: true });
+            out.evs.push(RunEv::Tool { name: name.clone(), detail: if is_error { format!("failed: {detail}") } else { detail }, end: true, hash: String::new() });
             if !is_error && !about.is_empty() && matches!(name.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit") {
                 out.evs.push(RunEv::Changed(vec![about]));
             }
         }
     }
 
+    /// A hook fired. At the Stop of a work turn the list is said as it stands first, so the stop is read with what is open now (a list
+    /// unchanged since the turn began is said too); the `result` frame that follows does not say it again.
+    fn hook(&mut self, v: &Value, turn: Option<&Turn>, out: &mut Line) {
+        let Some(id) = v.get("request_id").and_then(Value::as_str) else { return };
+        let input = v.pointer("/request/input").unwrap_or(&Value::Null);
+        let event = input.get("hook_event_name").and_then(Value::as_str).unwrap_or("").to_string();
+        let last = input.get("last_assistant_message").and_then(Value::as_str).unwrap_or("").to_string();
+        if event == "Stop" && turn.is_some_and(|t| !t.compacting) {
+            out.evs.extend(self.said_list());
+        }
+        out.hook = Some(HookCall { request_id: id.to_string(), event, last });
+    }
+
     fn permission(&mut self, v: &Value, turn: Option<&Turn>, out: &mut Line) {
-        let (Some(id), Some(turn)) = (v.get("request_id").and_then(Value::as_str), turn) else { return };
+        let Some(id) = v.get("request_id").and_then(Value::as_str) else { return };
+        let Some(turn) = turn else {
+            out.reply = Some((id.to_string(), Ok(json!({ "behavior": "deny", "message": "no turn is open: J4n allows nothing outside a turn" }))));
+            return;
+        };
         let request = v.get("request").unwrap_or(&Value::Null);
         let tool = request.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
         let input = request.get("input").cloned().unwrap_or(Value::Null);
@@ -722,6 +779,11 @@ impl Translator {
         let tail = std::mem::take(&mut self.tail);
         self.boundary();
         self.tools.clear();
+        // the list goes with every work turn that has one, changed in it or not: the engine settles a task by the last list its run said
+        if !compacting {
+            out.evs.extend(self.said_list());
+        }
+        (self.listed, self.emptied) = (None, false);
         if failed {
             // a usage limit arrives as an ordinary result that says "You've hit your limit …"
             let message = match (subtype.starts_with("error"), text.is_empty()) {
@@ -742,8 +804,7 @@ impl Translator {
         } else {
             Some(text.to_string())
         };
-        let todo_left = self.list.iter().filter(|i| i.open).count().min(u32::MAX as usize) as u32;
-        out.evs.push(RunEv::End { answer, todo_left });
+        out.evs.push(RunEv::End { answer });
     }
 
     /// A rejected window announces itself before the turn dies; say so in words the failure table knows.

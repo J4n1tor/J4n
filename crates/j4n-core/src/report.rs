@@ -195,19 +195,29 @@ impl Report {
     }
 }
 
-/// The path an `at` (`path:line`) names, if it may be looked up under a folder: relative, and not out of it.
-/// A `ran` claim holds for a run of the branch whose exit it says when each of its commands is one of the run's (a doer runs `cd api && .venv/bin/pytest -q
-/// 2>&1 | tail` and reports `api/.venv/bin/pytest -q`): the commands are split at `&&`, `||`, `;`, `|` and lines, redirections are dropped, and a program
-/// is its file name. A note after the command, in brackets, and its `cd`s are left out.
+/// A `ran` claim holds for a run of the branch whose exit it says when each of its commands is one of the run's ([`runs_as`]).
 fn ran(run: &str, exit: i64, cmd: &str, said: i64) -> bool {
+    exit == said && runs_as(run, cmd)
+}
+
+/// Whether the line `run` ran the command `cmd`: each of `cmd`'s commands is one of the run's (a doer runs `cd api && .venv/bin/pytest -q
+/// 2>&1 | tail` and reports `api/.venv/bin/pytest -q`). The commands are read as bash reads them ([`crate::shline`]; split at `&&`, `||`, `;`,
+/// `|` and lines where a line cannot be read so), redirections are dropped, and a command is the program it runs, as its file name, with its
+/// arguments ([`crate::shline::head`]: `python -m x`, `uv run x`, `npx x`, `env A=1 x`, `timeout 300 x` and `sh x.sh` are `x`). A note after
+/// the command, in brackets, and its `cd`s are left out. The one lookup of a command in what ran: a report's `ran`, and a check that a doer
+/// already ran green.
+pub fn runs_as(run: &str, cmd: &str) -> bool {
+    fn named(words: &[&str]) -> Vec<String> {
+        match crate::shline::head(words) {
+            Some((_, name, args)) => std::iter::once(name).chain(args).map(String::from).collect(),
+            None => Vec::new(),
+        }
+    }
     fn parts(text: &str) -> Vec<Vec<String>> {
-        let words = |part: &str| -> Vec<String> {
-            let mut w: Vec<String> = part.split_whitespace().filter(|w| !w.contains('>') && !w.starts_with('<')).map(String::from).collect();
-            if let Some(first) = w.first_mut() {
-                *first = first.rsplit('/').next().unwrap_or(first).to_string();
-            }
-            w
-        };
+        if let Some(line) = crate::shline::parse(text) {
+            return line.cmds().filter(|c| c.group.is_none()).map(|c| named(&c.texts())).filter(|w| !w.is_empty()).collect();
+        }
+        let words = |part: &str| -> Vec<String> { named(&part.split_whitespace().filter(|w| !w.contains('>') && !w.starts_with('<')).collect::<Vec<_>>()) };
         text.split(['\n', ';']).flat_map(|l| l.split("&&")).flat_map(|l| l.split("||")).flat_map(|l| l.split('|')).map(words).filter(|w| !w.is_empty()).collect()
     }
     let runs = parts(run);
@@ -218,9 +228,45 @@ fn ran(run: &str, exit: i64, cmd: &str, said: i64) -> bool {
     };
     // a note the doer put after the command (`go vet ./... (in cli/)`) is not part of it
     let bare = cmd.trim_end().strip_suffix(')').and_then(|c| c.rfind(" (").map(|at| &cmd[..at]));
-    exit == said && (holds(cmd) || bare.is_some_and(holds))
+    holds(cmd) || bare.is_some_and(holds)
 }
 
+/// Whether a line that ended with exit 0 is that exit for each of its commands: commands joined by `&&` alone. In a pipe, after `;`, `||`, a
+/// newline or a `&` another command's exit stands for the line (`pytest -q | tail` ends as `tail` does). A redirection (`2>&1`) is no join,
+/// nor is a `|` or a `;` inside quotes (`go test -run 'A|B'`); a `( … )` is read as a pipe would be.
+pub fn exit_is_each(line: &str) -> bool {
+    if let Some(l) = crate::shline::parse(line) {
+        return l.each();
+    }
+    let words: Vec<&str> = line.split_whitespace().filter(|w| !w.contains('>') && !w.starts_with('<')).collect();
+    !words.join(" ").replace("&&", " ").contains(['|', ';', '&', '\n']) && !line.contains('\n')
+}
+
+/// Whether a line that ended with exit 0 proves that `cmd` ended with exit 0: the line's exit is each of its commands' ([`exit_is_each`]),
+/// `cmd` is one of them ([`runs_as`]), and it ran where `cmd` runs: the two go through the same `cd`s ([`cds`]). A line run in a folder
+/// below (`cd api && pytest -q`) is narrower than the same command at the top, and no proof of it.
+pub fn proves(line: &str, cmd: &str) -> bool {
+    exit_is_each(line) && cds(line) == cds(cmd) && runs_as(line, cmd)
+}
+
+/// The folders a line goes to, in order: the word after each `cd` (`~` for a `cd` alone), with a `./` before it and a `/` after it taken
+/// off; `cd .` goes nowhere.
+pub fn cds(line: &str) -> Vec<String> {
+    line.split(['\n', ';', '&', '|'])
+        .filter_map(|part| {
+            let mut w = part.split_whitespace();
+            (w.next() == Some("cd")).then(|| w.next().unwrap_or("~").trim_start_matches("./").trim_end_matches('/').to_string())
+        })
+        .filter(|to| !to.is_empty() && to != ".")
+        .collect()
+}
+
+/// Whether a line is nothing but `cd`s.
+pub fn only_cds(line: &str) -> bool {
+    line.split(['\n', ';', '&', '|']).filter(|p| !p.trim().is_empty()).all(|p| p.split_whitespace().next() == Some("cd"))
+}
+
+/// The path an `at` (`path:line`) names, if it may be looked up under a folder: relative, and not out of it.
 pub fn at_path(at: &str) -> Option<&str> {
     let (path, line) = at.rsplit_once(':')?;
     (line.trim().parse::<usize>().is_ok_and(|n| n > 0) && !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|c| c == "..")).then_some(path)

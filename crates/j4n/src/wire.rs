@@ -462,6 +462,8 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     notices.extend(found.iter().map(ToString::to_string));
     let (failures, found) = Failures::load(&tables);
     notices.extend(found.iter().map(ToString::to_string));
+    let (claims, found) = j4n_core::claim::Claims::load(&tables);
+    notices.extend(found.iter().map(ToString::to_string));
     let (mut plans, found) = Plans::load(&tables);
     notices.extend(found.iter().map(ToString::to_string));
     let (counts, found) = declared(&tables, Scope::Project);
@@ -562,6 +564,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     cfg.asks = Some(asks.clone());
     cfg.rules = Arc::new(rules);
     cfg.failures = Arc::new(failures);
+    cfg.claims = Arc::new(claims);
     let plans = Arc::new(plans);
     let live_plans = j4n_core::cost::LivePlans::of(plans.clone());
     cfg.plans = plans.clone();

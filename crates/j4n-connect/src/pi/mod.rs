@@ -88,7 +88,7 @@ fn once(launch: &Launch, out: Emit, program: &str, why: &str) {
                 return;
             }
             match e.code {
-                Some(0) => out_end.send(RunEv::End { answer: s.0.said(), todo_left: 0 }),
+                Some(0) => out_end.send(RunEv::End { answer: s.0.said() }),
                 _ => out_end.send(RunEv::Error(format!("`{program}` ended with {}: {}", e.how(), e.tail.replace('\n', " | ")))),
             };
         },
@@ -202,7 +202,8 @@ impl Run for PiRun {
         let said = match ctl {
             RunCtl::Steer(text) => self.session.steer(&text),
             RunCtl::Answer { local, answer } => self.session.answer(&local, &answer),
-            RunCtl::Told { .. } => Ok(()),
+            // no stop is said (`Caps::stop` is off): nothing waits for a word
+            RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release => Ok(()),
             RunCtl::Abort => {
                 self.session.abort();
                 Ok(())

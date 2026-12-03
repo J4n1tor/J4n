@@ -1,6 +1,7 @@
 //! Rules: reacting to what happened (the kind `rule`, `packs/base/kinds/rule.toml`). A rule says
 //! *when this event was written and that holds, do this*; the loop is what does it, so a rule can only ask for what the loop
-//! allows: start a task, steer one, say something, park one, cool one. There is no kill, no change of a Gate, no spend.
+//! allows: start a task, steer one, hold one at its stop, say something, park one, cool one, ask the judge, propose a change,
+//! write a label. There is no kill, no change of a Gate, no spend.
 //!
 //! - The words a rule says are made of counts, the operator's own words and the rule's own text. A hole that reads what a doer
 //!   or a model wrote (`ev.data.text`, `fold.tasks[task].answer`) is refused when the rule is loaded unless `quote(…)` makes it
@@ -51,9 +52,10 @@ pub const SENTENCE: usize = 400;
 pub const NO_CHECK: &str = "a reflex needs a condition (`when` in a rule, `check` in `:reflex add`), in the rule language, such as `ctx.grew >= 0.01`: a judge asked at every turn costs more than it saves";
 
 /// Fields of events whose words come from a doer or a model, or from someone who typed them into a tool.
-const TAINTED: [&str; 18] = [
+/// `tamper` is the look's words, which name paths the doer chose (a check file it made).
+const TAINTED: [&str; 20] = [
     "text", "answer", "report", "reason", "cmd", "out", "detail", "name", "message", "why", "question", "paths", "note", "summary", "body", "output", "error",
-    "key",
+    "key", "last", "tamper",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -69,6 +71,9 @@ pub enum Then {
     Propose,
     /// Write a `label` event: what happened to a machine's answer, or to an item or mark of a feature that is measured.
     Label,
+    /// Answer a `run.stop`: the doer does not end its turn and carries on, told `text`. Where the doer has no stop of its own the hold
+    /// is read when the task settles, and is a follow-up turn in its session.
+    Hold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -449,15 +454,19 @@ impl RuleRow {
         forbid(self.place.is_some() && !(start && !self.follow), "place", "`start` of a task that is not carried on");
         forbid(self.detached && !(start && !self.follow), "detached", "`start` of a task that is not carried on");
         forbid(self.compact && !(start && self.follow), "compact", "`start` with `follow`");
-        forbid(!self.keep.is_empty() && !self.compact, "keep", "`compact`");
+        // a hold read at the settle may shrink the session first (the context is nearly full): `keep` is what it keeps
+        forbid(!self.keep.is_empty() && !(self.compact || self.then == Then::Hold), "keep", "`compact` and `hold`");
         forbid(self.control.is_some() && self.then != Then::Control, "control", "`control`");
         forbid(self.label.is_some() && self.then != Then::Label, "label", "`label`");
         forbid(self.cool_for.is_some() && self.then != Then::Cool, "cool_for", "`cool`");
         forbid(self.propose.is_some() && self.then != Then::Propose, "propose", "`propose`");
-        forbid(self.text.is_some() && !(start || says || self.then == Then::Ask), "text", "`start`, `steer`, `notice` and `ask`");
+        forbid(self.text.is_some() && !(start || says || matches!(self.then, Then::Ask | Then::Hold)), "text", "`start`, `steer`, `notice`, `hold` and `ask`");
+        // a hold is the answer to a stop, given while the stop waits: an answer that comes later finds the turn over
+        forbid(self.after.is_some() && self.then == Then::Hold, "after", "a rule that does not answer a stop");
+        forbid(self.then == Then::Hold && self.on != "run.stop", "on", "`run.stop` alone with `hold`: a hold answers a stop");
         forbid(self.run.is_some() && self.then != Then::Ask, "do", "`ask`");
         match self.then {
-            Then::Start | Then::Steer | Then::Notice | Then::Ask if self.text.is_none() => errs.push("this needs `text`".into()),
+            Then::Start | Then::Steer | Then::Notice | Then::Ask | Then::Hold if self.text.is_none() => errs.push("this needs `text`".into()),
             Then::Control if self.control.is_none() => errs.push("`control` needs `control = \"park\"`".into()),
             Then::Cool if self.cool_for.is_none() => errs.push("`cool` needs `cool_for`".into()),
             Then::Label if self.label.is_none() => errs.push("`label` needs `label = { is = …, subject = …, producer = … }`".into()),

@@ -150,6 +150,8 @@ fn a_part_whose_goal_names_another_part_s_file_reads_it_through_a_share_and_is_t
     assert!(two.spec.goal.contains("You read: src/store.py.") && two.spec.goal.contains("Use another part's module through its copy") && two.spec.goal.contains(OVERRIDE), "{}", two.spec.goal);
     assert!(two.spec.goal.contains("src/store.py (not written yet)") && two.spec.goal.contains("Test it with a small fake Store (do not import store)."), "the brief's own words stay: {}", two.spec.goal);
     assert!(!one.spec.goal.contains("Your brief names"), "{}", one.spec.goal);
+    // the tamper look reads the brief's own line, not the words J4n writes under it (its worktree's stand-in, the tests of other chats)
+    assert_eq!(j4n_core::tamper::line(&two.spec.goal).trim_end(), "write the command line over the store (src/store.py, written in parallel by another chat; do not write it). Test it with a small fake Store (do not import store).");
     // c1 writes its store: at the next step c2's copy is placed
     let site = r.held.site(&one.id);
     std::fs::create_dir_all(site.join("src")).unwrap();

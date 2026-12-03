@@ -117,7 +117,8 @@ fn a_long_write_is_a_live_row_that_grows_before_the_call_ends_and_the_log_has_no
     all.extend(std::iter::from_fn(|| sub.try_recv()));
     assert!(all.iter().any(|e| e.kind == "task.settled"), "the end of the task reached the subscriber: {}", rig.dump());
     let written = all.iter().filter(|e| e.seq != 0 && e.kind.starts_with("run.")).count();
-    assert!(written <= 8, "the turn's own events, none for the {} fragments: {written}", all.len());
+    // and its end read as a stop (`run.stop`): the recording has no Stop hook
+    assert!(written <= 9, "the turn's own events, none for the {} fragments: {written}", all.len());
     // a flashed event and a written one reach the subscriber in no fixed order (the writer is another thread), so the turn is rebuilt by what each says: the
     // written events before the call ends, in their order, then what was flashed up to the last word of the call, in its own order
     let call = all.iter().find(|e| e.kind == "run.tool_call").map(|e| e.seq).unwrap_or_else(|| panic!("{}", rig.dump()));
@@ -377,7 +378,7 @@ fn a_child_that_stays_mute_is_given_up_on_and_taken_down() {
     let bin = Scratch::new("bin");
     let program = script(&bin, "claude", "IFS= read -r first; sleep 30");
     let mut cfg = config(&program, &[]);
-    cfg.init_timeout = Duration::from_millis(300);
+    cfg.init_timeout = Some(Duration::from_millis(300));
     let rig = Rig::over(bin, cfg, |_| {});
     let id = rig.spawn("x");
     let row = rig.finished(&id);
@@ -1437,4 +1438,147 @@ fn a_task_with_no_tool_list_or_an_empty_one_is_started_exactly_as_before_and_a_n
         plain.push(starts(&rig)[0].clone());
     }
     assert!(plain.iter().all(|a| *a == plain[0] && !a.contains("--tools") && !a.contains("--disallowedTools")), "{plain:?}");
+}
+
+// ---- the stop bridge: J4n's Stop hook, and no request left unanswered ----
+
+/// The child is sent the `initialize` that registers the Stop hook before its first words; at the Stop with an item open the rule holds it and
+/// the hook is answered with a block and the reason, so the same turn goes on; at the second Stop it is let go. A request J4n never asked for
+/// (`mcp_message`) is answered with an error at once: the fake child, like the real one, waits for an answer and would hang the turn.
+#[test]
+fn the_stop_hook_holds_a_turn_with_items_open_and_an_unknown_request_is_answered_with_an_error() {
+    let rig = followups_rig("stop-hook-2.1.334.jsonl");
+    let id = rig.spawn("do the two things");
+    let row = done(&rig, &id);
+    assert_eq!((row.answer.as_deref(), row.todo_left), (Some("all done"), 0), "{}", rig.dump());
+    let sent = sent(&rig);
+    assert_eq!(sent[0]["request"]["subtype"], "initialize", "the hook is registered before the first words: {sent:?}");
+    assert_eq!(sent[0]["request"]["hooks"]["Stop"][0]["hookCallbackIds"], json!(["j4n-stop"]));
+    assert_eq!(sent[0]["request"]["hooks"]["Stop"][0]["timeout"], 150, "the run's wait (2m) and a margin, so the run's own let go comes first");
+    assert!(sent[0]["request"]["hooks"].get("SubagentStop").is_none(), "a sub-agent's stop is not judged by the parent's list");
+    let answer = |rid: &str| sent.iter().find(|v| v["type"] == "control_response" && v["response"]["request_id"] == rid).map(|v| v["response"].clone()).unwrap_or_else(|| panic!("no answer to {rid}: {sent:?}"));
+    assert_eq!((answer("u1")["subtype"].as_str(), answer("u1")["error"].as_str()), (Some("error"), Some("J4n does not answer `mcp_message`")));
+    assert_eq!(answer("h1")["response"], json!({ "decision": "block", "reason": "1 item(s) are still open. Carry on and finish them." }));
+    assert_eq!(answer("h2")["response"], json!({}), "nothing open: let go");
+    let stops: Vec<_> = events(&rig, &id, "run.stop").iter().map(|s| (s["todo_left"].as_u64(), s["last"].as_str().map(String::from))).collect();
+    assert_eq!(stops, [(Some(1), Some("did the first".to_string())), (Some(0), Some("all done".to_string()))], "the list is said as it stands at each stop");
+    assert_eq!(events(&rig, &id, "run.held").len(), 1);
+    assert_eq!(events(&rig, &id, "task.settled")[0]["held"], 1);
+    assert!(events(&rig, &id, "run.notice").iter().any(|n| n["text"].as_str().is_some_and(|t| t.contains("`mcp_message`"))), "said once, in the Log");
+    assert_eq!((users(&rig), starts(&rig).len()), (vec!["do the two things".to_string()], 1), "one turn of one child: no follow-up task");
+    assert!(rig.tasks.book().get("t2").is_none());
+}
+
+// ---- the session's own answers, without the loop: nothing the child asks is left waiting ----
+
+/// A session over the script `body` (a `claude` that first reads its `initialize`), started with `stop_wait` as the longest its stops wait.
+fn session_over(bin: &Scratch, body: &str, stop_wait: Duration) -> Arc<j4n_connect::claude::session::Session> {
+    let program = script(bin, "claude", body);
+    let env: std::collections::BTreeMap<String, String> = [("FAKE_LOG".to_string(), bin.join("log").display().to_string())].into();
+    let launch = j4n_core::place::Launch::new(vec![program.display().to_string()], bin.path().to_path_buf(), env.clone());
+    j4n_connect::claude::session::Session::spawn(&launch, "sig".into(), &env, None, stop_wait).expect("starts")
+}
+
+fn session_turn(bin: &Scratch) -> j4n_connect::claude::frames::Turn {
+    j4n_connect::claude::frames::Turn { task: "t1".into(), dir: bin.path().to_path_buf(), read_only: j4n_core::gate::ReadOnly::No, compacting: false }
+}
+
+/// The lines the child logged, once there are `n` of them (the child logs what it is sent).
+fn logged(bin: &Scratch, n: usize) -> Vec<Value> {
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines: Vec<Value> = std::fs::read_to_string(bin.join("log")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        if lines.len() >= n || std::time::Instant::now() > until {
+            assert!(lines.len() >= n, "the child logged {} of {n} lines: {lines:?}", lines.len());
+            return lines;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn hook_line(id: &str, last: &str) -> String {
+    format!(r#"printf '%s\n' '{{"type":"control_request","request_id":"{id}","request":{{"subtype":"hook_callback","callback_id":"j4n-stop","input":{{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"{last}"}}}}}}'"#)
+}
+
+const LOG_NEXT: &str = r#"IFS= read -r l; printf '%s\n' "$l" >> "$FAKE_LOG""#;
+
+/// With no turn open (background work after a turn's `result`), a Stop hook is let go and a question is a no, both at once.
+#[test]
+fn a_hook_and_a_question_with_no_turn_open_are_answered_at_once() {
+    let bin = Scratch::new("bin");
+    let body = format!("{}\n{LOG_NEXT}\n{}\n{LOG_NEXT}\nwhile IFS= read -r l; do :; done", hook_line("h0", "x"), r#"printf '%s\n' '{"type":"control_request","request_id":"q0","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}'"#);
+    let s = session_over(&bin, &body, Duration::from_secs(120));
+    let lines = logged(&bin, 3);
+    assert_eq!(lines[0]["request"]["hooks"]["Stop"][0]["timeout"], 150, "the run's wait and the margin");
+    assert_eq!((lines[1]["response"]["request_id"].as_str(), &lines[1]["response"]["response"]), (Some("h0"), &json!({})));
+    assert_eq!((lines[2]["response"]["request_id"].as_str(), lines[2]["response"]["response"]["behavior"].as_str()), (Some("q0"), Some("deny")));
+    s.stop();
+}
+
+/// A Stop in a turn with no stop to answer (a shrinking, a run a doer starts for itself) is let go at once and said to nobody. A Stop in a
+/// turn with one is said to the loop; with no word it is let go by the session's own timer, which is never longer than the wait the child was
+/// started with, though the turn asks ten minutes (the setting raised on a kept child); a word that comes later is refused as the deadline.
+#[test]
+fn a_stop_with_nothing_to_answer_is_let_go_at_once_and_one_with_no_word_by_the_sessions_own_timer() {
+    let bin = Scratch::new("bin");
+    let result = r#"printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"S","total_cost_usd":0,"usage":{}}'"#;
+    let body = format!("{LOG_NEXT}\n{}\n{LOG_NEXT}\n{result}\n{LOG_NEXT}\n{}\n{LOG_NEXT}\nwhile IFS= read -r l; do :; done", hook_line("h1", "one said"), hook_line("h2", "two said"));
+    let s = session_over(&bin, &body, Duration::from_millis(300));
+    let (first, heard) = j4n_core::doer::Emit::channel();
+    s.begin(session_turn(&bin), first, None);
+    s.prompt("one").expect("sent");
+    let lines = logged(&bin, 3);
+    assert_eq!(lines[0]["request"]["hooks"]["Stop"][0]["timeout"], 30, "a wait under a second and the margin");
+    assert_eq!((lines[2]["response"]["request_id"].as_str(), &lines[2]["response"]["response"]), (Some("h1"), &json!({})));
+    assert!(!heard.try_iter().any(|e| matches!(e, j4n_core::doer::RunEv::Stop { .. })), "a turn with no stop says none");
+    // the first turn's `result` closes it before the second is begun
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while s.in_turn() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!s.in_turn());
+    let (second, heard) = j4n_core::doer::Emit::channel();
+    s.begin(session_turn(&bin), second, Some(Duration::from_secs(600)));
+    let begun = std::time::Instant::now();
+    s.prompt("two").expect("sent");
+    let lines = logged(&bin, 5);
+    assert!(begun.elapsed() < Duration::from_secs(30), "let go at the child's own wait, not the turn's ten minutes: {:?}", begun.elapsed());
+    assert_eq!((lines[4]["response"]["request_id"].as_str(), &lines[4]["response"]["response"]), (Some("h2"), &json!({})));
+    let evs: Vec<_> = std::iter::from_fn(|| heard.recv_timeout(Duration::from_secs(5)).ok()).take_while(|e| !matches!(e, j4n_core::doer::RunEv::Notice(_))).collect();
+    assert!(evs.iter().any(|e| *e == j4n_core::doer::RunEv::Stop { last: "two said".into() }), "{evs:?}");
+    assert_eq!(s.word(Some("late")), Err(j4n_core::doer::LET_GO.to_string()), "a late word is refused as the deadline");
+    s.stop();
+}
+
+/// A child that is gone refuses the word as itself, not as a wait that ran out.
+#[test]
+fn a_word_to_a_child_that_is_gone_is_refused_as_gone_not_as_the_deadline() {
+    let bin = Scratch::new("bin");
+    let body = format!("{LOG_NEXT}\n{}\nexit 0", hook_line("h1", "said"));
+    let s = session_over(&bin, &body, Duration::from_secs(120));
+    let (out, heard) = j4n_core::doer::Emit::channel();
+    s.begin(session_turn(&bin), out, Some(Duration::from_secs(120)));
+    s.prompt("go").expect("sent");
+    let evs: Vec<_> = std::iter::from_fn(|| heard.recv_timeout(Duration::from_secs(10)).ok()).take_while(|e| !matches!(e, j4n_core::doer::RunEv::Error(_))).collect();
+    assert!(evs.iter().any(|e| matches!(e, j4n_core::doer::RunEv::Stop { .. })), "{evs:?}");
+    assert_eq!(s.word(Some("hold")), Err("the child is gone".to_string()));
+}
+
+/// The child gave up on its Stop (`control_cancel_request`): the stop no longer waits, and a word that comes after is refused as the deadline,
+/// never written as an answer the child will not read.
+#[test]
+fn a_stop_the_child_cancelled_takes_no_word() {
+    let bin = Scratch::new("bin");
+    let cancel = r#"printf '%s\n' '{"type":"control_cancel_request","request_id":"h1"}'"#;
+    let after = r#"printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"after the cancel"}]},"session_id":"S"}'"#;
+    let body = format!("{LOG_NEXT}\n{}\n{cancel}\n{after}\nwhile IFS= read -r l; do printf '%s\\n' \"$l\" >> \"$FAKE_LOG\"; done", hook_line("h1", "said"));
+    let s = session_over(&bin, &body, Duration::from_secs(120));
+    let (out, heard) = j4n_core::doer::Emit::channel();
+    s.begin(session_turn(&bin), out, Some(Duration::from_secs(120)));
+    s.prompt("go").expect("sent");
+    let evs: Vec<_> = std::iter::from_fn(|| heard.recv_timeout(Duration::from_secs(10)).ok()).take_while(|e| !format!("{e:?}").contains("after the cancel")).collect();
+    assert!(evs.iter().any(|e| matches!(e, j4n_core::doer::RunEv::Stop { .. })), "{evs:?}");
+    assert_eq!(s.word(Some("hold")), Err(j4n_core::doer::LET_GO.to_string()));
+    assert_eq!(logged(&bin, 2).len(), 2, "the initialize and the words: no answer to the cancelled stop");
+    s.stop();
 }

@@ -3,10 +3,10 @@
 
 use super::ChatView;
 use crate::model::Place;
-use crate::parts::{caps, fit_words, kc, place, r, sp, ty};
+use crate::parts::{Press, appear, caps, fit_words, kc, place, r, sp, ty};
 use crate::theme::ThemeExt;
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 
 /// The chips in the box are 22 high, a little more than a place tag, to sit on the field's line.
 const CHIP_H: f32 = 22.0;
@@ -36,16 +36,17 @@ pub(super) fn message_box(view: &mut ChatView, next_done: &str, next: &Place, pl
     let done_chip = box_chip(&t, &format!("done when: {done} ▾"), &Place::default(), most, cx)
         .border_dashed()
         .id("done-chip")
-        .cursor_pointer()
-        .hover(|s| s.text_color(t.text))
+        .press_with(&t, |s| s.text_color(t.text))
         .on_click(cx.listener(|this, _, window, cx| this.start_done(window, cx)));
-    // Live, J4n names no place for the next line yet (§Data "Message box"); the chip still opens the picker.
-    let in_label = if next.label.is_empty() { "in: ▾".to_string() } else { format!("in: {} ▾", next.label) };
-    let place_chip = box_chip(&t, &in_label, next, most, cx)
-        .id("place-chip")
-        .cursor_pointer()
-        .hover(|s| s.text_color(t.text))
-        .on_click(cx.listener(|this, _, window, cx| this.flip_picker(window, cx)));
+    // With no place named and none to pick, there is nothing to choose: the chip and its key are left out.
+    let place_chip = (!places.is_empty() || !next.label.is_empty()).then(|| {
+        let in_label = if next.label.is_empty() { "in: ▾".to_string() } else { format!("in: {} ▾", next.label) };
+        box_chip(&t, &in_label, next, most, cx)
+            .id("place-chip")
+            .press_with(&t, |s| s.text_color(t.text))
+            .on_click(cx.listener(|this, _, window, cx| this.flip_picker(window, cx)))
+    });
+    let has_chip = place_chip.is_some();
     let mut bar = div()
         .relative()
         .flex()
@@ -62,17 +63,18 @@ pub(super) fn message_box(view: &mut ChatView, next_done: &str, next: &Place, pl
         .rounded(px(r::CARD))
         .child(view.field.clone())
         .child(done_chip)
-        .child(place_chip)
+        .children(place_chip)
         // The chip before it names the place, so its key stands alone.
-        .child(kc(&t, "Ctrl+P"));
+        .when(has_chip, |d| d.child(kc(&t, "Ctrl+P")));
     if picker {
-        bar = bar.child(picker_el(view, next, places, cx));
+        let theme = cx.theme().clone();
+        bar = bar.child(appear(&theme, "place-picker", picker_el(view, next, places, cx)));
     }
     bar
 }
 
 /// The place picker, above the box at its right: the places a line can run in, numbered; ↑↓ Enter or 1–9 pick, Esc closes.
-fn picker_el(view: &mut ChatView, next: &Place, places: &[Place], cx: &mut Context<ChatView>) -> impl IntoElement {
+fn picker_el(view: &mut ChatView, next: &Place, places: &[Place], cx: &mut Context<ChatView>) -> gpui::Stateful<Div> {
     let t = cx.theme().t;
     let mut list = div()
         .id("place-picker")
@@ -108,9 +110,8 @@ fn picker_el(view: &mut ChatView, next: &Place, places: &[Place], cx: &mut Conte
                 .h(px(PICKER_ROW_H))
                 .px(px(sp::S6))
                 .rounded(px(r::BUTTON))
-                .cursor_pointer()
                 .when(under, |d| d.bg(t.selection))
-                .hover(|s| s.bg(t.selection))
+                .press_on(&t, under)
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(n, window, cx)))
                 .when(n < 9, |d| d.child(kc(&t, (n + 1).to_string())))
                 .child(place(&t, p))

@@ -5,7 +5,8 @@ use super::chart::{Plot, window_chart};
 use super::{COLUMN, agent_slots, gutter, one_line, slot_of};
 use crate::model::Store;
 use crate::model::settings::{Account, TaskSpend};
-use crate::parts::{agent_dot, age, caps, model_label, r, sp, ty, usd};
+use crate::private::{self, Private};
+use crate::parts::{Press, age, agent_dot, caps, model_label, r, sp, ty, usd};
 use crate::theme::{ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -38,10 +39,11 @@ impl UsagePage {
         UsagePage { store, day: None, hover: None, seen: Rc::new(Cell::new(None)), _watch: watch }
     }
 
-    fn open(&mut self, name: String, cx: &mut Context<UsagePage>) {
+    /// Opens card `n` to its window; none: back to the cards.
+    fn open(&mut self, card: Option<usize>, cx: &mut Context<UsagePage>) {
         self.hover = None;
         self.store.update(cx, |s, cx| {
-            s.usage.open = name;
+            s.usage.open = card.map(|n| private::opening(&s.usage.accounts, n)).unwrap_or_default();
             cx.notify();
         });
     }
@@ -67,16 +69,17 @@ fn days(accounts: &[Account]) -> Vec<Vec<(String, u64)>> {
 
 impl Render for UsagePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<UsagePage>) -> impl IntoElement {
-        let t = cx.theme().t;
+        let (t, p) = (cx.theme().t, cx.theme().private);
         let gutter = gutter(window);
         let s = self.store.read(cx);
         let slots = agent_slots(s);
-        let accounts = s.usage.accounts.clone();
-        let opened = accounts.iter().find(|a| a.name == s.usage.open).cloned();
+        // What may be drawn while the screen is shared; a hidden card does not open.
+        let accounts = private::usage(&s.usage.accounts, p);
+        let opened = private::opened(&s.usage.accounts, &s.usage.open, p);
         let now = crate::now_ms();
         let inner = match opened {
-            Some(a) => self.window_view(&a, &slots, &t, now, cx),
-            None => self.cards_view(&accounts, &slots, &t, now, cx),
+            Some(a) => self.window_view(&a, &slots, &t, now, p, cx),
+            None => self.cards_view(&accounts, &slots, &t, now, p, cx),
         };
         div()
             .id("usage-body")
@@ -88,7 +91,7 @@ impl Render for UsagePage {
 
 impl UsagePage {
     /// U1: the cards two to a row, the spend, today by task.
-    fn cards_view(&mut self, accounts: &[Account], slots: &[(String, u8)], t: &Tokens, now: u64, cx: &mut Context<UsagePage>) -> Div {
+    fn cards_view(&mut self, accounts: &[Account], slots: &[(String, u8)], t: &Tokens, now: u64, p: Private, cx: &mut Context<UsagePage>) -> Div {
         let mut col = div().flex().flex_col().gap(px(sp::S12)).child(title("Usage"));
         if accounts.is_empty() {
             return col.child(muted(t, "No usage yet: it comes when J4n is reached."));
@@ -103,6 +106,10 @@ impl UsagePage {
             }
             col = col.child(line);
         }
+        // The money of whole days is left out while the screen is shared.
+        if !p.shows_spend() {
+            return col;
+        }
         let days = days(accounts);
         if days.iter().any(|d| !d.is_empty()) {
             col = col.child(self.spend(&days, slots, t, cx));
@@ -113,7 +120,6 @@ impl UsagePage {
 
     /// An account card: dot, name, plan; the 5h and week bars; J4n's lines. A click opens its window.
     fn card(&self, a: &Account, n: usize, slots: &[(String, u8)], t: &Tokens, now: u64, cx: &mut Context<UsagePage>) -> impl IntoElement {
-        let name = a.name.clone();
         let mut card = div()
             .id(("usage-card", n))
             .flex()
@@ -126,9 +132,8 @@ impl UsagePage {
             .border_1()
             .border_color(t.border_subtle)
             .rounded(px(r::CARD))
-            .cursor_pointer()
-            .hover(|s| s.border_color(t.border_strong))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(name.clone(), cx)))
+            .press_with(t, |s| s.border_color(t.border_strong))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(Some(n), cx)))
             .child(account_head(a, slot_of(slots, &a.agent), t));
         if a.no_reading {
             card = card.child(notes(&a.notes, t));
@@ -211,7 +216,7 @@ impl UsagePage {
     }
 
     /// U2: one account's window over time, its pace, its week, its tasks today.
-    fn window_view(&mut self, a: &Account, slots: &[(String, u8)], t: &Tokens, now: u64, cx: &mut Context<UsagePage>) -> Div {
+    fn window_view(&mut self, a: &Account, slots: &[(String, u8)], t: &Tokens, now: u64, p: Private, cx: &mut Context<UsagePage>) -> Div {
         let slot = slot_of(slots, &a.agent);
         let back = div()
             .id("usage-back")
@@ -220,9 +225,8 @@ impl UsagePage {
             .gap(px(sp::S4))
             .text_size(px(ty::ROW))
             .text_color(t.text_muted)
-            .cursor_pointer()
-            .hover(|s| s.text_color(t.text))
-            .on_click(cx.listener(|this, _, _, cx| this.open(String::new(), cx)))
+            .press_with(t, |s| s.text_color(t.text))
+            .on_click(cx.listener(|this, _, _, cx| this.open(None, cx)))
             .child("‹ Usage");
         let (pace, pace_bad) = pace_words(a, now);
         let head = account_head(a, slot, t)
@@ -268,7 +272,7 @@ impl UsagePage {
             col = col.child(notes(&a.notes, t));
         }
         let today: Vec<&TaskSpend> = a.today.iter().collect();
-        col.child(today_by_task(&today, t))
+        col.when(p.shows_spend(), |c| c.child(today_by_task(&today, t)))
     }
 }
 

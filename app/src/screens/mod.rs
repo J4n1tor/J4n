@@ -5,8 +5,8 @@
 //! | file | slots |
 //! |---|---|
 //! | `chat.rs` | `Chat(Left)`, `Chat(Right)` (the message box is the chat's) |
-//! | `approval.rs` | `Waiting`, `WaitingHead`, `WaitingBar` (the narrow window's bar) |
-//! | `tasks.rs` | `Tasks`, `Log`, `Palette` (Ctrl+K) |
+//! | `approval.rs` | `Waiting`, `WaitingHead` |
+//! | `tasks.rs` | `Tasks`, `TasksPanel`, `Log`, `Palette` (Ctrl+K) |
 //! | `settings.rs` | `Settings`, `Usage` |
 //! | `connect.rs` | `Connect`, `Packs`, `FirstRun` |
 //! | `term_browser.rs` | `Terminal`, `TerminalHead`, `Browser`, `BrowserHead` |
@@ -19,6 +19,7 @@ pub mod tasks;
 pub mod term_browser;
 
 use crate::model::Store;
+use crate::model::panels::Panel;
 use crate::parts::{caps, sp, ty};
 use crate::theme::{Theme, ThemeExt};
 use gpui::prelude::FluentBuilder;
@@ -40,20 +41,20 @@ pub enum Pane {
 pub enum Slot {
     /// A chat surface; the left pane is the only one when the main area is not split.
     Chat(Pane),
-    /// Waiting on you: the cards, on top of the side stack.
+    /// Waiting on you: the cards, in their panel.
     Waiting,
     /// The right side of the Waiting header (its count).
     WaitingHead,
-    /// The narrow window's bar under the header: the first waiting card with its choices and `+n`.
-    WaitingBar,
     Terminal,
     /// The right side of the Terminal header: the place, who has the keys, `take over Ctrl+Space`.
     TerminalHead,
-    /// The browser link, open.
+    /// The browser link.
     Browser,
-    /// The browser's line: shown as the header when open, as the whole 32 px line when collapsed.
+    /// The right side of the Browser header: the account place and the page.
     BrowserHead,
     Tasks,
+    /// The Tasks panel: what runs and what waits, beside the chat.
+    TasksPanel,
     Log,
     /// Ctrl+K: drawn in an overlay 640 wide, centred, 80 from the top.
     Palette,
@@ -99,6 +100,18 @@ pub fn register_all(store: &Entity<Store>, window: &mut Window, cx: &mut App) ->
     settings::register(&mut reg, store, window, cx);
     connect::register(&mut reg, store, window, cx);
     term_browser::register(&mut reg, store, window, cx);
+    reg
+}
+
+/// The views of one panel for a window of its own: its body and its header's part over the same store, bound to that window,
+/// so no view is drawn in two windows.
+pub fn panel_views(p: Panel, store: &Entity<Store>, window: &mut Window, cx: &mut App) -> Registry {
+    let mut reg = Registry::default();
+    match p {
+        Panel::Waiting => approval::panel_views(&mut reg, store, true, window, cx),
+        Panel::Tasks => tasks::panel_views(&mut reg, store, cx),
+        Panel::Terminal | Panel::Browser => term_browser::panel_views(&mut reg, store, cx),
+    }
     reg
 }
 

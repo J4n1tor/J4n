@@ -292,7 +292,7 @@ impl Doer for StepDoer {
         std::thread::spawn(move || {
             let out = job.out().clone();
             match work(&job) {
-                Ok(answer) => out.send(RunEv::End { answer: Some(answer), todo_left: 0 }),
+                Ok(answer) => out.send(RunEv::End { answer: Some(answer) }),
                 Err(why) => out.send(RunEv::Error(why)),
             };
         });
@@ -589,14 +589,14 @@ pub(crate) fn canary_of(job: &Job, link: &Link, manifest: &str) -> Result<String
                 transcript.push_str(&format!("{text}\n"));
                 said = text;
             }
-            Ok(RunEv::Tool { name, detail, end }) => transcript.push_str(&format!("{} {name} {}\n", if end { "←" } else { "→" }, clip(&detail, 200))),
+            Ok(RunEv::Tool { name, detail, end, .. }) => transcript.push_str(&format!("{} {name} {}\n", if end { "←" } else { "→" }, clip(&detail, 200))),
             Ok(RunEv::Shell { cmd, out, exit }) => transcript.push_str(&format!("$ {cmd} (exit {exit})\n{}\n", clip(&out, 400))),
             Ok(RunEv::Notice(n)) => transcript.push_str(&format!("({n})\n")),
             Ok(RunEv::Error(e)) => {
                 failure = Some(e);
                 ended = true;
             }
-            Ok(RunEv::End { answer, .. }) => {
+            Ok(RunEv::End { answer }) => {
                 if let Some(a) = answer.filter(|a| !a.trim().is_empty()) {
                     said = a;
                 }

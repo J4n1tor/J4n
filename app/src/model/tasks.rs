@@ -195,6 +195,7 @@ pub fn from_task_rows(store: &mut Store) {
             }
         })
         .collect();
+    super::chat::join(store);
 }
 
 /// The most Log events the app keeps.

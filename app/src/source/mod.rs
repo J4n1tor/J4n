@@ -11,14 +11,21 @@ use crate::model::{RunState, Store};
 use gpui::{App, Entity, Global};
 use j4n_wire::Client;
 use serde_json::Value as Json;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 /// The road out: J4n's actions (`say`, `answer`, `control`, `set`, `run`), or nothing in a fixture.
 #[derive(Default)]
 pub struct Outbox {
     tx: Option<Sender<Client>>,
+    /// Each chat feed's connection, by thread: a chat's window is asked on the connection that watches it.
+    feeds: Feeds,
 }
+
+/// The chat feeds' writing halves, by thread, as each feed's thread connects.
+pub type Feeds = Arc<Mutex<HashMap<String, conn::Writer>>>;
 
 impl Global for Outbox {}
 
@@ -30,8 +37,8 @@ pub fn next_id() -> Json {
 }
 
 impl Outbox {
-    pub fn live(tx: Sender<Client>) -> Outbox {
-        Outbox { tx: Some(tx) }
+    pub fn live(tx: Sender<Client>, feeds: Feeds) -> Outbox {
+        Outbox { tx: Some(tx), feeds }
     }
 
     pub fn is_live(&self) -> bool {
@@ -41,6 +48,16 @@ impl Outbox {
     /// Sends one action; false when the app shows a fixture or the connection's thread is gone.
     pub fn send(&self, msg: Client) -> bool {
         self.tx.as_ref().is_some_and(|tx| tx.send(msg).is_ok())
+    }
+
+    /// Asks J4n for the turns before the first one the chat of `thread` holds (`window {older}`), on that chat's feed.
+    /// J4n sends 40 more turns each time (more when a task's turns would split), the rows' `from` still counting the ones
+    /// left out, so a Home asks again while it is above 0. False in a fixture or when no feed of that chat is connected.
+    pub fn older(&self, thread: &str) -> bool {
+        let Ok(mut feeds) = self.feeds.lock() else { return false };
+        let Some(writer) = feeds.get_mut(thread) else { return false };
+        let ask = Client::Window { id: next_id(), topic: j4n_wire::Topic::Chat, from: 0, count: 0, sort: String::new(), find: String::new(), older: true };
+        writer.send(&ask).is_ok()
     }
 }
 

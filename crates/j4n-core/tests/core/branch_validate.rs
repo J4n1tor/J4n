@@ -278,6 +278,8 @@ fn an_unchecked_claim_blocks_checked_and_the_item_goes_back_with_the_claim_named
     assert!(pi.starts().len() == 2, "and the item is started again");
     let again = r.f.tasks().into_iter().rev().find(|t| t.spec.doer == "pi").unwrap();
     assert!(again.spec.goal.contains("Sent back (1 of 3)") && again.spec.goal.contains("the retry loop @ src/gone.rs:3"), "the branch is told which claim: {}", again.spec.goal);
+    // the tamper look reads the item's own line, not its done-when nor what the send-back says
+    assert_eq!(j4n_core::tamper::line(&again.spec.goal).trim_end(), r.item("s").goal, "{}", again.spec.goal);
     r.until("the scout ended", |r| r.item("s").done());
     assert_eq!(r.path("s"), ["running", "reported", "sent-back", "running", "reported", "checked", "reviewed"], "{}", r.f.rig.dump());
     assert_eq!(r.item("s").state, "reviewed", "a scout has nothing to merge");

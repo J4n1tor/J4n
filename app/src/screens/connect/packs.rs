@@ -4,7 +4,7 @@
 use super::PAGE_W;
 use crate::model::Store;
 use crate::model::connect::Pack;
-use crate::parts::{Grp, GrpItem, GrpTone, MONO_FONT, caps, sp, switch, tag, ty};
+use crate::parts::{Grp, GrpItem, GrpTone, MONO_FONT, Press, caps, sp, switch, tag, ty};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -129,8 +129,7 @@ impl PacksView {
             .py(px(sp::S10))
             .border_t_1()
             .border_color(t.border_subtle)
-            .cursor_pointer()
-            .hover(|d| d.bg(t.selection))
+            .press(t)
             .when(!p.on && asking.is_none(), |d| d.opacity(0.7))
             .child(first)
             .when(!p.line.is_empty(), |d| d.child(div().text_size(px(ty::ROW)).text_color(t.text_muted).child(SharedString::from(p.line.clone()))))

@@ -6,7 +6,7 @@ use super::list::ROW_LINE;
 use super::{Forward, Next, Open, Prev};
 use crate::model::tasks::{LogRow, LogView as LogState};
 use crate::model::{Store, Surface};
-use crate::parts::{MONO_FONT, TextField, age, chip, find_box, r, sp, ty, with_key};
+use crate::parts::{MONO_FONT, PageKey, Press, TextField, age, chip, find_box, page_list, r, sp, ty, with_key};
 use crate::shell::keys::BackToInput;
 use crate::theme::{ThemeExt, Tokens};
 use gpui::{
@@ -172,6 +172,13 @@ impl LogView {
 
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<LogView>) {
         let k = &ev.keystroke;
+        // PageUp, PageDown, Home and End move the rows (the find field keeps Home and End for its caret).
+        if let Some(key) = PageKey::of(k) {
+            page_list(&self.list, key);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if k.key == "/" && !(k.modifiers.control || k.modifiers.alt || k.modifiers.platform) {
             self.finding = true;
             window.focus(&self.find.focus_handle(cx));
@@ -239,7 +246,7 @@ fn row(t: &Tokens, e: &LogRow, open: bool, selected: bool, now: u64, view: WeakE
         .flex()
         .flex_col()
         .text_size(px(ty::ROW))
-        .cursor_pointer()
+        .press_on(t, selected)
         .on_click(move |_, window, cx| {
             view.update(cx, |v, cx| {
                 v.toggle(seq, cx);
@@ -248,7 +255,7 @@ fn row(t: &Tokens, e: &LogRow, open: bool, selected: bool, now: u64, view: WeakE
             .ok();
         })
         .child(line);
-    el = if selected { el.bg(t.selection) } else { el.hover(|s| s.bg(t.selection.opacity(0.5))) };
+    el = el.when(selected, |d| d.bg(t.selection));
     if open {
         let raw = match &e.data {
             Some(d) => serde_json::to_string_pretty(d).unwrap_or_default(),
@@ -287,7 +294,7 @@ impl Render for LogView {
 
         let mut chips = div().flex().flex_wrap().items_center().gap(px(sp::S6));
         let all = state.kind.is_empty();
-        chips = chips.child(div().id("chip-all").cursor_pointer().child(chip(&t, "all", all)).on_click(cx.listener(|this, _, window, cx| {
+        chips = chips.child(div().id("chip-all").press(&t).child(chip(&t, "all", all)).on_click(cx.listener(|this, _, window, cx| {
             this.set(cx, |v| v.kind.clear());
             window.focus(&this.focus);
         })));
@@ -297,7 +304,7 @@ impl Render for LogView {
             chips = chips.child(
                 div()
                     .id(SharedString::from(format!("chip-{fam}")))
-                    .cursor_pointer()
+                    .press(&t)
                     .child(chip(&t, fam, on))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let pick = pick.clone();

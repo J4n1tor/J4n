@@ -211,7 +211,7 @@ impl Doer for ModelDoer {
     }
 
     fn caps(&self) -> Caps {
-        Caps { live: true, resume: true, brief: true, tools: true, ..Caps::default() }
+        Caps { live: true, resume: true, brief: true, tools: true, stop: true, ..Caps::default() }
     }
 
     fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
@@ -232,6 +232,7 @@ impl Doer for ModelDoer {
         let lost = cx.resume.is_some() && fresh;
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let waiting = Arc::new(Mutex::new(false));
         let cx = Arc::new(cx);
         let walls = cx.clone();
         let run = Turns {
@@ -253,6 +254,8 @@ impl Doer for ModelDoer {
             out: cx.out.clone(),
             rx,
             stop: stop.clone(),
+            stop_wait: cx.stop,
+            waiting: waiting.clone(),
             lost,
             backoff: self.backoff.clone(),
             cap: cx.spec.limits.visits.map_or(TURNS_MAX, |v| (v as usize).clamp(1, TURNS_MAX)),
@@ -260,19 +263,29 @@ impl Doer for ModelDoer {
             once: cx.spec.input.get("brief_once").and_then(|b| b.as_str()).map(String::from),
         };
         std::thread::spawn(move || run.go());
-        Ok(Box::new(ModelRun { tx, stop }))
+        Ok(Box::new(ModelRun { tx, stop, waiting }))
     }
 }
 
 struct ModelRun {
     tx: Sender<RunCtl>,
     stop: Arc<AtomicBool>,
+    /// The run waits at its stop for the loop's word.
+    waiting: Arc<Mutex<bool>>,
 }
 
 impl Run for ModelRun {
     fn ctl(&mut self, ctl: RunCtl) -> Result<(), Problem> {
         if matches!(ctl, RunCtl::Abort | RunCtl::Kill) {
             self.stop.store(true, Ordering::SeqCst);
+        }
+        if matches!(ctl, RunCtl::Hold(_) | RunCtl::Release) {
+            // the word is sent while the stop is known to wait, so one that comes after the wait is refused, not lost
+            let open = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if !*open {
+                return Err(Problem::refused("model", j4n_core::doer::LET_GO));
+            }
+            return self.tx.send(ctl).map_err(|_| Problem::refused("model", "the run is over"));
         }
         self.tx.send(ctl).map_err(|_| Problem::refused("model", "the run is over"))
     }
@@ -316,6 +329,9 @@ struct Turns {
     out: Emit,
     rx: Receiver<RunCtl>,
     stop: Arc<AtomicBool>,
+    /// How long the run waits at its stop for the loop's word; None: it has no stop to answer.
+    stop_wait: Option<Duration>,
+    waiting: Arc<Mutex<bool>>,
     lost: bool,
     /// The most turns this run takes.
     cap: usize,
@@ -347,7 +363,7 @@ impl Turns {
             match c {
                 RunCtl::Abort | RunCtl::Kill => return false,
                 RunCtl::Steer(t) => steers.push(t),
-                RunCtl::Answer { .. } | RunCtl::Told { .. } => {}
+                RunCtl::Answer { .. } | RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release => {}
             }
         }
         !self.stop.load(Ordering::SeqCst)
@@ -362,9 +378,45 @@ impl Turns {
                 Ok(RunCtl::Answer { local: l, answer }) if l == local => return Some(answer),
                 Ok(RunCtl::Steer(t)) => steers.push(t),
                 Ok(RunCtl::Abort | RunCtl::Kill) | Err(_) => return None,
-                Ok(RunCtl::Answer { .. } | RunCtl::Told { .. }) => {}
+                Ok(RunCtl::Answer { .. } | RunCtl::Told { .. } | RunCtl::Hold(_) | RunCtl::Release) => {}
             }
         }
+    }
+
+    /// At the end of its turn: say the stop and wait for the loop's word, at most the run's `stop` wait. A hold is the words to carry on
+    /// with; None lets the turn end (a release, the wait run out, or a stop of the run, which `self.stop` then says).
+    fn stop_word(&self, last: &str, steers: &mut Vec<String>) -> Option<String> {
+        let wait = self.stop_wait?;
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        if !self.out.send(RunEv::Stop { last: last.to_string() }) {
+            *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            return None;
+        }
+        let end = std::time::Instant::now() + wait;
+        let mut word = None;
+        loop {
+            match self.rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                Ok(RunCtl::Hold(reason)) => {
+                    word = Some(reason);
+                    break;
+                }
+                Ok(RunCtl::Steer(t)) => steers.push(t),
+                Ok(RunCtl::Answer { .. } | RunCtl::Told { .. }) => {}
+                Ok(RunCtl::Release | RunCtl::Abort | RunCtl::Kill) | Err(_) => break,
+            }
+        }
+        // the wait closes; a word sent before it closed is still the word
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        while word.is_none()
+            && let Ok(c) = self.rx.try_recv()
+        {
+            match c {
+                RunCtl::Hold(reason) => word = Some(reason),
+                RunCtl::Steer(t) => steers.push(t),
+                _ => {}
+            }
+        }
+        word.filter(|_| !self.stop.load(Ordering::SeqCst))
     }
 
     fn go(self) {
@@ -447,7 +499,22 @@ impl Turns {
             self.push(Msg::Assistant { text: reply.text.clone(), think: reply.think.clone(), calls: reply.calls.clone() });
             if reply.calls.is_empty() {
                 self.out.send(RunEv::Message { role: Role::Assistant, text: reply.text.clone() });
-                self.out.send(RunEv::End { answer: Some(reply.text), todo_left: 0 });
+                // held at its stop: the reason is the next thing the model reads, in the same turn
+                if turn + 1 < self.cap
+                    && let Some(reason) = self.stop_word(&reply.text, &mut steers)
+                {
+                    self.push(Msg::User(reason));
+                    continue;
+                }
+                // a steer that came while it waited at its stop, or while the model answered, is the operator's word: the model reads it
+                // before the run ends
+                if !self.drain(&mut steers) {
+                    return;
+                }
+                if turn + 1 < self.cap && !steers.is_empty() {
+                    continue;
+                }
+                self.out.send(RunEv::End { answer: Some(reply.text) });
                 return;
             }
             let said = (reply.text.clone(), reply.calls.iter().map(|c| (c.name.clone(), c.args.to_string())).collect::<Vec<_>>());
@@ -496,7 +563,7 @@ impl Turns {
     /// One call: refused, asked about, run. `None` when the run was stopped on the way.
     fn call(&self, call: &Call, steers: &mut Vec<String>) -> Option<ToolOut> {
         let detail = clip(&call.args.to_string(), DETAIL_MAX);
-        self.out.send(RunEv::Tool { name: call.name.clone(), detail: detail.clone(), end: false });
+        self.out.send(RunEv::Tool { name: call.name.clone(), detail: detail.clone(), end: false, hash: j4n_core::doer::call_hash(&call.name, &call.args.to_string()) });
         let done = if let Some(why) = &call.bad {
             ToolOut { text: format!("`{}` was not run: {why}", call.name), error: true, ..ToolOut::default() }
         } else if !self.offered(&call.name) {
@@ -544,7 +611,7 @@ impl Turns {
         if !done.changed.is_empty() {
             self.out.send(RunEv::Changed(done.changed.clone()));
         }
-        self.out.send(RunEv::Tool { name: call.name.clone(), detail: clip(&done.text, DETAIL_MAX), end: true });
+        self.out.send(RunEv::Tool { name: call.name.clone(), detail: clip(&done.text, DETAIL_MAX), end: true, hash: String::new() });
         Some(done)
     }
 }

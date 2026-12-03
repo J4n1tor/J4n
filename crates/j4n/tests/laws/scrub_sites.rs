@@ -17,9 +17,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 /// `(file, the program as written, why it is no program that runs an agent)`.
-const ALLOWED: [(&str, &str, &str); 8] = [
+const ALLOWED: [(&str, &str, &str); 9] = [
     ("crates/j4n-connect/src/place/worktree.rs", "\"git\"", "git of the lane: no agent, no session"),
     ("crates/j4n-core/src/place/checkpoint.rs", "\"git\"", "git of the checkpoint: no agent, no session"),
+    ("crates/j4n-core/src/tamper.rs", "\"git\"", "git diff of the tamper look: no agent, no session"),
     ("crates/j4n-qc/src/change.rs", "\"git\"", "git diff of the change: no agent"),
     ("crates/j4n-shape/src/state.rs", "\"git\"", "git ls-files: no agent"),
     ("crates/j4n/src/author.rs", "\"git\"", "git of the author's own check: no agent"),

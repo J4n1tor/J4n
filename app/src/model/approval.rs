@@ -14,9 +14,6 @@ pub struct AsksModel {
     pub sel: Option<u8>,
     /// The asks answered and sent, until J4n's next `asks` list drops them; their cards are dimmed meanwhile.
     pub sent: Vec<String>,
-    /// The Waiting body's height before an open card raised it, put back when the card closes.
-    #[serde(skip)]
-    pub restore_h: Option<f32>,
     /// The open questions past the 26th: they get no card, so every card keeps a letter of its own that A–Z reaches. Each
     /// takes a card as the ones before it are answered.
     pub more: usize,
@@ -82,6 +79,18 @@ pub enum CardKind {
     Question,
     /// New, §Data "Browser link": the browser's ask kinds (`browser.nav`, `browser.submit` …).
     Browser,
+}
+
+impl CardKind {
+    /// What the status line calls a card of this kind.
+    pub fn word(self) -> &'static str {
+        match self {
+            CardKind::Approval => "approval",
+            CardKind::Tamper => "tamper check",
+            CardKind::Question => "question",
+            CardKind::Browser => "browser ask",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

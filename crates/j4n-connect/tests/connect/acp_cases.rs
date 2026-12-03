@@ -93,6 +93,10 @@ fn an_edit_is_a_change_and_the_plan_left_is_the_work_left() {
     let row = b.run("acpagent", "edit a file");
     assert_eq!(row.answer.as_deref(), Some("Edited."));
     assert_eq!(row.todo_left, 1);
+    // the plan is said as the doer's list, and the open count is that list's (OP1)
+    let lists: Vec<(u64, u64)> = b.events("run.list").iter().map(|e| (e.data["open"].as_u64().unwrap(), e.data["total"].as_u64().unwrap())).collect();
+    assert_eq!(lists, [(1, 2)], "{}", b.dump());
+    assert_eq!(b.events("task.settled")[0].data["list"], "said");
     let changed = b.events("run.changed");
     assert_eq!(changed[0].data["paths"][0], "a.txt");
     assert_eq!(b.events("run.tool_result").len(), 1, "a tool ends once, on its final status: {}", b.dump());

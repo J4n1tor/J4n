@@ -11,8 +11,10 @@ mod turn;
 use super::{Pane, Registry, Slot};
 use crate::model::chat::{Chat, Live};
 use crate::model::shell::Work;
+use crate::model::approval::Card;
 use crate::model::{Note, Place, RunState, Store, Surface};
-use crate::parts::{Submit, TextField, place, sp, ty};
+use crate::parts::{PageKey, Submit, TextField, page_list, place, sp, ty};
+use crate::shell::layout::COLUMN_MAX;
 use crate::source;
 use crate::theme::ThemeExt;
 use gpui::prelude::FluentBuilder;
@@ -44,8 +46,10 @@ pub struct ChatView {
     /// The place picker's focus while it is open.
     picker_focus: FocusHandle,
     list: ListState,
-    /// The chat and the turn count the list was last told about.
-    shown: (String, usize),
+    /// The chat, the turn count and the first turn's key the list was last told about.
+    shown: (String, usize, String),
+    /// Home asked J4n for the turns before the first one held, in this chat: when they come, the list goes to the first.
+    home_asked: Option<String>,
     /// What is folded open: `why:<turn>:<n>` (an item's why-this-model line), `steps:<turn>` (the folded steps).
     open: HashSet<String>,
     /// The place under the picker's cursor.
@@ -81,7 +85,8 @@ impl ChatView {
             body_focus: cx.focus_handle(),
             picker_focus: cx.focus_handle(),
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
-            shown: (String::new(), 0),
+            shown: (String::new(), 0, String::new()),
+            home_asked: None,
             open: HashSet::new(),
             pick: 0,
             _subs: subs,
@@ -239,59 +244,100 @@ impl ChatView {
         window.focus(&self.field.focus_handle(cx));
     }
 
-    /// Keeps the list's item count in step with the chat: a new chat or fewer turns starts it again; new turns are added, and
-    /// the old last turn is measured again (its strips moved to the new last).
-    fn sync_list(&mut self, id: &str, count: usize, open: &[String]) {
-        let (old_id, old) = (&self.shown.0, self.shown.1);
-        if old_id != id || count < old {
+    /// Keeps the list's item count in step with the chat: a new chat or fewer turns starts it again; older turns J4n sent
+    /// in front are added there, so what is in view stays; new turns are added at the end, and the old last turn is
+    /// measured again (its strips moved to the new last). `keys`: the chat's turns' keys, in order.
+    fn sync_list(&mut self, id: &str, keys: &[&str], open: &[String]) {
+        let count = keys.len();
+        let first = keys.first().copied().unwrap_or_default();
+        let (old_id, old, old_first) = (self.shown.0.as_str(), self.shown.1, self.shown.2.as_str());
+        let before = (old_id == id && first != old_first).then(|| keys.iter().position(|k| *k == old_first)).flatten();
+        if old_id != id || count < old || (first != old_first && before.is_none() && old > 0) {
             self.list.reset(count);
             self.open = open.iter().cloned().collect();
-        } else if count > old {
-            let from = old.saturating_sub(1);
-            self.list.splice(from..old, count - from);
+        } else {
+            let before = before.unwrap_or(0);
+            if before > 0 {
+                self.list.splice(0..0, before);
+            }
+            let (old, now) = (old + before, count);
+            if now > old {
+                let from = old.saturating_sub(1).max(before);
+                self.list.splice(from..old, now - from);
+            }
+            // The older turns Home asked for came: the list goes to the first of them.
+            if before > 0 && self.home_asked.as_deref() == Some(id) {
+                self.home_asked = None;
+                page_list(&self.list, PageKey::Home);
+            }
         }
-        self.shown = (id.to_string(), count);
+        self.shown = (id.to_string(), count, first.to_string());
     }
 
-    /// The width this pane gets, from the shell's layout (one surface under 900; else less the rail and the side stack, halved
-    /// when split from 1600). Read only to fold the box's key hint away on a narrow pane.
-    fn pane_width(&self, window: &Window, cx: &App) -> f32 {
-        const NARROW: f32 = 900.0;
-        const WIDE: f32 = 1600.0;
-        const RAIL_AND_SIDE: f32 = 44.0 + 460.0;
-        let w = f32::from(window.viewport_size().width);
-        if w < NARROW {
-            return w;
+    /// PageUp, PageDown, Home and End move the conversation from the message box too; Home and End only when the box is
+    /// empty (else they move its caret) or with Ctrl. Home at the first turn held asks J4n for the ones before it.
+    fn page_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<ChatView>) {
+        let Some(key) = PageKey::of(&ev.keystroke) else { return };
+        let in_box = self.field.focus_handle(cx).is_focused(window);
+        if key.is_ends() && in_box && !ev.keystroke.modifiers.control && !self.field.read(cx).text().is_empty() {
+            return;
         }
-        let s = self.store.read(cx);
-        let split = w >= WIDE && s.ui.split && s.chats.open(&s.ui.closed).count() > 1;
-        (w - RAIL_AND_SIDE) / if split { 2.0 } else { 1.0 }
+        let id = self.chat_id(cx);
+        let older = self.store.read(cx).chats.list.iter().find(|c| c.id == id).map_or(0, |c| c.older);
+        page_list(&self.list, key);
+        if key == PageKey::Home && older > 0 && cx.global::<source::Outbox>().older(&id) {
+            self.home_asked = Some(id);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The width this pane gets, from the shell's layout, at most the chat's column. Read only to fold the box's key hint
+    /// away on a narrow pane.
+    fn pane_width(&self, cx: &App) -> f32 {
+        self.store.read(cx).layout().pane_w.min(COLUMN_MAX)
     }
 }
 
-/// The strip under the last turn: the fixture's, or one made from the turn's state and `busy` (live).
-fn live_strip(chat: &Chat, work: &[Work]) -> Option<Live> {
+/// The strip under the last turn: the fixture's, or one made from the turn's state, `busy` and the cards (live). Its words are
+/// what the turn's task is doing (or the only work there is) since that began; a turn that waits names the card it waits on.
+fn live_strip(chat: &Chat, work: &[Work], cards: &[Card]) -> Option<Live> {
     if chat.live.is_some() {
         return chat.live.clone();
     }
     // A split turn's items already say what runs.
     let last = chat.turns.last().filter(|t| t.split.is_none())?;
+    let doing = work.iter().find(|w| !last.task.is_empty() && w.task == last.task).or(match work {
+        [only] => Some(only),
+        _ => None,
+    });
+    let mut since_ms = last.at_ms;
+    let mut waits_on = None;
     let text = match last.state {
-        RunState::Running => work
-            .iter()
-            .find(|w| !last.task.is_empty() && w.task == last.task)
-            .map(|w| w.label.clone())
-            .unwrap_or_else(|| "working".into()),
-        RunState::Waiting => "waits on you".into(),
+        RunState::Running => match doing {
+            Some(w) => {
+                since_ms = w.since_ms.max(since_ms);
+                w.label.clone()
+            }
+            None => "working".into(),
+        },
+        // What it waits on, by the card's own words; the strip adds `waits on you → A` after them.
+        RunState::Waiting => match cards.iter().find(|c| !last.task.is_empty() && c.task == last.task) {
+            Some(c) => {
+                waits_on = Some(c.letter);
+                [c.verb.as_str(), c.target.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+            }
+            None => "waits on you".into(),
+        },
         RunState::Stopped => "stopped".into(),
         RunState::Failed => "failed".into(),
         _ => return None,
     };
-    Some(Live { text, waits_on: None, since_ms: last.at_ms, state: last.state })
+    Some(Live { text, waits_on, since_ms, state: last.state })
 }
 
 impl Render for ChatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<ChatView>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<ChatView>) -> impl IntoElement {
         let t = cx.theme().t;
         let id = self.chat_id(cx);
         // Read in place, not copied: a running dot redraws the window every frame.
@@ -299,13 +345,14 @@ impl Render for ChatView {
         let none = Chat::default();
         let chat = s.chats.list.iter().find(|c| c.id == id).unwrap_or(&none);
         let (count, next_done) = (chat.turns.len(), chat.next_done.clone());
+        let keys: Vec<&str> = chat.turns.iter().map(|t| t.key.as_str()).collect();
         // The box and the empty chat's line name the same place: where this chat's next line runs.
         let (next, places, place_open) = (s.chats.next_place(&id, &s.shell.next_place), s.shell.places.clone(), s.ui.place_open);
         let empty = (count == 0).then(|| (chat.hint.clone(), next.clone()));
         let open = chat.open.clone();
-        self.sync_list(&id, count, &open);
+        self.sync_list(&id, &keys, &open);
         let picker = place_open && self.shows_picker(cx);
-        let compact = self.pane_width(window, cx) < 620.0;
+        let compact = self.pane_width(cx) < 620.0;
 
         let body = if let Some((hint, at)) = empty {
             // The empty chat: one line, what to try and where it will run.
@@ -336,14 +383,14 @@ impl Render for ChatView {
         };
 
         let message_box = composer::message_box(self, &next_done, &next, &places, picker, compact, cx);
-        // A narrow window's side stack is a bar, and on a chat it sits above the message box.
-        let narrow = f32::from(window.viewport_size().width) < crate::shell::NARROW;
-        let bar = narrow.then(|| crate::shell::narrow_bar(&self.store, self.store.read(cx), &t).mb(px(sp::S8)));
+        // Prose and the box sit in one centred column, so a wide pane does not stretch the lines.
         div()
             .flex()
             .flex_col()
+            .items_center()
             .size_full()
             .min_w(px(0.0))
+            .capture_key_down(cx.listener(Self::page_key))
             .child(
                 div()
                     .id(("chat-body", self.pane as usize))
@@ -354,10 +401,29 @@ impl Render for ChatView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .w_full()
+                    .max_w(px(COLUMN_MAX))
                     .min_h(px(0.0))
                     .child(body),
             )
-            .children(bar)
-            .child(message_box)
+            .child(div().flex_none().w_full().max_w(px(COLUMN_MAX)).child(message_box))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::chat::Turn;
+
+    #[test]
+    fn a_waiting_turn_names_its_card_once() {
+        let turn = Turn { task: "t1".into(), state: RunState::Waiting, ..Turn::default() };
+        let chat = Chat { turns: vec![turn], ..Chat::default() };
+        let card = Card { letter: 'A', verb: "write".into(), target: "notes.txt".into(), task: "t1".into(), ..Card::default() };
+        let live = live_strip(&chat, &[], &[card]).expect("a strip");
+        assert_eq!((live.text.as_str(), live.waits_on), ("write notes.txt", Some('A')));
+        // No card of its task: the words say it waits, and nothing follows them.
+        let live = live_strip(&chat, &[], &[]).expect("a strip");
+        assert_eq!((live.text.as_str(), live.waits_on), ("waits on you", None));
     }
 }

@@ -19,14 +19,30 @@ actions!(
         Tab7,
         Tab8,
         Tab9,
+        /// Alt+1…4: the rail's groups.
+        GoChats,
+        GoTasks,
+        GoSettings,
+        GoConnect,
         /// Ctrl+W
         CloseTab,
         /// Ctrl+\: two chats side by side.
         SplitView,
-        /// Ctrl+B: the browser window.
-        BrowserWindow,
-        /// Ctrl+`: the terminal.
+        /// Ctrl+B: the Browser panel.
+        ToggleBrowser,
+        /// Ctrl+`: the Terminal panel.
         ToggleTerminal,
+        /// Ctrl+J: the Tasks panel.
+        ToggleTasks,
+        /// Ctrl+Shift+A: Waiting on you.
+        ToggleWaiting,
+        /// Ctrl+Shift+O: the panel with the keys out to its own window, or (in that window) back.
+        PopOut,
+        /// Ctrl+Alt+arrows: the focused panel's dock grows or shrinks.
+        GrowLeft,
+        GrowRight,
+        GrowUp,
+        GrowDown,
         /// Esc: back to the message box.
         BackToInput,
         /// Ctrl+Alt+P: the next of the five palettes.
@@ -53,10 +69,23 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-7", Tab7, ctx),
         KeyBinding::new("ctrl-8", Tab8, ctx),
         KeyBinding::new("ctrl-9", Tab9, ctx),
+        KeyBinding::new("alt-1", GoChats, ctx),
+        KeyBinding::new("alt-2", GoTasks, ctx),
+        KeyBinding::new("alt-3", GoSettings, ctx),
+        KeyBinding::new("alt-4", GoConnect, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
         KeyBinding::new("ctrl-\\", SplitView, ctx),
-        KeyBinding::new("ctrl-b", BrowserWindow, ctx),
+        KeyBinding::new("ctrl-b", ToggleBrowser, ctx),
         KeyBinding::new("ctrl-`", ToggleTerminal, ctx),
+        KeyBinding::new("ctrl-j", ToggleTasks, ctx),
+        KeyBinding::new("ctrl-shift-a", ToggleWaiting, ctx),
+        KeyBinding::new("ctrl-shift-o", PopOut, ctx),
+        KeyBinding::new("ctrl-shift-o", PopOut, Some("PanelWindow")),
+        KeyBinding::new("ctrl-q", Quit, Some("PanelWindow")),
+        KeyBinding::new("ctrl-alt-left", GrowLeft, ctx),
+        KeyBinding::new("ctrl-alt-right", GrowRight, ctx),
+        KeyBinding::new("ctrl-alt-up", GrowUp, ctx),
+        KeyBinding::new("ctrl-alt-down", GrowDown, ctx),
         KeyBinding::new("escape", BackToInput, ctx),
         KeyBinding::new("ctrl-alt-p", NextPalette, ctx),
         KeyBinding::new("ctrl-alt-l", ToggleMode, ctx),

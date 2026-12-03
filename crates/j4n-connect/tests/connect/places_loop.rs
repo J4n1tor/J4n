@@ -48,7 +48,7 @@ impl Doer for Writer {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        cx.out.send(RunEv::End { answer: Some("written".into()), todo_left: 0 });
+        cx.out.send(RunEv::End { answer: Some("written".into()) });
         Ok(Box::new(Idle))
     }
 }
@@ -94,7 +94,7 @@ impl Doer for Resumer {
     fn start(&self, cx: StartCx) -> Result<Box<dyn Run>, Problem> {
         std::fs::write(cx.site.dir.join("b.txt"), "b\n").unwrap();
         let session = cx.resume.map(|s| s.id).unwrap_or_default();
-        cx.out.send(RunEv::End { answer: Some(format!("went on in {session}")), todo_left: 0 });
+        cx.out.send(RunEv::End { answer: Some(format!("went on in {session}")) });
         Ok(Box::new(Idle))
     }
 }

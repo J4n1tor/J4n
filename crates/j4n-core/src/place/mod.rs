@@ -39,11 +39,14 @@ pub struct Site {
     pub hold: Option<String>,
     /// Absolute paths the program may read that a wall would hide (a step's `reads`): a box binds them read-only.
     pub reads: Vec<PathBuf>,
+    /// The git commit the task's tracked files began at in `dir` (a worktree's base, the checkpoint's commit in the project's folder): what the
+    /// tamper look diffs against (`tamper::look`). `None` where there is no git, or no checkpoint was made.
+    pub base: Option<String>,
 }
 
 impl Site {
     pub fn new(task: &str, dir: &Path) -> Site {
-        Site { task: task.to_string(), dir: dir.to_path_buf(), notes: Vec::new(), read_only: false, also: Vec::new(), hold: None, reads: Vec::new() }
+        Site { task: task.to_string(), dir: dir.to_path_buf(), notes: Vec::new(), read_only: false, also: Vec::new(), hold: None, reads: Vec::new(), base: None }
     }
 }
 
@@ -260,6 +263,7 @@ impl Place for Here {
         if cx.spec.tune.mode == Mode::Write {
             match checkpoint::begin(&self.home, &self.root, cx.task, &self.cfg) {
                 Ok(cp) => {
+                    site.base = cp.base().map(str::to_string);
                     self.open.lock().unwrap_or_else(|e| e.into_inner()).insert(cx.task.to_string(), cp);
                 }
                 Err(why) => {
@@ -290,6 +294,7 @@ impl Place for Here {
             });
             match cp {
                 Ok(cp) => {
+                    site.base = cp.base().map(str::to_string);
                     self.open.lock().unwrap_or_else(|e| e.into_inner()).insert(cx.task.to_string(), cp);
                 }
                 Err(why) => site.notes.push(format!("no checkpoint, so this task cannot be rewound: {why}")),

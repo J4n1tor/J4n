@@ -19,6 +19,7 @@ use j4n_core::timer::Timers;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -60,6 +61,12 @@ pub enum Beat {
     Ask(AskSpec),
     /// Wait for an answer (a steer in the meantime is recorded and the wait goes on).
     Hold,
+    /// A stop (`RunEv::Stop`) with the words said last: it waits for the loop's word (a hold or a release) as long as the run's
+    /// `stop` wait, or this many milliseconds when it is shorter, and the script goes on either way; a word that comes after is refused.
+    /// With 0 it does not wait at all: every word is refused, however soon it comes.
+    Stop(&'static str, u64),
+    /// A stop said by a run that can take no word (its input is gone): every word is refused as gone, not as the deadline.
+    Deaf(&'static str),
     /// Wait for an abort or a kill.
     Forever,
     /// Do nothing for this many milliseconds (orders that arrive are recorded).
@@ -70,6 +77,8 @@ pub enum Beat {
     Put(String, String),
     Remove(String),
     Fail(String),
+    /// The end of the run, with how many items of its own list are left: a doer says that as its list (`RunEv::List`, the one source of the
+    /// count), so more than 0 says the list first unless the last `List` beat said the same.
     End(Option<String>, u32),
     /// The run could not do its job (`RunEv::NotRun`): no evidence either way.
     NotRun(String),
@@ -142,7 +151,7 @@ fn ready() -> Probe {
 impl Scripted {
     /// A live, resumable doer: every start plays the next turn (the last one again, when the turns run out).
     pub fn new(id: &str, turns: Vec<Vec<Beat>>) -> Arc<Scripted> {
-        Arc::new(Scripted { id: id.into(), caps: Caps { live: true, resume: true, ..Caps::default() }, turns, refuse: None, leak: false, panics: false, hostile: false, probe: ready(), record: Arc::default(), routes: Arc::default(), judge: None })
+        Arc::new(Scripted { id: id.into(), caps: Caps { live: true, resume: true, plan: true, ..Caps::default() }, turns, refuse: None, leak: false, panics: false, hostile: false, probe: ready(), record: Arc::default(), routes: Arc::default(), judge: None })
     }
 
     /// A live, resumable doer that plays what `judge` makes of each start, and its turns where that is `None`.
@@ -223,12 +232,21 @@ struct ScriptedRun {
     tx: Sender<RunCtl>,
     record: Arc<Mutex<Record>>,
     hostile: bool,
+    /// Whether a stop waits for its word ([`OPEN`]), or the run can take none ([`GONE`]).
+    stopping: Arc<AtomicU8>,
 }
 
 impl Run for ScriptedRun {
     fn ctl(&mut self, ctl: RunCtl) -> Result<(), Problem> {
         self.record.lock().unwrap().ctls.push(ctl.clone());
         assert!(!self.hostile, "the scripted run was told to panic when told something");
+        if matches!(ctl, RunCtl::Hold(_) | RunCtl::Release) {
+            match self.stopping.load(SeqCst) {
+                OPEN => {}
+                GONE => return Err(Problem::refused("scripted", "the child is gone")),
+                _ => return Err(Problem::refused("scripted", j4n_core::doer::LET_GO)),
+            }
+        }
         self.tx.send(ctl).map_err(|_| Problem::refused("scripted", "the run is over"))
     }
 }
@@ -281,12 +299,14 @@ impl Doer for Scripted {
         drop(routes);
         let (tx, rx) = mpsc::channel();
         let (dir, out) = (cx.site.dir.clone(), cx.out.clone());
+        let (stopping, wait_ms) = (Arc::new(AtomicU8::new(CLOSED)), cx.stop.map(|d| d.as_millis() as u64));
         if self.leak {
             self.record.lock().unwrap().emit = Some(cx.out.clone());
         }
         drop(cx);
-        std::thread::spawn(move || play(beats, rx, out, dir));
-        Ok(Box::new(ScriptedRun { tx, record: self.record.clone(), hostile: self.hostile }))
+        let at_stop = stopping.clone();
+        std::thread::spawn(move || play(beats, rx, out, dir, (at_stop, wait_ms)));
+        Ok(Box::new(ScriptedRun { tx, record: self.record.clone(), hostile: self.hostile, stopping }))
     }
 }
 
@@ -305,8 +325,15 @@ fn wait(rx: &Receiver<RunCtl>, late: &mut VecDeque<RunCtl>, want_answer: bool) -
     }
 }
 
-fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf) {
+/// A stop's state (a word is waited for while it is [`OPEN`]) and the run's `stop` wait (none: the run has no stop to answer).
+type StopWait = (Arc<AtomicU8>, Option<u64>);
+const CLOSED: u8 = 0;
+const OPEN: u8 = 1;
+const GONE: u8 = 2;
+
+fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf, (stopping, stop_wait): StopWait) {
     let mut late = VecDeque::new();
+    let mut listed = None;
     for beat in beats {
         // a stop that has arrived ends the run, whatever is next in the script
         while let Ok(c) = rx.try_recv() {
@@ -323,8 +350,8 @@ fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf) {
             Beat::Open(id, name, target, bytes) => RunEv::Open { id: id.into(), name: name.into(), target: target.into(), bytes },
             Beat::Tokens(n) => RunEv::Tokens(n),
             Beat::Reasoned(t) => RunEv::Message { role: Role::Reasoning, text: t },
-            Beat::Tool(name, detail) => RunEv::Tool { name, detail, end: false },
-            Beat::ToolEnd(name, detail) => RunEv::Tool { name, detail, end: true },
+            Beat::Tool(name, detail) => RunEv::Tool { name, detail, end: false, hash: String::new() },
+            Beat::ToolEnd(name, detail) => RunEv::Tool { name, detail, end: true, hash: String::new() },
             Beat::Shell(cmd, o, exit) => RunEv::Shell { cmd, out: o, exit },
             Beat::Changed(p) => RunEv::Changed(p),
             Beat::Notice(t) => RunEv::Notice(t),
@@ -337,7 +364,10 @@ fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf) {
             Beat::Called(usd, tokens_in, first, last) => RunEv::Metrics(Metrics { usd, tokens_in, tokens_out: 5, first, last, ..Metrics::default() }),
             Beat::Session(id) => RunEv::Session(id),
             Beat::Window(w) => RunEv::Window(w),
-            Beat::List(open, total, active) => RunEv::List { open, total, active: active.into() },
+            Beat::List(open, total, active) => {
+                listed = Some(open);
+                RunEv::List { open, total, active: active.into() }
+            }
             Beat::Limits(l) => RunEv::Limits(l.into_iter().map(|(window, utilization, resets_at)| j4n_core::doer::Limit { window: window.into(), utilization, resets_at, status: "allowed".into() }).collect()),
             Beat::Shut(window, resets_at) => RunEv::Limits(vec![j4n_core::doer::Limit { window: window.into(), utilization: 1.0, resets_at, status: "rejected".into() }]),
             Beat::Ask(spec) => RunEv::Ask(spec),
@@ -350,6 +380,32 @@ fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf) {
             Beat::Forever => {
                 wait(&rx, &mut late, false);
                 return;
+            }
+            Beat::Stop(last, ms) => {
+                let Some(wait_ms) = stop_wait else { continue };
+                stopping.store(if ms > 0 { OPEN } else { CLOSED }, SeqCst);
+                if !out.send(RunEv::Stop { last: last.into() }) {
+                    return;
+                }
+                let end = std::time::Instant::now() + Duration::from_millis(ms.min(wait_ms));
+                loop {
+                    let left = end.saturating_duration_since(std::time::Instant::now());
+                    match rx.recv_timeout(left) {
+                        Ok(RunCtl::Abort | RunCtl::Kill) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Ok(RunCtl::Hold(_) | RunCtl::Release) | Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Ok(c @ RunCtl::Answer { .. }) => late.push_back(c),
+                        Ok(_) => {}
+                    }
+                }
+                stopping.store(CLOSED, SeqCst);
+                continue;
+            }
+            Beat::Deaf(last) => {
+                if stop_wait.is_none() {
+                    continue;
+                }
+                stopping.store(GONE, SeqCst);
+                RunEv::Stop { last: last.into() }
             }
             Beat::Pause(ms) => {
                 let end = std::time::Instant::now() + Duration::from_millis(ms);
@@ -377,7 +433,12 @@ fn play(beats: Vec<Beat>, rx: Receiver<RunCtl>, out: Emit, dir: PathBuf) {
             }
             Beat::Fail(t) => RunEv::Error(t),
             Beat::NotRun(t) => RunEv::NotRun(t),
-            Beat::End(answer, todo_left) => RunEv::End { answer, todo_left },
+            Beat::End(answer, left) => {
+                if left > 0 && listed != Some(left) && !out.send(RunEv::List { open: left, total: left, active: String::new() }) {
+                    return;
+                }
+                RunEv::End { answer }
+            }
             Beat::Panic => panic!("the scripted doer was told to panic"),
             Beat::Vanish => return,
         };
@@ -400,7 +461,8 @@ pub struct Rig {
 }
 
 /// The base pack's data that the loop's rules need, exactly as the binary has it.
-const BASE: [(&str, &str); 10] = [
+const BASE: [(&str, &str); 11] = [
+    ("claims/proof.toml", include_str!("../../../../packs/base/claims/proof.toml")),
     ("failures/table.toml", include_str!("../../../../packs/base/failures/table.toml")),
     ("folds/juards.toml", include_str!("../../../../packs/base/folds/juards.toml")),
     ("folds/spend.toml", include_str!("../../../../packs/base/folds/spend.toml")),
@@ -435,6 +497,9 @@ pub fn load_base(cfg: &mut Config, mine: &str) {
     assert!(problems.is_empty(), "{problems:?}");
     let (settings, problems) = Settings::load(&tables);
     assert!(problems.is_empty(), "{problems:?}");
+    let (claims, problems) = j4n_core::claim::Claims::load(&tables);
+    assert!(problems.is_empty(), "{problems:?}");
+    cfg.claims = Arc::new(claims);
     let (counts, problems) = declared(&tables, Scope::Project);
     assert!(problems.is_empty(), "{problems:?}");
     for fold in counts {

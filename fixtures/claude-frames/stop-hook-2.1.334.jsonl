@@ -1,0 +1,15 @@
+# synthetic, in the shape of 2.1.334 (read off a live run: the hook_callback's input and the "Stop hook feedback" user frame): two TaskCreate,
+# then an MCP request J4n never asked for (it must be answered with an error, or the child waits for ever), then the Stop hook with one
+# item done of two. J4n holds the stop; the model finishes the list in the same turn and stops again, and is let go.
+{"type":"system","subtype":"init","cwd":"/work","session_id":"00000000-0000-4000-8000-0000000000d1","model":"claude-haiku-5-5","permissionMode":"default","tools":["TaskCreate","TaskUpdate"]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu1","name":"TaskCreate","input":{"subject":"one","description":"first"}}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu2","name":"TaskCreate","input":{"subject":"two","description":"second"}}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu3","name":"TaskUpdate","input":{"taskId":"1","status":"completed"}}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"did the first"}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"control_request","request_id":"u1","request":{"subtype":"mcp_message","server_name":"x","message":{"jsonrpc":"2.0","id":1,"method":"ping"}}}
+{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"j4n-stop","input":{"session_id":"00000000-0000-4000-8000-0000000000d1","cwd":"/work","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"did the first","background_tasks":[]},"tool_use_id":"tu-h1"}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Stop hook feedback:\n1 item(s) are still open. Carry on and finish them."}]},"parent_tool_use_id":null,"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu4","name":"TaskUpdate","input":{"taskId":"2","status":"completed"}}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"all done"}]},"session_id":"00000000-0000-4000-8000-0000000000d1"}
+{"type":"control_request","request_id":"h2","request":{"subtype":"hook_callback","callback_id":"j4n-stop","input":{"session_id":"00000000-0000-4000-8000-0000000000d1","cwd":"/work","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":true,"last_assistant_message":"all done","background_tasks":[]},"tool_use_id":"tu-h2"}}
+{"type":"result","subtype":"success","is_error":false,"result":"all done","session_id":"00000000-0000-4000-8000-0000000000d1","num_turns":2,"total_cost_usd":0.01,"usage":{"input_tokens":3,"output_tokens":9}}

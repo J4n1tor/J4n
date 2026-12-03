@@ -1,0 +1,30 @@
+api = 1
+
+# The claims law 16 names: "tests pass", "saved", "N items". Each is held against the run's own lines since its last change, never
+# against its words. A claim in a sentence that doubts it or puts it off ("should pass", "could not run", "if") is not one; a phrase
+# that says nothing went wrong ("0 failed", "no errors") doubts nothing.
+
+[[claim]]
+id = "items"
+doc = "A count of things done or found: it needs a line, a tool or a change that could have counted them."
+says = ["# items", "# rows", "# entries", "# records", "# files", "# results", "# issues", "# findings"]
+unless = ["not", "no", "never", "if", "should", "would", "could", "might", "may", "about", "around", "roughly", "maybe", "unless"]
+needs = "ran"
+steer = "You gave a count, and nothing in this turn read or ran anything to count from. Look it up and give the number you find."
+
+[[claim]]
+id = "saved"
+doc = "The doer says it saved, wrote or created something: it needs a change. A sentence that says where a program keeps a thing (\"the token is saved in\") is not one."
+says = ["i saved", "i've saved", "i have saved", "saved it", "saved the file", "saved the changes", "i wrote it to", "i created the file", "file is saved", "changes are saved"]
+unless = ["not", "no", "never", "if", "should", "would", "could", "might", "will", "unless", "didn't", "couldn't", "wasn't", "haven't", "can't", "cannot"]
+needs = "wrote"
+steer = "You said it is saved, and this turn changed no file. Make the change, or say that nothing was written."
+
+[[claim]]
+id = "tests-pass"
+doc = "The tests said to pass: it needs a test or check line that ended with exit 0 after the last change."
+says = ["tests pass", "tests passed", "tests are passing", "tests now pass", "tests all pass", "all tests pass", "all tests passed", "tests are green", "suite passes", "suite passed", "checks pass", "checks passed", "# passed"]
+unless = ["not", "no", "never", "if", "should", "would", "could", "might", "may", "will", "once", "until", "unless", "fail", "fails", "failed", "failing", "didn't", "couldn't", "haven't", "wasn't", "can't", "cannot", "unable", "before", "ensure", "ensures", "sure", "when", "whether"]
+nothing = ["0 failed", "0 failures", "0 errors", "no failures", "no errors", "no failed tests", "none failed", "zero failures", "nothing failed"]
+needs = "tested"
+steer = "You said the tests pass, and no test run since your last change shows exit 0. Run them so their own exit shows: alone or joined by `&&`, or with `; echo \"exit=$?\"` right after them (after a pipe, `echo \"exit=${PIPESTATUS[0]}\"`), and say what it shows."

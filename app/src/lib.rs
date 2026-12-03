@@ -2,8 +2,11 @@
 //! so the parts and models a screen step has not used yet are still part of the crate's surface.
 
 pub mod fonts;
+pub mod icons;
 pub mod model;
 pub mod parts;
+pub mod private;
+pub mod remember;
 pub mod screens;
 pub mod shell;
 pub mod source;

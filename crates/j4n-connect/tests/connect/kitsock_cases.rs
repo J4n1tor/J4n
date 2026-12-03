@@ -108,7 +108,7 @@ impl Doer for Shell {
         std::thread::spawn(move || {
             let said = play(&me);
             out.send(RunEv::Message { role: Role::Assistant, text: said.clone() });
-            out.send(RunEv::End { answer: Some(said), todo_left: 0 });
+            out.send(RunEv::End { answer: Some(said) });
             drop(rx);
         });
         Ok(Box::new(Waiting(tx)))
