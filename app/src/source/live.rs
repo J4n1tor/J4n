@@ -368,12 +368,13 @@ fn said_in(action: &Client) -> String {
 /// Not a chat: where the connection is after a command J4n may have moved it with (`:new`, `:top`).
 const MOVED: &str = "\u{1}moved";
 
-/// Where the connection is after `action`: unknown after a command (a line starting with `:`), since J4n may have moved it
-/// into another chat (`:new` enters the new chat), so the next line enters its own chat first; else where it was. A line
-/// sent after a bare `:new` on the chat that stayed in front was dropped.
+/// Where the connection is after `action`: unknown after a command (a line starting with `:`, or a command Ctrl+K runs), since
+/// J4n may have moved it into another chat (`:new` enters the new chat), so the next line enters its own chat first; else where
+/// it was. A line sent after a bare `:new` on the chat that stayed in front was dropped.
 fn here_after(action: &Client, here: String) -> String {
     match action {
         Client::Say { text, .. } if text.trim_start().starts_with(':') => MOVED.into(),
+        Client::Run { .. } => MOVED.into(),
         _ => here,
     }
 }
@@ -410,7 +411,7 @@ fn open_sender(tx: &UnboundedSender<Incoming>) -> Result<Sender, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter_for, here_after, log_from};
+    use super::{MOVED, enter_for, here_after, log_from};
     use j4n_wire::Client;
 
     fn say(thread: &str) -> Client {
@@ -441,6 +442,8 @@ mod tests {
             Some(Client::Enter { chat, .. }) => assert_eq!(chat, ""),
             other => panic!("an enter first, got {other:?}"),
         }
+        let run = Client::Run { id: serde_json::json!(2), command: "new".into(), args: Vec::new() };
+        assert_eq!(here_after(&run, "main".into()), MOVED, "`:new` from Ctrl+K moves it too");
         assert_eq!(here_after(&say("main"), "main".into()), "main", "a plain line leaves it where it was");
     }
 

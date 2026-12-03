@@ -320,12 +320,19 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
             "step" | "message" | "note" => {
                 let text = Keyed::first_cell(row);
                 let plain = row.cells.first().is_some_and(|c| c.icon.is_empty());
+                // the read of a line under `orchestrate` is one row marked `decide`: `read`, who read it, what it found, the time, the cost
+                let read = row.cells.first().is_some_and(|c| c.icon == "decide");
                 let words = plain && kind(row) == "step";
                 if words && matches!(row.by, By::Doer | By::Model) && !text.is_empty() {
                     turn.blocks.push(Block::Text { text: text.to_string() });
-                } else if plain && kind(row) == "note" && row.by == By::Core && !text.is_empty() {
+                } else if (plain || read) && kind(row) == "note" && row.by == By::Core && !text.is_empty() {
                     // what J4n says to the operator is read, not folded; its marks (a binding, a notice) carry an icon and fold
-                    turn.blocks.push(Block::Note { text: text.to_string() });
+                    let text = if read {
+                        row.cells.iter().map(|c| c.text.trim().trim_start_matches('·').trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")
+                    } else {
+                        text.to_string()
+                    };
+                    turn.blocks.push(Block::Note { text });
                 } else {
                     steps[at] += 1;
                     if !text.is_empty() {
@@ -415,6 +422,16 @@ mod tests {
         let r = &read[0];
         assert!(matches!(&r.blocks[..], [Block::Note { text }, Block::Text { .. }] if text.starts_with("read as one")), "{:?}", r.blocks);
         assert_eq!((r.by.agent.as_str(), r.chips.clone()), ("claude", vec!["▸ 1 step".to_string()]));
+        // under `orchestrate` the read is one `decide` row of cells (dry take 26): its words are said, not folded
+        let grouped = fold(&[
+            row(serde_json::json!({"key": "u", "cells": [{"text": "what does the README say?"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "r", "cells": [{"text": "read", "icon": "decide"}, {"text": "· claude"}, {"text": "answer"}, {"text": "5.8s"}, {"text": "$0.0042"}], "parent": "u", "by": "core", "data": {"kind": "note"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "u", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": "done"}})),
+            row(serde_json::json!({"key": "w", "cells": [{"text": "It says hello."}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+        ]);
+        let g = &grouped[0];
+        assert!(matches!(&g.blocks[..], [Block::Note { text }, Block::Text { .. }] if text == "read · claude · answer · 5.8s · $0.0042"), "{:?}", g.blocks);
+        assert!(g.chips.is_empty(), "{:?}", g.chips);
     }
 
     /// A lane's words come as puts of the same row as it grows: the turn is marked as changing when its words change, and
