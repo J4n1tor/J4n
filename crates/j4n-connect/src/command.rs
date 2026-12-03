@@ -155,6 +155,10 @@ impl Tools for Union {
         self.owner(&call.name)?.untrusted(call)
     }
 
+    fn row(&self, call: &Call, out: &ToolOut) -> Option<serde_json::Value> {
+        self.owner(&call.name)?.row(call, out)
+    }
+
     fn specs(&self) -> Vec<Tool> {
         self.0.iter().flat_map(|t| t.specs()).collect()
     }

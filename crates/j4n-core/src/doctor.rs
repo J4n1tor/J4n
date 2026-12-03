@@ -277,11 +277,12 @@ const BASIC_OFF: [(&str, &str); 13] = [
 
 /// What is off when the operator has said nothing, and why: `(what, the reason it is off, how to
 /// turn it on)`. A test keeps this list the same as the packs that are not in `ON` and the settings whose default is off.
-const OFF: [(&str, &str, &str); 31] = [
+const OFF: [(&str, &str, &str); 32] = [
     ("pack qc", "marks on code, `qc.on`; not measured yet", "Settings › Packs › qc: ⏎"),
     ("pack shape", "notes under your line, `shape.on`; it has not been shown that they help", "Settings › Packs › shape: ⏎"),
     ("pack bench", "runs cases that spend money; yours to start", "Settings › Packs › bench: ⏎"),
     ("pack terminal", "gives a model your tmux panes; a pack to choose", "Settings › Packs › terminal: ⏎"),
+    ("pack drive", "a terminal driven from code, move by move; experimental, yours to turn on", "Settings › Packs › drive: ⏎"),
     ("pack test", "empty: the scripted test doer is in base (never for work)", "Settings › Packs › test: ⏎"),
     ("packs.full", "J4n basic is the default; J4n full loads every pack built in, to try the whole of J4n", "Settings › All › packs.full"),
     ("connect.auto", "/connect takes the best guess instead of asking what a program is; off until the lab shows the guess is right", "Settings › All › connect.auto"),

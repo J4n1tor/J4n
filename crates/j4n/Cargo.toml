@@ -27,6 +27,7 @@ j4n-ledger.workspace = true
 j4n-parts.workspace = true
 j4n-tui.workspace = true
 j4n-lab.workspace = true
+j4n-drive.workspace = true
 
 [dev-dependencies]
 toml.workspace = true

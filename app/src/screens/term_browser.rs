@@ -12,7 +12,7 @@ mod ansi;
 
 use super::{Registry, Slot};
 use crate::model::approval::CardKind;
-use crate::model::term_browser::{BrowserModel, TermBlock};
+use crate::model::term_browser::{BrowserModel, TermBlock, TermScreen};
 use crate::model::{Note, Store};
 use crate::parts::{Dot, Grp, GrpItem, GrpTone, MONO_FONT, Press, age, agent_dot, caps, empty_state, kc, model_label, place, r, sp, status_dot, ty, with_key};
 use crate::shell::keys::{BackToInput, OpenPalette, PopOut};
@@ -187,6 +187,16 @@ impl TermView {
             cx.notify();
             return;
         }
+        // a session J4n holds: every key goes to its program, and the operator takes the keys from code at the first one
+        if let Some(sc) = &self.store.read(cx).term.screen {
+            if let Some((keys, text)) = term_key(k)
+                && !sc.exited
+            {
+                let (task, session) = (sc.task.clone(), sc.session.clone());
+                cx.global::<Outbox>().send(j4n_wire::Client::TermInput { id: crate::source::next_id(), task, session, keys, text });
+            }
+            return;
+        }
         if self.store.read(cx).term.keys.is_some() {
             return;
         }
@@ -245,6 +255,9 @@ impl Render for TermView {
             .p(px(sp::S10))
             .overflow_y_scroll()
             .text_size(px(ty::ROW));
+        if let Some(sc) = &term.screen {
+            return body.gap(px(0.0)).font_family(MONO_FONT).line_height(px(GRID_ROW)).children((0..sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)));
+        }
         if term.blocks.is_empty() && term.place.label.is_empty() {
             return body.p_0().child(empty_state(&t, "No terminal open.", Some("J4n opens one when a task runs a program.")));
         }
@@ -368,6 +381,112 @@ fn grid_line(t: &Tokens, raw: &str) -> AnyElement {
     div().child(StyledText::new(line.text).with_highlights(runs)).into_any_element()
 }
 
+/// A key of the terminal as `term.input` takes it: key names (`term_send`'s), or the text a plain key types.
+fn term_key(k: &gpui::Keystroke) -> Option<(Vec<String>, String)> {
+    let m = &k.modifiers;
+    let named = match k.key.as_str() {
+        "enter" => Some("Enter"),
+        "escape" => Some("Esc"),
+        "tab" => Some("Tab"),
+        "backspace" => Some("Backspace"),
+        "up" => Some("Up"),
+        "down" => Some("Down"),
+        "left" => Some("Left"),
+        "right" => Some("Right"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" => Some("PgUp"),
+        "pagedown" => Some("PgDn"),
+        "delete" => Some("Delete"),
+        "f1" => Some("F1"),
+        "f2" => Some("F2"),
+        "f3" => Some("F3"),
+        "f4" => Some("F4"),
+        _ => None,
+    };
+    if let Some(n) = named {
+        return Some((vec![n.to_string()], String::new()));
+    }
+    if m.control && !m.alt && k.key.chars().count() == 1 && k.key.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Some((vec![format!("C-{}", k.key.to_ascii_lowercase())], String::new()));
+    }
+    match &k.key_char {
+        Some(ch) if !(m.control || m.alt || m.platform) && !ch.chars().any(char::is_control) => Some((Vec::new(), ch.clone())),
+        _ if k.key == "space" && !(m.control || m.alt || m.platform) => Some((Vec::new(), " ".into())),
+        _ => None,
+    }
+}
+
+/// Byte offset of character `n` of `s` (its length past the end).
+fn byte_at(s: &str, n: usize) -> usize {
+    s.char_indices().nth(n).map_or(s.len(), |(b, _)| b)
+}
+
+/// Row `n` of a session's screen in the grid font: its runs from the palette's ANSI 16 (inverse swaps the two), and the cursor's
+/// cell while the program runs.
+fn screen_line(t: &Tokens, sc: &TermScreen, n: usize, focused: bool) -> AnyElement {
+    let mut text = sc.rows[n].clone();
+    let cursor_here = !sc.exited && sc.cursor_on && sc.cursor.0 == n;
+    if cursor_here {
+        // the cursor may sit past the row's text: pad to it, so it has a cell to mark
+        let len = text.chars().count();
+        if len <= sc.cursor.1 {
+            text.push_str(&" ".repeat(sc.cursor.1 + 1 - len));
+        }
+    }
+    if text.is_empty() {
+        return div().h(px(GRID_ROW)).into_any_element();
+    }
+    let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = sc.runs.get(n).into_iter().flatten().filter(|r| r.to > r.from).map(|r| {
+        let (mut fg, mut bg) = (r.fg.map(|c| t.ansi(c)), r.bg.map(|c| t.ansi(c)));
+        if r.inv {
+            (fg, bg) = (Some(bg.unwrap_or(t.ground)), Some(fg.unwrap_or(t.text)));
+        }
+        let style = HighlightStyle {
+            color: fg,
+            background_color: bg,
+            fade_out: r.dim.then_some(0.4),
+            font_weight: r.bold.then_some(FontWeight::BOLD),
+            underline: r.ul.then(|| gpui::UnderlineStyle { thickness: px(1.0), color: fg, wavy: false }),
+            ..HighlightStyle::default()
+        };
+        (byte_at(&text, r.from)..byte_at(&text, r.to), style)
+    }).collect();
+    if cursor_here {
+        let at = byte_at(&text, sc.cursor.1)..byte_at(&text, sc.cursor.1 + 1);
+        runs.retain(|(r, _)| r.end <= at.start || r.start >= at.end);
+        let colour = if focused { t.accent } else { t.text_faint };
+        runs.push((at, HighlightStyle { background_color: Some(colour), color: Some(t.ground), ..HighlightStyle::default() }));
+        runs.sort_by_key(|(r, _)| r.start);
+    }
+    div().h(px(GRID_ROW)).whitespace_nowrap().child(StyledText::new(text).with_highlights(runs)).into_any_element()
+}
+
+/// The move strip: who drives a session, its last move (`→ Right · jev 0.90 · 640ms`) and the moves so far by who chose them.
+fn move_strip(t: &Tokens, sc: &TermScreen) -> AnyElement {
+    let mut row = div().flex().flex_none().items_center().gap(px(sp::S6)).text_color(t.text_muted).child(div().text_color(t.text).child(SharedString::from(sc.session.clone())));
+    let driver = match sc.driver.as_str() {
+        _ if sc.exited => "ended".to_string(),
+        "" => "no move yet".to_string(),
+        "you" => "you have the keys".to_string(),
+        by => format!("{by} moves"),
+    };
+    row = row.child(div().child(SharedString::from(driver)));
+    if let Some(m) = &sc.last_move {
+        // the last move, when it was one that was chosen (the operator's typing is counted, not shown as a move)
+        let mut last = if m.key.is_empty() { String::new() } else { format!("· → {} · {}", m.key, m.by) };
+        if let Some(p) = m.p.filter(|_| !last.is_empty()) {
+            last.push_str(&format!(" {p:.2}"));
+        }
+        if m.ms > 0 && !last.is_empty() {
+            last.push_str(&format!(" · {}", span(m.ms)));
+        }
+        let counts = m.counts.iter().map(|(by, n)| format!("{by} {n}")).collect::<Vec<_>>().join(" · ");
+        row = row.when(!last.is_empty(), |r| r.child(div().font_family(MONO_FONT).child(SharedString::from(last)))).child(div().text_color(t.text_faint).child(SharedString::from(counts)));
+    }
+    row.into_any_element()
+}
+
 /// The prompt where the next line goes; its cursor is `accent` while the operator has the keys, and hollow while the terminal
 /// is not focused.
 fn prompt(t: &Tokens, line: &str, yours: bool, focused: bool) -> AnyElement {
@@ -398,6 +517,9 @@ fn term_head(store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let t = &theme.t;
     let term = &s.term;
     let row = div().flex().items_center().gap(px(sp::S6)).w_full().min_w(px(0.0)).text_size(px(ty::ROW)).whitespace_nowrap();
+    if let Some(sc) = &term.screen {
+        return row.child(move_strip(t, sc)).into_any_element();
+    }
     if term.blocks.is_empty() && term.place.label.is_empty() {
         return row.into_any_element();
     }

@@ -1,0 +1,71 @@
+# B5, dry: the read row of a line under `lanes = orchestrate`, with Main on claude haiku and no Decider in the demo home (the
+# cheap tier reads), and the `tasks` topic's switch row as the app draws it. Never posted.
+demo = "b5-read"
+folder = "dry"
+dry = true
+version = 1
+doer = "claude"
+model = "haiku"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["chats", "tasks", "busy"]
+fail_on = 'task\.stopped'
+# a needs card is left open for the operator, never pressed (with Jev as the Decider, the need left is the quick look and Main's model)
+tolerate = 'needs'
+
+[settings]
+"chats.on" = true
+"lanes" = "orchestrate"
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.5
+
+[[step]]
+shot = "01-first"
+
+[[step]]
+type = "what does README.md say? one line"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "02-reading"
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "Main's turn ends"
+within = 150
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "03-answered"
+
+[[step]]
+key = "alt+2"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "04-tasks"
+
+[[step]]
+key = "alt+1"

@@ -1,0 +1,283 @@
+# B5, dry, on the test doer (no model): Settings' find with X2's words and Enter stepping a choice; `:undo` from the message
+# box and from Ctrl+K; `:lanes` and `:lanes orchestrate` from both; the switch's row on the Tasks page; Ctrl+\ on two chats.
+# Never posted.
+demo = "b5-settings"
+folder = "dry"
+dry = true
+version = 2
+doer = "test"
+doers = ["test"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["chats", "tasks", "busy"]
+# a needs card that rises once orchestrate is on is left open for the operator, never pressed
+tolerate = 'needs'
+
+[settings]
+"chats.on" = true
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+card = '^chats\.on needs a Decider'
+press = "3"
+within = 10
+optional = true
+
+[[step]]
+hold = 1.0
+
+[[step]]
+key = "alt+3"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "01-settings"
+
+[[step]]
+key = "slash"
+
+[[step]]
+type = "app.palette"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "02-find-palette"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "03-palette-stepped"
+
+[[step]]
+key = "ctrl+u"
+
+[[step]]
+type = "how much j4n"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "04-find-lanes"
+
+# dry take 14: `how much j4n` finds no row (0 of 153), so Enter has nothing to step; the word `lanes` is looked at instead
+[[step]]
+key = "ctrl+u"
+
+[[step]]
+type = "lanes"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "05-find-lanes-word"
+
+[[step]]
+key = "ctrl+u"
+
+[[step]]
+type = "orchestrate.chat_top"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "06-find-chat-top"
+
+[[step]]
+key = "ctrl+u"
+
+[[step]]
+type = "orchestrate.ask"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "07-find-ask"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'orchestrate\\.ask'" }
+name = "orchestrate.ask stepped by Enter"
+within = 10
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "08-ask-stepped"
+
+[[step]]
+key = "alt+1"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+type = ":undo"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "09-undo-box"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":undo"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+shot = "10-k-undo-typed"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "11-k-undo"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+type = ":lanes"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "12-lanes-box"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":lanes"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "13-lanes-k"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+type = ":lanes orchestrate"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'lanes'" }
+name = "lanes set to orchestrate from the message box"
+within = 10
+
+[[step]]
+hold = 3.0
+
+[[step]]
+shot = "14-lanes-orchestrate"
+
+[[step]]
+key = "alt+2"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "15-tasks"
+
+[[step]]
+key = "alt+1"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":undo"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "16-k-undo-lanes"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+type = ":new say two"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "17-split"

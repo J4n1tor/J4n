@@ -1,0 +1,319 @@
+# X3: the tour. The desktop app in under a minute: the rail and Alt+1..4, the chats list, two chats side by side, a long chat
+# scrolled by keys, the panels shown and hidden, Tasks, the Log, Settings, Connect and Packs. No model runs on camera: the
+# project is a copy of X1's last ok take (its turn, card and Log rows are real), and two chats are made in it before the
+# recording, on claude haiku (the serve's pin), the second one long enough to scroll.
+demo = "x3-tour"
+version = 3
+doer = "claude"
+model = "haiku"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["chats", "tasks"]
+fail_on = 'task\.stopped'
+
+[settings]
+"chats.on" = true
+
+[project]
+name = "todo"
+copy = "x1-gate-5"  # the folder of the kept take under the demo home's `takes/`, copied whole for each take
+
+# ---- before the recording: two chats from main, then three more lines typed in the second (lines said by the take
+# script, not shown)
+
+[[prep]]
+hold = 2.0
+
+[[prep]]
+type = ":new what does todo.py do?"
+
+[[prep]]
+key = "Return"
+
+[[prep]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "c1 answered"
+within = 120
+
+[[prep]]
+hold = 1.0
+
+[[prep]]
+type = ":new list the tests in test_todo.py"
+
+[[prep]]
+key = "Return"
+
+[[prep]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "c2 answered"
+within = 120
+
+[[prep]]
+hold = 1.0
+
+# the chats' tabs: main first, then the chat touched last (c2)
+[[prep]]
+key = "ctrl+2"
+
+[[prep]]
+hold = 1.5
+
+[[prep]]
+type = "which test checks --version, and how?"
+
+[[prep]]
+key = "Return"
+
+[[prep]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "c2 answered, line 2"
+within = 120
+
+[[prep]]
+hold = 1.0
+
+[[prep]]
+type = "how do the tests keep todo.json out of the project folder?"
+
+[[prep]]
+key = "Return"
+
+[[prep]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "c2 answered, line 3"
+within = 120
+
+[[prep]]
+hold = 1.0
+
+[[prep]]
+type = "name three more tests worth writing, one short paragraph each"
+
+[[prep]]
+key = "Return"
+
+[[prep]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "c2 answered, line 4"
+within = 120
+
+[[prep]]
+hold = 1.0
+
+[[prep]]
+key = "ctrl+1"
+
+[[prep]]
+hold = 2.0
+
+# ---- on camera: main and c1 side by side, as the app opens a window of more than one chat
+
+[[step]]
+hold = 2.5
+
+[[step]]
+key = "alt+1"
+clock = true
+
+[[step]]
+hold = 2.0
+
+# the chats, typed once
+[[step]]
+type = ":chats"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.5
+
+[[step]]
+key = "Escape"
+
+[[step]]
+hold = 1.5
+
+# the long chat in front, scrolled by keys
+[[step]]
+key = "ctrl+2"
+
+[[step]]
+hold = 2.5
+
+[[step]]
+key = "Page_Up"
+
+[[step]]
+hold = 1.3
+
+[[step]]
+key = "Page_Up"
+
+[[step]]
+hold = 1.3
+
+[[step]]
+key = "Home"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "End"
+
+[[step]]
+hold = 1.5
+
+# the split off, then on again
+[[step]]
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.5
+
+# the panels: Tasks docked right, Waiting on you beside it, each hidden again
+[[step]]
+key = "ctrl+j"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+shift+a"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+shift+a"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+j"
+
+[[step]]
+hold = 0.8
+
+# a panel's key on a panel shown without the keys gives it the keys; once more, it hides it
+[[step]]
+key = "ctrl+j"
+
+[[step]]
+hold = 2.0
+
+# the Tasks page: a task, and Enter opens its chat
+[[step]]
+key = "alt+2"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "Down"
+
+[[step]]
+hold = 0.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.5
+
+# the Log and its find: the Gate's verdicts of X1's turn
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Log"
+
+[[step]]
+hold = 0.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "slash"
+
+[[step]]
+type = "verdict"
+
+[[step]]
+hold = 3.0
+
+# Settings, scrolled by keys
+[[step]]
+key = "alt+3"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "Page_Down"
+
+[[step]]
+hold = 1.3
+
+[[step]]
+key = "Page_Down"
+
+[[step]]
+hold = 1.5
+
+# Connect: the agents and the Deciders
+[[step]]
+key = "alt+4"
+
+[[step]]
+hold = 3.0
+
+# Packs, from Ctrl+K
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Packs"
+
+[[step]]
+hold = 1.2
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 3.5
+
+[[step]]
+key = "alt+1"
+
+[[step]]
+hold = 2.0
+

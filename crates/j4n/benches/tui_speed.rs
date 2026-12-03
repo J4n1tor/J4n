@@ -476,7 +476,7 @@ impl Attached {
     /// Attached, once the chat's snapshot has come: the snapshot is the client's start, not the round's.
     fn on(world: &j4n::wire::World, project: &Path, home: &Path) -> Attached {
         use j4n_wire::{Client, Server, Topic};
-        let served = j4n::sock::serve(&world.front, home, project).expect("the data socket is served");
+        let served = j4n::sock::serve(&world.front, home, project, None).expect("the data socket is served");
         let key = std::fs::read_to_string(&j4n::sock::files(home, project)[1]).expect("the socket's key");
         let (mut link, _) = j4n_wire::Link::connect(served.sock(), key.trim(), "bench 0.0.0").expect("the hello is answered");
         // one long bound, never a short one: a read cut off by a timeout loses the part of the line it had read

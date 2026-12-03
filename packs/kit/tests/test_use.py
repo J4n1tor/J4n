@@ -57,7 +57,8 @@ class Use(unittest.TestCase):
         self.assertEqual(j4n._take_used(), {"chunks": 1, "table": 1})
 
     def test_the_parts_are_the_library_less_its_errors_and_its_host_line(self):
-        self.assertEqual(set(j4n._PARTS), set(j4n._ALL) - {"host", "HostError", "Refused"})
+        # less the types a call returns, and the terminal of the pack drive, whose sends are counted on their own rows
+        self.assertEqual(set(j4n._PARTS), set(j4n._ALL) - {"host", "HostError", "Refused", "Pick", "Screen", "Session", "term"})
         for n in j4n._PARTS:
             self.assertTrue(callable(getattr(j4n, n)), n)
 

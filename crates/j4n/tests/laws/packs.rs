@@ -20,7 +20,7 @@ const LINKS: [&str; 2] = ["extends", "needs"];
 // `offload`: the chores a line may be, the switch and its cap, and the rows a lint or build chore names are data
 // `crew`: the kind `seat`, the six seats and the switch `crew.on`, all data
 // `reflexes`: the shipped reflexes, their cases, `:reflex` and `:reflexes`, the page and the settings, all data; the switch is `reflexes.on`, off
-const BUILTIN: [&str; 24] = ["base", "agent", "code", "connect", "jev", "grow", "terminal", "accounts", "bench", "shape", "qc", "contribute", "inbox", "ledger", "parts", "habits", "lanes", "crew", "guard", "kit", "offload", "skills", "reflexes", "test"];
+const BUILTIN: [&str; 25] = ["base", "agent", "code", "connect", "jev", "grow", "terminal", "drive", "accounts", "bench", "shape", "qc", "contribute", "inbox", "ledger", "parts", "habits", "lanes", "crew", "guard", "kit", "offload", "skills", "reflexes", "test"];
 const STABILITIES: [&str; 3] = ["experimental", "beta", "stable"];
 const STABLE_REFUSED: &str = concat!(
     "`stability = \"stable\"` is refused — `stable` comes only from a confirmed list, ",

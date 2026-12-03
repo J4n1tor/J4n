@@ -1,0 +1,86 @@
+# B5, dry: one `@pi <model>` turn through the app, in the box, on pi's own sign-in (a copy of its auth file alone in the
+# demo home for the take, removed at the end) and a cheap OpenRouter model at thinking `low` (the demo home's pi settings). A
+# pure answer: pi asks nobody before it acts. Never posted.
+demo = "b5-pi"
+folder = "dry"
+dry = true
+version = 3
+doer = "claude"
+model = "haiku"
+doers = ["claude", "pi"]
+pi_login = true
+# pi's own default for the take (its demo-home settings), with the provider: see the line below
+pi_model = "deepseek/deepseek-v4.1-flash-1017"
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["usage", "busy"]
+fail_on = 'task\.stopped'
+
+[settings]
+"chats.on" = false
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+# version 3: the line names pi's model again (dry take 18 failed on it: the id without its provider, and the naming words on pi's
+# command line); pi is signed in now, so its list holds the id under one provider
+type = "@pi deepseek/deepseek-v4.1-flash-1017, answer in one word: what is two plus two?"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+log = 'thread\.bound'
+where = { doer = "pi", model = 'deepseek-v4\.1-flash-1017$' }
+name = "the thread bound to pi and the model named"
+within = 20
+
+[[step]]
+log = 'task\.started'
+where = { doer = "pi" }
+name = "pi's turn starts"
+within = 30
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "pi's turn ends"
+within = 150
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "01-pi-turn"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Usage"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 3.0
+
+[[step]]
+shot = "02-usage"
+
+[[step]]
+key = "Escape"

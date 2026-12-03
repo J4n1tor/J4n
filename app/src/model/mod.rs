@@ -66,6 +66,7 @@ impl Store {
             }
             Server::Value { topic: Topic::Usage, value, .. } => settings::from_usage_value(self, &value),
             Server::Value { topic: Topic::Busy, value, .. } => shell::from_busy_value(self, &value),
+            Server::Value { topic: Topic::Term, value, .. } => term_browser::from_term_value(&mut self.term, &value),
             Server::Value { .. } | Server::Same { .. } => {}
             Server::Asks { open, .. } => {
                 approval::from_asks(self, &open);

@@ -8,11 +8,11 @@ use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const CLIENT_KINDS: [&str; 13] =
-    ["hello", "watch", "unwatch", "window", "say", "answer", "control", "set", "run", "enter", "leave", "bye", "other"];
+const CLIENT_KINDS: [&str; 15] =
+    ["hello", "watch", "unwatch", "window", "say", "answer", "control", "set", "run", "enter", "leave", "term.input", "term.resize", "bye", "other"];
 const SERVER_KINDS: [&str; 10] = ["hello", "rows", "value", "same", "events", "asks", "ack", "error", "note", "other"];
-const TOPICS: [Topic; 9] =
-    [Topic::Chat, Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log, Topic::Bind];
+const TOPICS: [Topic; 10] =
+    [Topic::Chat, Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log, Topic::Bind, Topic::Term];
 const CODES: [Code; 10] = [
     Code::BadJson,
     Code::TooLong,
@@ -40,6 +40,8 @@ fn client_kind(c: &Client) -> &'static str {
         Client::Run { .. } => "run",
         Client::Enter { .. } => "enter",
         Client::Leave { .. } => "leave",
+        Client::TermInput { .. } => "term.input",
+        Client::TermResize { .. } => "term.resize",
         Client::Bye => "bye",
         Client::Other => "other",
     }
@@ -80,7 +82,7 @@ fn said_kind(s: &Said) -> &'static str {
 /// A new topic or code does not build until it is named here and in `TOPICS` or `CODES`, and so given a golden line.
 fn listed(topic: Topic, code: Code) -> bool {
     let topic = match topic {
-        Topic::Chat | Topic::Chats | Topic::Asks | Topic::Tasks | Topic::Usage | Topic::Settings | Topic::Busy | Topic::Log | Topic::Bind => {
+        Topic::Chat | Topic::Chats | Topic::Asks | Topic::Tasks | Topic::Usage | Topic::Settings | Topic::Busy | Topic::Log | Topic::Bind | Topic::Term => {
             TOPICS.contains(&topic)
         }
         Topic::Other => true,
@@ -169,6 +171,9 @@ fn every_client() -> Vec<Client> {
         Client::Run { id: json!(25), command: "switch".into(), args: vec!["c3".into()] },
         Client::Enter { id: json!(26), chat: "c3".into() },
         Client::Leave { id: json!(27) },
+        Client::TermInput { id: json!(28), task: "t4".into(), session: "grid".into(), keys: vec!["Right".into(), "C-c".into()], text: String::new() },
+        Client::TermInput { id: json!(29), task: "t4".into(), session: "grid".into(), keys: vec![], text: "go".into() },
+        Client::TermResize { id: json!(30), task: "t4".into(), session: "grid".into(), cols: 100, rows: 30 },
         Client::Bye,
     ]);
     lines
@@ -253,6 +258,13 @@ fn every_server() -> Vec<Server> {
             topic: Topic::Busy,
             seq: 4128,
             value: json!({"taking": {"line": "make the build pass", "since_ms": 1_700_000_000_000_u64}, "work": [{"task": "t4", "label": "starting", "since_ms": 1_700_000_000_100_u64}], "asks": 1}),
+        },
+        Server::Value {
+            topic: Topic::Term,
+            seq: 4131,
+            value: json!({"task": "t4", "session": "grid", "argv": ["python3", "grid.py"], "size": [30, 3], "cursor": [0, 6], "alt": true, "exited": false, "driver": "jev",
+                "rows": ["..@..G", "keys: Right Left", ""], "runs": [[{"from": 2, "to": 3, "fg": 11, "bold": true}, {"from": 5, "to": 6, "fg": 2}], [], []],
+                "last_move": {"key": "Right", "by": "jev", "p": 0.9, "ms": 640, "counts": {"jev": 2, "late": 1}}}),
         },
         Server::Same { topic: Topic::Log, seq: 4127 },
         Server::Events {

@@ -5,7 +5,7 @@
 //!   cell and kept in a [`Pool`] by the task's id, so a later cell, and a later turn of the same task, finds its variables. It is
 //!   started behind the place's walls like every program (`wrap`), with the network cut where the wall can (`Launch::no_net`) and
 //!   an environment of its own (`env -i`): no key of J4n's is in it.
-//! - **Every cell is one Gate call.** The cell is put to the Gate as the line `python3 -c '<cell>'`, so the rows that read a shell
+//! - **Every cell is one Gate call.** The cell is put to the Gate as the line `python3 -I -c '<cell>'`, so the rows that read a shell
 //!   line read it: a cell that `pyread` reads (a known reader, nothing that writes, runs, opens or fetches) is `read`, any other
 //!   is `exec`; a read-only task passes the first and is blocked or asked about the second.
 //! - **A cell is capped and timed** (4,000 characters of output and of value, 60 s unless the call says up to 600). One that runs
@@ -95,12 +95,18 @@ struct Hosting<'a> {
     from: Option<String>,
     changed: Vec<String>,
     tainted: bool,
+    /// Set when the client that asked for the cell went away (`j4n py` killed): the cell gets no further call, so its loop ends.
+    gone: Option<Arc<AtomicBool>>,
 }
 
 impl Hosting<'_> {
     /// One call. The bridge's run here, behind the cell's walls, and start no call once the cell's time is over; any other is served on a
     /// thread of its own so that the cell's time covers it: past `until` the kernel goes (the call ends by itself and its answer is dropped).
     fn serve(&mut self, name: &str, payload: &Json, until: Instant) -> Result<Json, Fail> {
+        if self.gone.as_ref().is_some_and(|g| g.load(Ordering::SeqCst)) {
+            self.rows.push(json!({ "call": clip(name, 40), "ok": false, "error": "the client that ran the cell went away" }));
+            return Err(Fail::Gone("the client that ran the cell went away, so it got no further call".into()));
+        }
         let Some(host) = self.host.clone() else {
             self.rows.push(json!({ "call": clip(name, 40), "ok": false, "error": "this kernel has no host calls" }));
             return Ok(json!({ "ok": false, "error": "this kernel has no host calls: they are not set up here" }));
@@ -117,8 +123,8 @@ impl Hosting<'_> {
             return Ok(reply);
         }
         let (tx, rx) = mpsc::channel();
-        let (n, p) = (name.to_string(), payload.clone());
-        std::thread::spawn(move || drop(tx.send(host.serve(&n, &p))));
+        let (n, p, task) = (name.to_string(), payload.clone(), self.site.task.clone());
+        std::thread::spawn(move || drop(tx.send(host.serve_for(&task, &n, &p))));
         match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok((reply, row)) => {
                 self.keep(vec![row]);
@@ -307,9 +313,9 @@ fn calls_line(rows: &[Json]) -> String {
 /// The risk of a cell that writes by a relative path after an earlier cell's `chdir`: that of a write outside the project (`outside-asks`).
 const MOVED_RISK: u8 = 55;
 
-/// The cell as the shell line the Gate reads.
+/// The cell as the shell line the Gate reads: isolated, as the kernel runs (`python3 -I`), so no file of the project shadows an import.
 fn line(code: &str) -> String {
-    format!("python3 -c '{}'", code.replace('\'', "'\\''"))
+    format!("python3 -I -c '{}'", code.replace('\'', "'\\''"))
 }
 
 /// The tool `py`.
@@ -457,7 +463,12 @@ impl PyTools {
         Ok(asking)
     }
 
-    fn cell(&self, call: &Call, site: &Site, wrap: &(dyn Fn(Launch) -> Launch + Send + Sync)) -> ToolOut {
+    /// A cell run for a client that may go away: once `gone` is set, the cell's next host or bridge call ends it (the kernel restarts).
+    pub fn run_held(&self, call: &Call, site: &Site, wrap: &(dyn Fn(Launch) -> Launch + Send + Sync), gone: Arc<AtomicBool>) -> ToolOut {
+        self.cell(call, site, wrap, Some(gone))
+    }
+
+    fn cell(&self, call: &Call, site: &Site, wrap: &(dyn Fn(Launch) -> Launch + Send + Sync), gone: Option<Arc<AtomicBool>>) -> ToolOut {
         let code = call.args.get("code").and_then(Json::as_str).unwrap_or_default();
         let secs = call.args.get("timeout").and_then(Json::as_u64).unwrap_or(SECS).clamp(1, SECS_MAX);
         let task = site.task.as_str();
@@ -487,7 +498,7 @@ impl PyTools {
         let mut notes: Vec<String> = notice.into_iter().collect();
         let read_only = lock(&self.ro).get(task).copied().unwrap_or(if site.read_only { ReadOnly::Explicit } else { ReadOnly::No });
         let needs = lock(&self.needed).remove(task).unwrap_or_default();
-        let mut hosting = Hosting { host: self.host.clone(), site, read_only, wrap, used: AtomicUsize::new(0), rows: Vec::new(), needs, from: None, changed: Vec::new(), tainted: false };
+        let mut hosting = Hosting { host: self.host.clone(), site, read_only, wrap, used: AtomicUsize::new(0), rows: Vec::new(), needs, from: None, changed: Vec::new(), tainted: false, gone };
         let (mut names, mut mem, mut used) = (Json::Null, Json::Null, Json::Null);
         let (ok, out, value, error) = if code.trim().is_empty() {
             (true, String::new(), None, None)
@@ -588,6 +599,6 @@ impl Tools for PyTools {
     }
 
     fn run(&self, call: &Call, site: &Site, wrap: &(dyn Fn(Launch) -> Launch + Send + Sync)) -> ToolOut {
-        if call.name == "py" { self.cell(call, site, wrap) } else { ToolOut { text: format!("there is no tool `{}`", call.name), error: true, ..ToolOut::default() } }
+        if call.name == "py" { self.cell(call, site, wrap, None) } else { ToolOut { text: format!("there is no tool `{}`", call.name), error: true, ..ToolOut::default() } }
     }
 }

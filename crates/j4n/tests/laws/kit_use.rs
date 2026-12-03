@@ -178,7 +178,7 @@ fn a_part_is_proposed_only_past_the_window_and_the_tasks_and_once() {
     // a part that is in use is not due
     let used = Dirs::new("kituse-used");
     let w2 = open_with(&used, "test", &[("kit.mode", "\"on\"")], None);
-    let all = json!({ "chunks": 1, "table": 1, "grep": 1, "dedup": 1, "heads": 1, "recipes": 1, "recipe": 1, "judge": 1, "choose": 1, "score": 1, "keep": 1, "pick": 1, "model": 1, "tools": 1, "call": 1, "many": 1, "fetch": 1, "need": 1, "recipe:checks": 1, "recipe:column_counts": 1, "recipe:each": 1, "recipe:matching": 1, "recipe:near_duplicates": 1, "recipe:outline": 1 });
+    let all = json!({ "chunks": 1, "table": 1, "grep": 1, "dedup": 1, "heads": 1, "recipes": 1, "recipe": 1, "judge": 1, "choose": 1, "score": 1, "tick": 1, "keep": 1, "pick": 1, "model": 1, "tools": 1, "call": 1, "many": 1, "fetch": 1, "need": 1, "recipe:checks": 1, "recipe:column_counts": 1, "recipe:each": 1, "recipe:matching": 1, "recipe:near_duplicates": 1, "recipe:outline": 1 });
     cells(&w2, 120, 8, all);
     settle(&w2);
     assert!(proposals(&w2).is_empty(), "every part was used in the window\n{}", dump(&w2));
@@ -326,7 +326,7 @@ fn a_cell_that_forges_its_account_leaves_the_fold_bounded_and_unknown_names_out(
     cell(&w, "k1", Some(Json::Object(forged.clone())), true);
     cell(&w, "k1", Some(Json::Object(forged)), true);
     let Value::Map(parts) = fold(&w, &["parts"]) else { panic!("{}", dump(&w)) };
-    assert_eq!(parts.len(), 18 + 6, "only the known parts: {}", parts.len());
+    assert_eq!(parts.len(), 19 + 6, "only the known parts: {}", parts.len());
     assert!(!parts.contains_key("evil") && !parts.contains_key("k0"));
     assert_eq!(n(&w, &["parts", "chunks", "uses"]), 200_000.0, "two cells, each clamped to 100,000");
     assert_eq!(n(&w, &["parts", "chunks", "cells"]), 2.0);

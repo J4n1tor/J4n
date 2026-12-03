@@ -934,6 +934,8 @@ pub struct Connectors {
     envoys: bool,
     /// The tool `access` is offered where there is a post and this is set (`orchestrate.access` under the word `orchestrate`).
     access: bool,
+    /// The terminal verbs of the pack `drive`, offered to code (the bridge) while the pack is on: the sessions they drive.
+    drive: Option<Arc<j4n_drive::term::Terms>>,
     /// The reader of secrets that a doer keeps, to read its key at each start; none: the key is read once, when it is made.
     live: Option<Arc<crate::modellist::Secret>>,
 }
@@ -1001,7 +1003,7 @@ impl Connectors {
                 None => true,
             }
         });
-        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, post: None, scouts: false, envoys: false, access: false, live: None }, found)
+        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, post: None, scouts: false, envoys: false, access: false, drive: None, live: None }, found)
     }
 
     pub fn all(&self) -> &[Connector] {
@@ -1055,6 +1057,11 @@ impl Connectors {
     /// The tool `access` is offered where there is a post and this is set.
     pub fn set_access(&mut self, on: bool) {
         self.access = on;
+    }
+
+    /// The terminal verbs are offered to code (never to a model) where these sessions are set: the pack `drive` is on.
+    pub fn set_drive(&mut self, terms: Option<Arc<j4n_drive::term::Terms>>) {
+        self.drive = terms;
     }
 
     /// The doers that can ask the librarian for more: models that have tools, and doers that run a program of their own while the kit gives them the bridge.
@@ -1329,7 +1336,8 @@ impl Connectors {
         let chat = self.post.iter().filter(|_| self.scouts).map(|p| Arc::new(crate::chattool::ChatTool { post: p.clone(), gate: self.gate.clone() }) as Arc<dyn crate::model::doer::Tools>);
         let envoy = self.post.iter().filter(|_| self.envoys).map(|p| Arc::new(crate::envoytool::EnvoyTool { post: p.clone(), gate: self.gate.clone() }) as Arc<dyn crate::model::doer::Tools>);
         let access = self.post.iter().filter(|_| self.access).map(|p| Arc::new(crate::accesstool::AccessTool { post: p.clone(), gate: self.gate.clone() }) as Arc<dyn crate::model::doer::Tools>);
-        Arc::new(Union(have.builtin.into_iter().chain(have.commands).chain(context).chain(tell).chain(chat).chain(envoy).chain(access).chain(have.reached).chain(servers).collect()))
+        let drive = self.drive.iter().map(|t| Arc::new(crate::drivetool::DriveTools::new(t.clone(), self.gate.clone())) as Arc<dyn crate::model::doer::Tools>);
+        Arc::new(Union(have.builtin.into_iter().chain(have.commands).chain(context).chain(tell).chain(chat).chain(envoy).chain(access).chain(have.reached).chain(servers).chain(drive).collect()))
     }
 
     /// The host the tool `py` is given: Jev when it has its key and the chat model `kit.model` names (what its cells may call is the doer's: [`Connectors::bridge_offer`]).

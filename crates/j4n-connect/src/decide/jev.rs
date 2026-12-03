@@ -114,6 +114,31 @@ impl Decider {
         Ok(reply)
     }
 
+    /// One request of a tick (`j4n.tick`, DRIVE DV1): one try and no retry, since a retry cannot fit a deadline under a second, over the
+    /// kept connections of a route whose whole round, the connect included, is cut at `cut`. The caller keeps the deadline; this keeps the cut.
+    pub fn tick(&self, state: &Json, questions: &Json, cut: Duration) -> Result<Json, String> {
+        if let Some(why) = self.unsendable() {
+            return Err(why);
+        }
+        let auth = format!("Bearer {}", self.key_now());
+        let body = json!({ "state": state, "model": self.cfg.model, "questions": questions });
+        let r = self.cfg.net.clone().idle(cut).post_json(&self.url(), &[("Authorization", &auth)], &body).map_err(|e| format!("could not reach it: {e}"))?;
+        if r.status != 200 {
+            let status = r.status;
+            return Err(format!("HTTP {status}: {}", crate::model::excerpt(&r.text().unwrap_or_default())));
+        }
+        let reply: Json = r.text().map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| format!("its reply is not JSON: {e}")))?;
+        reply.get("answers").and_then(Json::as_object).ok_or("its reply has no answers")?;
+        Ok(reply)
+    }
+
+    /// Open the kept connections a tick's route uses (the route of [`Decider::tick`] with this `cut`), off any tick's clock.
+    pub fn warm_tick(&self, cut: Duration) {
+        if !self.key_now().is_empty() {
+            self.cfg.net.clone().idle(cut).warm(&self.url(), crate::net::KEPT_PER_HOST);
+        }
+    }
+
     /// Why a `batch` would fail before anything is sent (a wire that takes one question, no key), or nothing: any other failure of
     /// `batch` comes after a request went out, and may have been billed.
     pub fn unsendable(&self) -> Option<String> {

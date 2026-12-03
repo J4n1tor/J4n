@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# app-shot <screen> <fixture> <W>x<H> <out.png>: a screenshot of the desktop app (built by scripts/app-check) on a fixture.
+# app-shot <screen> <fixture> <W>x<H> <out.png>: a screenshot of the desktop app (built by scripts/app-check) on a fixture,
+# or, with the fixture `live`, attached to the J4n that serves the data socket in $J4N_HOME (a live check's throwaway home).
 # The app opens floating at the size asked on the current Hyprland workspace, the first frame is waited for, the window's
 # geometry is read from `hyprctl clients -j` and captured with grim at the window's logical size, and the app is closed:
 # the window shows for about 2 s. The pointer is hidden for the capture (Hyprland draws it into the frame), so it never
@@ -18,9 +19,13 @@ w=${wh%x*} h=${wh#*x}
 case "$w$h" in *[!0-9]*|'') echo "app-shot: size $wh is not WxH" >&2; exit 2 ;; esac
 bin="${CARGO_TARGET_DIR:-$HOME/.cache/j4n-app-target}/release/j4n-app"
 [ -x "$bin" ] || { echo "app-shot: no $bin; run scripts/app-check first" >&2; exit 1; }
-[ -r "$fixture" ] || { echo "app-shot: no fixture $fixture" >&2; exit 2; }
+if [ "$fixture" = live ]; then
+  [ -n "${J4N_HOME:-}" ] || { echo "app-shot: a live shot needs J4N_HOME, the home whose run folder holds the socket" >&2; exit 2; }
+else
+  [ -r "$fixture" ] || { echo "app-shot: no fixture $fixture" >&2; exit 2; }
+fi
 command -v hyprctl >/dev/null && command -v grim >/dev/null && command -v jq >/dev/null || { echo "app-shot: needs hyprctl, grim and jq" >&2; exit 1; }
-fixture=$(readlink -f "$fixture")
+[ "$fixture" = live ] || fixture=$(readlink -f "$fixture")
 # A call to hyprctl; one that does not answer `ok` is said, with its answer, and returns 1.
 hy() {
   local said
@@ -84,7 +89,11 @@ fi
 
 # The app, floating at the size asked; its own --size sets the same size for the first frame. Hyprland with a Lua config
 # takes the rules as a table (`hyprctl eval`); an older one as the classic `[rules] cmd`.
-cmd="$bin --fixture $fixture --screen $screen --size ${w}x$h ${APP_SHOT_ARGS:-}"
+# Live: the compositor starts the app with its own environment, so the home is handed on through `env`.
+src="--fixture $fixture"
+pre=""
+[ "$fixture" = live ] && src="" pre="env J4N_HOME=$J4N_HOME "
+cmd="$pre$bin ${src:+$src }--screen $screen --size ${w}x$h ${APP_SHOT_ARGS:-}"
 lua_ws="" classic_ws=""
 [ -n "$where" ] && lua_ws=", workspace = '$where silent'" classic_ws="workspace $where silent;"
 launch() {
@@ -102,7 +111,7 @@ for try in 1 2 3; do
   pid=""
   for _ in $(seq 1 80); do
     sleep 0.1
-    found=$(pgrep -f -n "^$bin --fixture $fixture --screen $screen " || true)
+    found=$(pgrep -f -n "^$bin ${src:+$src }--screen $screen " || true)
     if [ -z "$found" ]; then
       [ -n "$pid" ] && break  # it was there and ended: try again
       continue

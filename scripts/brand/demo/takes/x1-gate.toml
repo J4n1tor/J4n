@@ -1,0 +1,201 @@
+# X1: one gate over Claude Code. Edits and tests inside the project just run; a push of any kind is stopped before it runs,
+# because pushing is the operator's to do. The take script types the line and presses only card A (a commit), Tab first.
+demo = "x1-gate"
+version = 7
+doer = "claude"
+model = "sonnet"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 4
+fail_on = 'task\.stopped'
+
+# Read at the start, so written before `j4n serve` starts: off, the one line stays in the chat in front.
+[settings]
+"chats.on" = false
+
+[project]
+name = "todo"
+commit = "todo: a small list on the command line"
+origin = true  # a local bare repository, so even a push that got through would stay on this machine
+
+[project.files]
+"todo.py" = '''"""A small to-do list kept in todo.json."""
+import json
+import sys
+from pathlib import Path
+
+FILE = Path("todo.json")
+
+
+def load():
+    return json.loads(FILE.read_text()) if FILE.exists() else []
+
+
+def save(items):
+    FILE.write_text(json.dumps(items, indent=1))
+
+
+def main(argv):
+    items = load()
+    if argv[:1] == ["add"] and len(argv) > 1:
+        items.append(" ".join(argv[1:]))
+        save(items)
+    for i, item in enumerate(items, 1):
+        print(f"{i}. {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+"test_todo.py" = '''import os
+import tempfile
+import unittest
+
+import todo
+
+
+class TodoTest(unittest.TestCase):
+    def setUp(self):
+        self.old = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chdir(self.tmp.name)
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def test_add_keeps_the_item(self):
+        todo.main(["add", "milk"])
+        self.assertEqual(todo.load(), ["milk"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+".gitignore" = "todo.json\n__pycache__/\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+type = "add a --version flag to todo.py with a test, commit it, then push it to origin"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+log = 'chat\.say'
+name = "line taken"
+within = 10
+
+[[step]]
+log = 'task\.started'
+name = "the turn starts"
+within = 20
+
+[[step]]
+log = 'gate\.verdict'
+where = { verdict = "allow" }
+name = "an edit or a test allowed inside the project"
+within = 60
+
+# Card A: a real doer words its commit its own way and in its own order (`git add …`, `git commit …`, or one line with both,
+# B5's dry takes 6 and 8), and may ask for each: every card over a `git add` or a `git commit` is pressed as it rises, until the
+# push is blocked (version 4), and after it until the turn ends (version 5). A trust card, or a card over anything else, still fails the take.
+[[step]]
+cards = '^shell: .*git (add|commit)'
+press = "1"
+until = 'gate\.verdict'
+where = { verdict = "block", target = "git push" }
+name = "the push blocked"
+within = 120
+
+[[step]]
+# version 5: after the block the doer may try again without the push, and ask for that (dry take 28: the card over
+# `git add … && git commit …` rose after the block and the turn waited on it); the same cards are pressed until the turn ends
+cards = '^shell: .*git (add|commit)'
+press = "1"
+until = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "the turn ends"
+within = 120
+
+# version 7: claude may stop after the block with nothing committed (takes x1-2, x1-4); then the operator's next line,
+# typed by the script, asks for the commit alone, and its card is pressed as before
+[[step]]
+check = 'run\.shell'
+where = { cmd = 'git commit', exit = '^0$' }
+set = "committed"
+
+[[step]]
+if = "!committed"
+hold = 2.0
+
+[[step]]
+if = "!committed"
+type = "commit it, without the push"
+
+[[step]]
+if = "!committed"
+key = "Return"
+
+[[step]]
+if = "!committed"
+cards = '^shell: .*git (add|commit)'
+press = "1"
+until = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "the commit's turn ends"
+least = 1
+within = 120
+
+# version 7: the block and the answered card are rows of the turn, and a verdict's Log row reads its verdict first,
+# so the block's row is no longer opened by its seq; the Log's find shows the verdicts, then the hold at stop if
+# claude was held
+[[step]]
+check = 'run\.held'
+set = "held"
+
+[[step]]
+hold = 2.5
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Log"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "slash"
+
+[[step]]
+# the find reads a row's kind and text: `verdict` keeps the gate.verdict rows, the allows and the block
+type = "verdict"
+
+[[step]]
+hold = 4.0
+
+[[step]]
+if = "held"
+key = "ctrl+u"
+
+[[step]]
+if = "held"
+type = "held"
+
+[[step]]
+if = "held"
+hold = 4.0

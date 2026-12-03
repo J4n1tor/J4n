@@ -1,0 +1,307 @@
+# X2: tune it. Settings in the app: the find, Enter stepping a choice, the five dark palettes, `lanes` to `orchestrate` as one
+# switch, the dearest model a chat may use typed as a value, a choice and its `:undo`, the switch's row on the Tasks page, and a
+# line read by Jev before Main answers. Keys only; no card is pressed (a needs card that rises is left open, never pressed).
+demo = "x2-tune"
+version = 5
+doer = "claude"
+model = "sonnet"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 4
+watch = ["chats", "tasks"]
+fail_on = 'task\.stopped'
+# under orchestrate, J4n may ask for what the switch still misses (a needs card): seen, left for the operator
+tolerate = 'needs'
+
+# Read at the start: on, the switch to `orchestrate` mid-take has nothing waiting for the next start
+[settings]
+"chats.on" = true
+# version 5: the read of a line is wired at the start only under `orchestrate` (take x2-1: switched mid-take, the line was read
+# by the model tier, Jev never asked), so the take starts there and the switch is stepped round: single, auto, wide, orchestrate
+"lanes" = "orchestrate"
+
+[project]
+name = "todo"
+commit = "todo: a small list on the command line"
+
+[project.files]
+"todo.py" = '''"""A small to-do list kept in todo.json."""
+import json
+import sys
+from pathlib import Path
+
+FILE = Path("todo.json")
+
+
+def load():
+    return json.loads(FILE.read_text()) if FILE.exists() else []
+
+
+def save(items):
+    FILE.write_text(json.dumps(items, indent=1))
+
+
+def main(argv):
+    items = load()
+    if argv[:1] == ["add"] and len(argv) > 1:
+        items.append(" ".join(argv[1:]))
+        save(items)
+    for i, item in enumerate(items, 1):
+        print(f"{i}. {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+"test_todo.py" = '''import os
+import tempfile
+import unittest
+
+import todo
+
+
+class TodoTest(unittest.TestCase):
+    def setUp(self):
+        self.old = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chdir(self.tmp.name)
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def test_add_keeps_the_item(self):
+        todo.main(["add", "milk"])
+        self.assertEqual(todo.load(), ["milk"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+".gitignore" = "todo.json\n__pycache__/\n"
+
+
+[[step]]
+hold = 2.5
+
+# Settings, the chip strip at its top
+[[step]]
+key = "alt+3"
+clock = true
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "slash"
+
+# the five dark palettes: one row found, so each Enter steps it (tidewater, verdigris, lichen, damson, sumi, tidewater)
+[[step]]
+type = "app.palette"
+
+[[step]]
+hold = 1.2
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.8
+
+[[step]]
+key = "ctrl+u"
+
+# `lanes` alone finds several rows; the start of its line finds one (the row has no brief to find)
+[[step]]
+type = "what acts on its own"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'lanes'", after = "orchestrate" }
+name = "lanes stepped to orchestrate"
+within = 10
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+u"
+
+# a choice stepped, then taken back from Ctrl+K
+[[step]]
+type = "orchestrate.ask"
+
+[[step]]
+hold = 1.2
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'orchestrate.ask'", after = "always" }
+name = "orchestrate.ask stepped"
+within = 10
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":undo"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { cause = "undo" }
+name = "the change taken back"
+within = 10
+
+[[step]]
+hold = 0.8
+
+# Ctrl+K stays open after its command ran: closed, so the row shows `writes` again
+[[step]]
+key = "Escape"
+
+[[step]]
+hold = 2.0
+
+# the switch's row on the Tasks page: what orchestrate turned on and what it still misses
+[[step]]
+key = "alt+2"
+
+[[step]]
+hold = 3.5
+
+[[step]]
+key = "alt+1"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+type = "what does todo.py do? two lines"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'chat\.say'
+name = "line taken"
+within = 10
+
+# the read of the line is a task of its own whose answer is its pick as JSON (take x2-1): Main's turn is the one after it
+[[step]]
+log = 'task\.settled'
+where = { via = "^(?!chain|human)", answer = '^[^{]' }
+name = "Main's turn ends"
+within = 120
+
+[[step]]
+hold = 4.0
+
+# last: the dearest model a chat may use, a value row: Enter opens its field, the model word is typed into it, Enter sends
+# it. It is last because once a value field is sent no key reaches the app (seen on the rehearsals)
+[[step]]
+key = "alt+3"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+key = "slash"
+
+[[step]]
+key = "ctrl+u"
+
+[[step]]
+type = "orchestrate.chat_top"
+
+[[step]]
+hold = 1.2
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 0.8
+
+[[step]]
+type = "sonnet"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "chat_top" }
+name = "chat_top set to sonnet"
+within = 10
+
+[[step]]
+hold = 2.0

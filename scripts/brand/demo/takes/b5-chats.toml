@@ -1,0 +1,218 @@
+# B5, dry: the chats through the app with claude haiku: `@claude sonnet` binding a chat, a bare `:new` and where the next line
+# lands, `:new <line>` and the order of the tabs, Ctrl+\ on two live chats, an `@c2` line typed in another chat, `:chats` and
+# `:new` from the message box and from Ctrl+K. Never posted.
+demo = "b5-chats"
+folder = "dry"
+dry = true
+version = 4
+doer = "claude"
+model = "haiku"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["chats", "tasks", "busy"]
+fail_on = 'task\.stopped'
+
+# On for X2–X6; read at the start, so written before `j4n serve` starts.
+[settings]
+"chats.on" = true
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "00-start"
+
+# Without a Decider in the demo home `chats.on` asks for one at the start; the card is named here and answered "go on without
+# it" (its third option). With the TypeSafe key copied in (`take.py home`) Jev is the Decider and it does not rise.
+[[step]]
+card = '^chats\.on needs a Decider'
+press = "3"
+within = 10
+optional = true
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "01-first"
+
+[[step]]
+type = "@claude sonnet reply with the one word: one"
+
+[[step]]
+key = "Return"
+clock = true
+
+# dry take 10: the chat is bound to the pinned haiku, not to the sonnet the line names; the beat keeps the binding
+# whatever its model, and the note's Log says which
+[[step]]
+log = 'thread\.bound'
+where = { doer = "claude" }
+name = "the chat bound (the line names sonnet)"
+within = 30
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "sonnet's turn ends"
+within = 120
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "02-sonnet"
+
+[[step]]
+type = ":chats"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "03-chats-box"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+hold = 1.0
+
+# A bare `:new` from the box is left to the end (in Ctrl+K): after it the next line typed was lost, with nothing in the Log
+# (dry take 12).
+[[step]]
+type = ":new reply with the one word: three"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "the :new <line> turn ends"
+within = 120
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "06-new-line"
+
+[[step]]
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "07-split"
+
+[[step]]
+type = "@c2 reply with the one word: four"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+name = "the @c2 turn ends"
+within = 120
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "08-at-c2"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":chats"
+
+[[step]]
+hold = 0.8
+
+[[step]]
+shot = "09-k-chats-typed"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "10-k-chats"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":new"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "11-k-new"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+# a line right after a bare `:new` (dry take 12: it never reached the core); version 4
+type = "reply with the one word: five"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'chat\.say'
+where = { text = '^reply with the one word: five$' }
+name = "the line after a bare :new reached the core"
+within = 10
+
+[[step]]
+log = 'task\.settled'
+where = { answer = '(?i)five' }
+name = "the line after a bare :new answered"
+within = 60
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "12-after-new"

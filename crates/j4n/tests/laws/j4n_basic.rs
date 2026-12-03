@@ -250,7 +250,7 @@ fn a_basic_home_says_what_it_did_before() {
     let d = Dirs::bare("j4n-basic-home");
     let said = doctor_rows(&d);
     assert!(!said.iter().any(|r| r.kind == "kept"), "nothing is kept in a home that says nothing");
-    assert_eq!(said.iter().filter(|r| r.kind == "off" && r.id.starts_with("pack ")).count(), 13 + 5, "the thirteen packs basic leaves off and the five of their own reason");
+    assert_eq!(said.iter().filter(|r| r.kind == "off" && r.id.starts_with("pack ")).count(), 13 + 6, "the thirteen packs basic leaves off and the six of their own reason (`drive` is experimental)");
     assert!(said.iter().any(|r| r.kind == "off" && r.id == "packs.full"));
 }
 

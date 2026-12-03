@@ -154,6 +154,8 @@ impl Feed {
             Client::Hello { .. } => return (vec![self.hello()], false),
             Client::Bye => return (Vec::new(), true),
             Client::Other => return (vec![error(Json::Null, Code::UnknownAction, "this J4n has no such action")], false),
+            // served by the data socket beside the feed while the pack `drive` is on
+            Client::TermInput { id, .. } | Client::TermResize { id, .. } => return (vec![error(id, Code::UnknownAction, "this J4n holds no terminal: the pack drive is off")], false),
             Client::Watch { id, topic: Topic::Busy, thread, .. } => return (self.watch_busy(id, thread), false),
             Client::Watch { id, topic, from, thread: _, view, kinds, bind } => return (self.watch(id, topic, from, (view, kinds, bind), now), false),
             Client::Unwatch { topic } => {

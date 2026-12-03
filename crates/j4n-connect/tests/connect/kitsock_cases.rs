@@ -844,3 +844,42 @@ fn with_the_kit_the_sentence_is_a_second_part_after_the_card() {
     assert!(text.contains("j4n py"), "the card is there as before: {text}");
     assert!(!turn_marked(&r, "explain the loop", false).contains(j4n_core::brief::PLAIN));
 }
+
+/// DRIVE DV1: a `j4n py` client killed mid-loop (Claude's Bash ends the command) leaves the cell no further host call, so its loop ends,
+/// the kernel is free, and the next cell runs at once.
+#[test]
+fn a_client_that_goes_away_mid_loop_gets_no_further_call_and_the_next_cell_runs_at_once() {
+    if !python_here() {
+        return;
+    }
+    let play: Play = Arc::new(move |cx: &Cx| {
+        let key = std::fs::read_to_string(cx.run_dir().join(format!("{}.key", cx.task))).unwrap();
+        let code = "import j4n, time\nn = 0\nwhile n < 1000000:\n    n += 1\n    try:\n        j4n.tools()\n    except Exception:\n        time.sleep(0.005)";
+        {
+            let mut s = std::os::unix::net::UnixStream::connect(cx.run_dir().join(format!("{}.sock", cx.task))).unwrap();
+            let req = json!({ "task": cx.task, "key": key.trim(), "code": code, "timeout": 60 });
+            std::io::Write::write_all(&mut s, format!("{req}\n").as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+        } // the client goes away here
+        let t = std::time::Instant::now();
+        let mut said = String::new();
+        while t.elapsed() < Duration::from_secs(10) {
+            match ask(&cx.dir, Some(&cx.task), "1 + 1") {
+                Ok((true, s)) => {
+                    said = s;
+                    break;
+                }
+                Ok((_, s)) | Err(s) => said = s,
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        format!("{} ms: {said}", t.elapsed().as_millis())
+    });
+    let rig = Rig::new(true, play);
+    let t = rig.spawn("go", Mode::Write);
+    let said = rig.finished(&t).answer.unwrap();
+    let ms: u64 = said.split(' ').next().unwrap().parse().unwrap();
+    assert!(said.contains("=> 2") && ms < 3000, "{said}");
+    let first = rig.events("py.cell").into_iter().find(|e| e.data["head"].as_str().is_some_and(|h| h.starts_with("import j4n"))).expect("the loop's cell is an event");
+    assert!(first.data["error"].as_str().unwrap_or_default().contains("went away"), "{}", first.data);
+}

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The parts of the library that count (`_PARTS` in `packs/kit/py/j4n.py`; a case holds the two together), and the recipes as `recipe:<name>`.
-pub const PARTS: [&str; 18] = ["chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "keep", "pick", "model", "tools", "call", "many", "fetch", "need"];
+pub const PARTS: [&str; 19] = ["chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "tick", "keep", "pick", "model", "tools", "call", "many", "fetch", "need"];
 /// A part is unused when none of the last this many cells (of the Log) used it — default, not confirmed.
 pub const WINDOW: u64 = 100;
 /// … and those cells were in at least this many tasks.

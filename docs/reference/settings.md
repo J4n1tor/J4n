@@ -2,7 +2,7 @@
 
 # Settings
 
-Every setting J4n has: 226, from 16 packs. A setting of a pack that is off does nothing. *Live* no: an edit takes effect at the next start. *Shown*: under Settings › Features (else only under All). *Links*: `follows` is what the value `auto` means, `needs` what it needs to have a say, `acts only when` the state it acts in, `packs.full` what it holds under that switch; a setting whose links do not hold keeps its value and its row says why it has no say now. Under each table, the full text of every setting whose first sentence is not all of it.
+Every setting J4n has: 228, from 17 packs. A setting of a pack that is off does nothing. *Live* no: an edit takes effect at the next start. *Shown*: under Settings › Features (else only under All). *Links*: `follows` is what the value `auto` means, `needs` what it needs to have a say, `acts only when` the state it acts in, `packs.full` what it holds under that switch; a setting whose links do not hold keeps its value and its row says why it has no say now. Under each table, the full text of every setting whose first sentence is not all of it.
 
 ## base
 
@@ -297,6 +297,16 @@ Every setting J4n has: 226, from 16 packs. A setting of a pack that is off does 
 - **`crew.links`**: Who may talk to whom, while the crew is on. `star` (the default) is the routing there is: you or an envoy to Main, Main to a chat and an envoy, a chat to Main with its report and its opinion, a question of the work to its envoy. `declared` is only the `[[link]]` rows you or a pack wrote: a message no row carries is refused with the reason, a row's `hops` is the most times one thread may pass it, and a cycle of rows that no `hops` caps is left out when they load.
 - **`crew.on`**: `auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: while chats are briefed by Main, a brief may name a seat (`seat`): the seat's words and access are given to that chat, and the narrower access of the seat and the brief wins. Off: the field is not read and a chat is started as before.
 - **`crew.voice_max`**: The most characters a seat's own words may hold (1200 by default). A seat with more is left out and the doctor says which.
+
+## drive
+
+| Setting | Type | Default | Words | Live | Shown | Links | What it does |
+|---|---|---|---|---|---|---|---|
+| `term.idle` | num | `600` | 10–86400 | no |  |  | Seconds a terminal session may go with no verb on it before J4n ends its program. |
+| `term.mem` | str | `1G` |  | no |  |  | The memory cap of each program a task starts on a terminal J4n holds: its own scope, `MemoryMax` as systemd reads it. |
+
+- **`term.idle`**: Seconds a terminal session may go with no verb on it before J4n ends its program. 600 by default, as the kit's kernel idles out.
+- **`term.mem`**: The memory cap of each program a task starts on a terminal J4n holds: its own scope, `MemoryMax` as systemd reads it. 1G by default (a curses game with its walls peaked at 27-46 MB).
 
 ## grow
 

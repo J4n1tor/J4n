@@ -135,6 +135,7 @@ pub const JEV: [(&str, &str); 3] = [
 
 /// The files of the pack `terminal`: tmux panes as the tools of a model.
 pub const TERMINAL: [(&str, &str); 1] = [("connectors/tmux.toml", include_str!("../../../packs/terminal/connectors/tmux.toml"))];
+pub const DRIVE: [(&str, &str); 1] = [("settings/drive.toml", include_str!("../../../packs/drive/settings/drive.toml"))];
 
 /// The files of the pack `accounts`: several logins of one harness, each in a folder, a window and a route of its own.
 pub const ACCOUNTS: [(&str, &str); 9] = [
@@ -388,7 +389,7 @@ macro_rules! manifest {
 
 /// Every pack the binary carries, each with the manifest and the files it has on disk.
 pub fn catalog() -> Catalog {
-    let packs: [(&str, &[(&str, &str)]); 24] = [
+    let packs: [(&str, &[(&str, &str)]); 25] = [
         (manifest!("base"), &BASE),
         (manifest!("agent"), &AGENT),
         (manifest!("code"), &CODE),
@@ -399,6 +400,7 @@ pub fn catalog() -> Catalog {
         (manifest!("crew"), &CREW),
         (manifest!("guard"), &GUARD),
         (manifest!("terminal"), &TERMINAL),
+        (manifest!("drive"), &DRIVE),
         (manifest!("accounts"), &ACCOUNTS),
         (manifest!("bench"), &BENCH),
         (manifest!("shape"), &SHAPE),

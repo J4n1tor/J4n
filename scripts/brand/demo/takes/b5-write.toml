@@ -1,0 +1,86 @@
+# B5, dry: the claude doer in the box on haiku, one write card pressed by key, a commit it makes there (its author is the
+# project's `demo` identity), then Usage under `app.private = bars`. Never posted.
+demo = "b5-write"
+folder = "dry"
+dry = true
+version = 2
+doer = "claude"
+model = "haiku"
+doers = ["claude"]
+private = "bars"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["usage", "busy"]
+fail_on = 'task\.stopped'
+
+# Off for this take, so a write inside the project rises as a card; read at the start, so written before `j4n serve` starts.
+[settings]
+"chats.on" = false
+"approval.inside" = "off"
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+type = "use your Write tool to create NOTES.md holding the one line: hello. Then commit it with git, message: notes: hello. Do nothing else."
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+log = 'chat\.say'
+name = "line taken"
+within = 10
+
+[[step]]
+log = 'task\.started'
+where = { doer = "claude" }
+name = "the turn starts on claude"
+within = 30
+
+[[step]]
+cards = '^(write: .*NOTES|shell: .*(NOTES\.md|git (add|commit)))'
+until = 'task\.settled'
+where = { via = '^(?!chain|human)', answer = '.' }
+least = 1
+name = "the turn ends"
+within = 150
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "turn"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Usage"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 4.0
+
+[[step]]
+shot = "usage"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+key = "Escape"

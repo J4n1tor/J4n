@@ -17,6 +17,7 @@ pub mod check;
 pub mod decide;
 pub mod decode;
 pub mod digest;
+pub mod drivetool;
 pub mod claude;
 pub mod command;
 pub mod connect;
@@ -58,6 +59,7 @@ pub mod serve;
 pub mod sets;
 pub mod template;
 pub mod test;
+pub mod tick;
 pub mod tools;
 pub mod watch;
 

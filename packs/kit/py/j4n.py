@@ -14,12 +14,14 @@ This is the code layer, the cheapest one: exact, free, instant. What the data fi
     judge(items, question)             {index: p} that the question holds for each item (a decider, in batches)
     choose(items, question, options)   {index: (option, p)}: the option a decider picks for each item
     score(items, question, levels)     {index: s}: a position from 0 to len(levels) - 1 for each item
+    tick(state, question, options, none=None, deadline=1.0, session=None)   one move from a decider in time: a Pick
     keep(p, at=None)                   the indexes with p >= at (the setting kit.keep, 0.15): dismiss as little as possible
     model(prompt, context=None, shape=None)   one prompt to a chat model, last, on what was kept
     tools(name=None)                   the tools code may call, as {name: what it does}; tools(name) is that tool's arguments
     call(name, **args)                 one of J4n's tools, as a model would call it: under the same rules, giving its text
     many(name, [args, ...], errors=)   the same tool over a list, at once, the texts in order
     fetch(url)                         a page, as the web tool reads it (a call of that tool)
+    term.start(argv, name=None)        a program on a terminal J4n holds (the pack drive): a Session to read, send, wait, tick, close
     pick(items, question, view=heads)  EXPERIMENTAL: judge a cheap view of groups first, then the items of the groups that stay
     need(name, temp=False)             add a package (uv, asked first) and put it on sys.path; temp=True is for this task only
     host(name, **payload)              the closed set of calls to J4n: jev_many, model, need, tool, tools
@@ -37,7 +39,7 @@ import json
 import re
 import sys
 
-__all__ = ["chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "keep", "pick", "model", "tools", "call", "many", "fetch", "host", "need", "HostError", "Refused"]
+__all__ = ["chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "tick", "Pick", "keep", "pick", "model", "tools", "call", "many", "fetch", "host", "need", "term", "Session", "Screen", "HostError", "Refused"]
 
 _FENCE = ("```", "~~~")
 _HEAD = re.compile(r"^\s{0,3}#{1,6}\s+\S")
@@ -379,6 +381,62 @@ def score(items, question, levels, idx=None):
     return out
 
 
+class Pick(tuple):
+    """What one tick gave: `choice` (an option, or "none"), `p` (how sure, or None), `ms`, `late` (no answer in time), `by` (jev, late,
+    busy or fail) and `id`, which a terminal send names to send the choice; the id is used once, on its session, soon after the deadline."""
+    __slots__ = ()
+    _fields = ("choice", "p", "ms", "late", "by", "id")
+
+    def __new__(cls, choice, p, ms, late, by, id):
+        return tuple.__new__(cls, (choice, p, ms, late, by, id))
+
+    choice = property(lambda s: s[0])
+    p = property(lambda s: s[1])
+    ms = property(lambda s: s[2])
+    late = property(lambda s: s[3])
+    by = property(lambda s: s[4])
+    id = property(lambda s: s[5])
+
+    def __repr__(self):
+        return "Pick(" + ", ".join(f"{k}={v!r}" for k, v in zip(self._fields, self)) + ")"
+
+
+def _session_name(session):
+    if session is None or isinstance(session, str):
+        return session
+    return getattr(session, "name", None) or str(session)
+
+
+def tick(state=None, question=None, options=None, none=None, deadline=1.0, session=None, warm=False, lanes=None):
+    """One move, in time: a decider picks one of `options` (a dict of key -> what it does, or a list) for `state` within `deadline`
+    seconds, kept by J4n. `none` (what sending nothing means, e.g. "send nothing; the game keeps running") adds the choice "none": then a
+    tick with no answer in time, or while two requests of the session are still out, is Pick("none", late or busy) and nothing waits.
+    Without `none` those are a HostError: fail closed. `session` names the session (a terminal session, or a name; "tick" by default);
+    `lanes=1` allows one request out instead of two. `warm=True` alone opens the decider's connections ahead and returns None. Needs
+    kit.judge on for the project."""
+    name = _session_name(session)
+    if warm:
+        host("jev_many", warm=True, session=name)
+        return None
+    crit = dict(options) if isinstance(options, dict) else {str(o): str(o) for o in (options or ())}
+    crit = {str(k): str(v) for k, v in crit.items()}
+    if none is not None:
+        crit["none"] = str(none)
+    if len(crit) < 2:
+        raise ValueError("j4n.tick needs two choices or more (none counts)")
+    if not question:
+        raise ValueError("j4n.tick needs a question")
+    if not isinstance(deadline, (int, float)) or isinstance(deadline, bool):
+        raise TypeError("j4n.tick: deadline is in seconds")
+    payload = {"calls": [{"state": _state(state), "questions": {"move": {"type": "choice", "instructions": str(question), "criteria": crit}}}], "within_ms": int(round(deadline * 1000)), "session": name}
+    if lanes is not None:
+        payload["lanes"] = int(lanes)
+    v = host("jev_many", **payload)
+    if not isinstance(v, dict) or v.get("choice") not in crit:
+        raise HostError(f"the tick's answer is not one of the choices: {v!r}"[:200])
+    return Pick(v["choice"], v.get("p"), v.get("ms"), bool(v.get("late")), v.get("by"), v.get("id"))
+
+
 def keep(p, at=None):
     """The indexes of `p` (what judge gave) to hand on: everything the decider did not clearly rule out, p >= `at` (the setting
     kit.keep, 0.15 unless the project says otherwise). Dismiss as little as possible: the last reader is a chat model."""
@@ -453,6 +511,72 @@ def call(name, /, **args):
 
 
 # ---- end of the bridge ----------------------------------------------------------------------------------------------------------
+# ---- the terminal of the pack `drive`: J4n's term_* tools from code, through the bridge ----------------------------------------
+class Screen(dict):
+    """A screen a terminal verb returned: `rows` (text lines), `runs` (with as_="cells"), `cursor`, `alt`, `exited`, `size`, and for
+    a send `sent` (who chose the move) and `wait` (met, exited, timeout or interrupted_by_user). Keys read as attributes too."""
+
+    def __getattr__(self, k):
+        try:
+            return self[k]
+        except KeyError:
+            raise AttributeError(k) from None
+
+
+def _term(verb, **args):
+    return Screen(json.loads(call(verb, **{k: v for k, v in args.items() if v is not None})))
+
+
+class Session:
+    """One program on a terminal J4n holds, found by its name in this task: `read`, `send`, `wait`, `tick`, `close`."""
+
+    def __init__(self, name, first=None):
+        self.name = name
+        self.first = first
+
+    def __repr__(self):
+        return f"Session({self.name!r})"
+
+    def read(self, as_="rows"):
+        return _term("term_read", session=self.name, **{"as": as_})
+
+    def send(self, keys=None, text=None, pick=None, forced=None, wait=None, as_="rows"):
+        """Type key names (a name or a list), text, or a tick's Pick (its choice is sent, nothing for none); `wait`, e.g.
+        {"until": "change", "timeout_ms": 1500}, returns the next screen. `forced=True` marks the one legal move, never after a tick
+        that offered none."""
+        if isinstance(pick, Pick):
+            pick = pick.id
+        return _term("term_send", session=self.name, keys=keys, text=text, pick=pick, forced=forced, wait=wait, **{"as": as_})
+
+    def wait(self, until="change", timeout_ms=1000, as_="rows"):
+        """Wait for the screen: until "change", "idle(ms)", "text(re)" or "exit"."""
+        return _term("term_wait", session=self.name, until=until, timeout_ms=timeout_ms, **{"as": as_})
+
+    def tick(self, state=None, question=None, options=None, none=None, deadline=1.0, warm=False, lanes=None):
+        return tick(state, question, options, none=none, deadline=deadline, session=self.name, warm=warm, lanes=lanes)
+
+    def close(self):
+        return _term("term_close", session=self.name)
+
+
+class _Terms:
+    """j4n.term.start(argv, name=None, cwd=None, cols=None, rows=None) starts a program (asked once) and gives its Session, the first
+    screen in `.first`; the same name and argv while it runs gives it back. j4n.term.sessions() lists this task's."""
+
+    def start(self, argv, name=None, cwd=None, cols=None, rows=None):
+        first = _term("term_start", argv=list(argv), name=name, cwd=cwd, cols=cols, rows=rows)
+        return Session(first["session"], first)
+
+    def sessions(self):
+        return json.loads(call("term_read"))["sessions"]
+
+    def __call__(self, name):
+        return Session(name)
+
+
+term = _Terms()
+
+
 def fetch(url):
     """The text of a page, as the web tool reads it: one call of that tool. A fetch the Gate would ask about is a `Refused`: ask for it with the tool yourself first."""
     return call("web", url=url)
@@ -478,7 +602,7 @@ def need(name, temp=False):
 # The kernel reports `_take_used()` with each answer and J4n folds it (`kit_use`). Only a call from a cell counts: one part calling another
 # (`fetch` calls `call`, a recipe calls `many`) is the first part's use alone. A part named in the setting `kit.off` (the load line's
 # `off`) is refused when a cell calls it and is left out of `help(j4n)`, `recipes()` and the card; nothing is deleted.
-_PARTS = ("chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "keep", "pick", "model", "tools", "call", "many", "fetch", "need")
+_PARTS = ("chunks", "table", "grep", "dedup", "heads", "recipes", "recipe", "judge", "choose", "score", "tick", "keep", "pick", "model", "tools", "call", "many", "fetch", "need")
 _ALL = list(__all__)
 _DOC0 = __doc__
 _OFF = set()

@@ -134,3 +134,19 @@ risk = 30
     assert_eq!((asked.action.target.as_str(), asked.risk), ("scout:default", 30));
     assert!(offer(&list).gate(&call("claude"), "t-7", &site, ReadOnly::Explicit).is_none(), "nothing in the pack stops a scout of another doer, even from a step that only reads");
 }
+
+#[test]
+fn the_terminal_verbs_are_in_the_bridge_offer_only_while_the_pack_drive_holds_terms() {
+    let secret = |_: &str, _: &str| Err::<String, String>("no secret".into());
+    let names = |list: &Connectors| -> Vec<String> { list.bridge_offer(list.get("own").unwrap(), &secret).specs().into_iter().map(|t| t.name).collect() };
+    let verbs = ["term_start", "term_read", "term_send", "term_wait", "term_close"];
+    let mut list = load(None);
+    let off = names(&list);
+    assert!(off.iter().all(|n| !n.starts_with("term_")), "{off:?}");
+    let terms = j4n_drive::term::Terms::new(j4n_drive::term::wall::Walls { mem: None, path: None, manager: vec![] }, j4n_core::redact::Redactor::new(), std::time::Duration::from_secs(60));
+    list.set_drive(Some(terms));
+    let on = names(&list);
+    assert!(verbs.iter().all(|v| on.contains(&v.to_string())), "{on:?}");
+    // nothing else changes: the offer with the pack on is the offer with it off and the five verbs
+    assert_eq!(on.into_iter().filter(|n| !verbs.contains(&n.as_str())).collect::<Vec<_>>(), off);
+}

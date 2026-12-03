@@ -123,7 +123,7 @@ fn serve(opts: &cli::Opts) -> i32 {
     for n in &world.notices {
         eprintln!("j4n: {n}");
     }
-    let served = if world.wire_on { sock::serve(&world.front, &home, &root) } else { Err("the data socket is off: the setting wire.on turns it on (Settings › All)".into()) };
+    let served = if world.wire_on { sock::serve(&world.front, &home, &root, world.terms.clone()) } else { Err("the data socket is off: the setting wire.on turns it on (Settings › All)".into()) };
     let status = match served {
         Ok(served) => {
             world.front.drive();
@@ -344,7 +344,7 @@ fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
     };
     let _ = give.send(attach(&world, new_folder));
     // the data socket, when `wire.on` is set: nothing else is started for it
-    let served = world.wire_on.then(|| sock::serve(&world.front, &home, &root)).and_then(|s| s.inspect_err(|why| world.front.note("main", &format!("j4n: the data socket: {why}"), "warn")).ok());
+    let served = world.wire_on.then(|| sock::serve(&world.front, &home, &root, world.terms.clone())).and_then(|s| s.inspect_err(|why| world.front.note("main", &format!("j4n: the data socket: {why}"), "warn")).ok());
     let done = shown.join();
     drop(served);
     for n in &world.notices {

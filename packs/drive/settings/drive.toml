@@ -1,0 +1,19 @@
+api = 1
+
+# The terminal of the pack `drive` (DRIVE DV2). Its verbs reach code only (the kit's bridge), never a model's offer. Read when j4n
+# starts.
+[[setting]]
+id = "term.mem"
+doc = "The memory cap of each program a task starts on a terminal J4n holds: its own scope, `MemoryMax` as systemd reads it. 1G by default (a curses game with its walls peaked at 27-46 MB)."
+ty = "str"
+default = "1G"
+live = false
+
+[[setting]]
+id = "term.idle"
+doc = "Seconds a terminal session may go with no verb on it before J4n ends its program. 600 by default, as the kit's kernel idles out."
+ty = "num"
+default = 600
+live = false
+min = 10
+max = 86400

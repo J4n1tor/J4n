@@ -81,7 +81,8 @@ struct Serving {
 }
 
 impl Serving {
-    fn answer(&self, line: &str) -> Json {
+    /// [`Serving::answer`] for a client that may go away while its cell runs: `gone` is set then, and the cell gets no further call.
+    fn answer_held(&self, line: &str, gone: Arc<AtomicBool>) -> Json {
         let refuse = |why: &str| json!({ "ok": false, "error": why });
         let Ok(req) = serde_json::from_str::<Json>(line) else { return refuse("that is not a request") };
         if req["task"].as_str() != Some(&self.task) || req["key"].as_str() != Some(&self.key) {
@@ -93,7 +94,7 @@ impl Serving {
             return refuse(&format!("not run: the Gate does not let this through ({}), and a shell has no one to answer it; grant it ahead", held.question));
         }
         let kernel = self.py.kernel(&self.site);
-        let out = self.py.run(&call, &self.site, &|l| if l == kernel { self.ready.clone() } else { self.walls.wrap(l) });
+        let out = self.py.run_held(&call, &self.site, &|l| if l == kernel { self.ready.clone() } else { self.walls.wrap(l) }, gone);
         if !out.changed.is_empty() {
             self.out.send(RunEv::Changed(out.changed.clone()));
         }
@@ -114,7 +115,31 @@ impl Serving {
         if BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line).is_err() {
             return;
         }
-        let reply = self.answer(&line);
+        // the client waits for its answer and sends nothing more: a read that ends means it went away
+        let (gone, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        if let Ok(mut watch) = stream.try_clone() {
+            let (gone, done) = (gone.clone(), done.clone());
+            let _ = watch.set_read_timeout(Some(Duration::from_millis(200)));
+            std::thread::spawn(move || {
+                let mut b = [0u8; 64];
+                while !done.load(Ordering::SeqCst) {
+                    match watch.read(&mut b) {
+                        Ok(0) => {
+                            gone.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {}
+                        Err(_) => {
+                            gone.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        let reply = self.answer_held(&line, gone);
+        done.store(true, Ordering::SeqCst);
         let _ = writeln!(&stream, "{reply}");
     }
 }

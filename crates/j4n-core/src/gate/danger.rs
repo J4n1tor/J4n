@@ -1895,9 +1895,11 @@ fn soft_read(p: &str, t: &[&str], args: &[Word]) -> bool {
         if t.len() >= 3 && t[0] == "-m" && t[1] == "pip" {
             return pip(&t[2..]);
         }
-        // `python -c CODE`, with the quiet flags before it: the code must be text, not something the shell fills in
-        let k = t.iter().take_while(|x| has_word("-u -B -E -I -s -S -O -OO -q", x)).count();
-        return t.get(k) == Some(&"-c") && args.get(k + 1).is_some_and(|c| !c.dynamic && super::pyread::reads(&c.text));
+        // `python -c CODE`, with the quiet flags before it: the code must be text, not something the shell fills in. Only isolated
+        // (`-I`, or `-P`): without it the current folder comes first on `sys.path`, so a `json.py` there runs as `import json`
+        let k = t.iter().take_while(|x| has_word("-u -B -E -I -P -s -S -O -OO -q", x)).count();
+        let isolated = t[..k].iter().any(|x| *x == "-I" || *x == "-P");
+        return isolated && t.get(k) == Some(&"-c") && args.get(k + 1).is_some_and(|c| !c.dynamic && super::pyread::reads(&c.text));
     }
     false
 }

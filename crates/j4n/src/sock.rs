@@ -12,7 +12,8 @@
 
 use j4n_core::front::Front;
 use j4n_core::front::feed::Outbox;
-use j4n_wire::{Client, Code, MAX_LINE, Place, Server};
+use j4n_drive::term::{Session, Terms};
+use j4n_wire::{Client, Code, MAX_LINE, Place, Said, Server, Topic};
 use serde_json::Value as Json;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -28,6 +29,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const SHORT: usize = 100;
 /// How long a client has to say its hello.
 const HELLO: Duration = Duration::from_secs(10);
+/// The `term` topic's pace: at most 20 values a second.
+const TERM_EVERY: Duration = Duration::from_millis(50);
 
 /// The folder of the sockets in J4n's own folder.
 pub fn run_dir(home: &Path) -> PathBuf {
@@ -111,7 +114,8 @@ fn private_file(path: &Path, text: &str) -> io::Result<()> {
 
 /// Serve `front` on the socket of the project in `root`, in J4n's folder `home`. The caller holds the project's Log, so the files of a
 /// socket there before are a J4n's that is gone.
-pub fn serve(front: &Front, home: &Path, root: &Path) -> Result<Served, String> {
+/// `terms`: the pack `drive`'s sessions while it is on; the socket serves their `term` topic and the operator's `term.input` beside the feed.
+pub fn serve(front: &Front, home: &Path, root: &Path, terms: Option<Arc<Terms>>) -> Result<Served, String> {
     let dir = run_dir(home);
     let made = j4n_core::state::private_dir(&dir).and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)));
     made.map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -143,8 +147,8 @@ pub fn serve(front: &Front, home: &Path, root: &Path) -> Result<Served, String> 
                     return;
                 }
                 let Ok(stream) = stream else { continue };
-                let (front, key) = (front.clone(), key.clone());
-                let _ = std::thread::Builder::new().name("j4n-sock-in".into()).spawn(move || attend(&front, &key, stream));
+                let (front, key, terms) = (front.clone(), key.clone(), terms.clone());
+                let _ = std::thread::Builder::new().name("j4n-sock-in".into()).spawn(move || attend(&front, &key, stream, terms));
             }
         })
         .map_err(|e| e.to_string())?;
@@ -161,7 +165,7 @@ fn line_of(s: &Server) -> String {
 }
 
 /// One connection: the peer and its key checked, then its lines to a feed and the feed's lines back, until either end leaves.
-fn attend(front: &Front, key: &str, stream: UnixStream) {
+fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>>) {
     if let Err(why) = peer(&stream) {
         return refuse(&stream, Json::Null, &why);
     }
@@ -180,12 +184,32 @@ fn attend(front: &Front, key: &str, stream: UnixStream) {
     let _ = up.send(hello);
     let Ok(write) = stream.try_clone() else { return };
     let lines = out.clone();
-    let Ok(writer) = std::thread::Builder::new().name("j4n-sock-out".into()).spawn(move || send(&lines, write)) else { return };
+    let term_on = terms.is_some();
+    let Ok(writer) = std::thread::Builder::new().name("j4n-sock-out".into()).spawn(move || send(&lines, write, term_on)) else { return };
     let fault = |code: Code, id: Json, why: String| out.push(vec![Server::Error { id, code, why }]);
+    // the `term` topic's watcher, while one is watched on this connection
+    let mut watching: Option<Arc<AtomicBool>> = None;
     loop {
         match take(&mut read) {
             Ok(Some(text)) if text.trim().is_empty() => {}
             Ok(Some(text)) => match Client::read(&text) {
+                Ok(c) if terms.is_some() && is_term(&c) => {
+                    let terms = terms.as_ref().expect("checked");
+                    // a watch or an unwatch ends the watcher before it; the operator's keys and a resize leave it running
+                    let stop = |w: &mut Option<Arc<AtomicBool>>| {
+                        if let Some(stop) = w.take() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                    };
+                    match c {
+                        Client::Watch { .. } => {
+                            stop(&mut watching);
+                            watching = Some(watch_term(terms.clone(), out.clone()));
+                        }
+                        Client::Unwatch { .. } => stop(&mut watching),
+                        other => out.push(vec![term_action(terms, other)]),
+                    }
+                }
                 Ok(c) => {
                     if up.send(c).is_err() {
                         break;
@@ -201,15 +225,95 @@ fn attend(front: &Front, key: &str, stream: UnixStream) {
             Ok(None) | Err(_) => break,
         }
     }
+    if let Some(stop) = watching {
+        stop.store(true, Ordering::SeqCst);
+    }
     // the feed ends with its sender and closes its outbox; the writer sends what is left and closes the connection
     drop(up);
     let _ = writer.join();
 }
 
-/// The feed's lines to the client, until the feed has ended and every line is sent, or the client is gone.
-fn send(out: &Outbox, mut stream: UnixStream) {
+/// Whether a client's line is the terminal's, which the socket serves beside the feed while the pack `drive` is on.
+fn is_term(c: &Client) -> bool {
+    matches!(c, Client::Watch { topic: Topic::Term, .. } | Client::Unwatch { topic: Topic::Term } | Client::TermInput { .. } | Client::TermResize { .. })
+}
+
+/// The `term` topic on this connection: the newest session's value each time its screen, its last move or the session changes, at most
+/// [`TERM_EVERY`] apart, until `stop` (an unwatch, another watch, the connection's end).
+fn watch_term(terms: Arc<Terms>, out: Arc<Outbox>) -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let _ = std::thread::Builder::new().name("j4n-sock-term".into()).spawn(move || {
+        // what was sent last: the session, its change counter, its moves; none sent yet
+        let mut last: Option<(u64, u64, u64, u64)> = None;
+        let mut first = true;
+        while !flag.load(Ordering::SeqCst) && !out.done() {
+            let now = terms.newest().map(|s| (s.born, s.seq(), moves(&s), s.typed.load(Ordering::SeqCst), s));
+            let mark = now.as_ref().map(|(b, q, m, t, _)| (*b, *q, *m, *t));
+            // a client that reads slowly gets the newest screen when it has room, never a queue of old ones
+            if (first || mark != last) && out.fits(1) {
+                let value = now.map_or(Json::Null, |(.., s)| s.value());
+                out.push(vec![Server::Value { topic: Topic::Term, seq: 0, value }]);
+                (last, first) = (mark, false);
+            }
+            std::thread::sleep(TERM_EVERY);
+        }
+    });
+    stop
+}
+
+/// How many moves a session has had, by anyone.
+fn moves(s: &Session) -> u64 {
+    s.last_move.lock().map(|m| m.as_ref().map_or(0, |m| m.counts.values().sum())).unwrap_or(0)
+}
+
+/// The operator's typing and the pane's size, for a session of the `term` topic.
+fn term_action(terms: &Terms, c: Client) -> Server {
+    let (id, task, session) = match &c {
+        Client::TermInput { id, task, session, .. } | Client::TermResize { id, task, session, .. } => (id.clone(), task.clone(), session.clone()),
+        _ => return Server::Error { id: Json::Null, code: Code::UnknownAction, why: "not a terminal action".into() },
+    };
+    let Some(s) = terms.get(&task, &session) else {
+        return Server::Error { id, code: Code::SaidNo, why: format!("no terminal session `{session}` in task {task}") };
+    };
+    let done = match c {
+        Client::TermInput { keys: names, text, .. } => {
+            let mut bytes = Vec::new();
+            let mut bad = None;
+            for k in &names {
+                match j4n_drive::term::keys::encode(k, s.app_cursor()) {
+                    Ok(b) => bytes.extend(b),
+                    Err(e) => bad = Some(e),
+                }
+            }
+            bytes.extend(text.as_bytes());
+            match bad {
+                Some(e) => Err(e),
+                None if bytes.is_empty() => Err("term.input carries keys or text".into()),
+                None => s.type_in(&bytes),
+            }
+        }
+        Client::TermResize { cols, rows, .. } => {
+            s.resize(cols, rows);
+            Ok(())
+        }
+        _ => Ok(()),
+    };
+    match done {
+        Ok(()) => Server::Ack { id, said: Said::Nothing },
+        Err(why) => Server::Error { id, code: Code::SaidNo, why },
+    }
+}
+
+/// The feed's lines to the client, until the feed has ended and every line is sent, or the client is gone. With `term_on` the hello
+/// lists the `term` topic and its actions, which this socket serves beside the feed.
+fn send(out: &Outbox, mut stream: UnixStream, term_on: bool) {
     while !out.done() {
-        let Some(line) = out.take(Duration::from_secs(1)) else { continue };
+        let Some(mut line) = out.take(Duration::from_secs(1)) else { continue };
+        if let (Server::Hello(h), true) = (&mut line, term_on) {
+            h.topics.push("term".into());
+            h.actions.extend(["term.input".to_string(), "term.resize".to_string()]);
+        }
         let mut text = line_of(&line);
         text.push('\n');
         if stream.write_all(text.as_bytes()).is_err() {

@@ -2187,3 +2187,16 @@ fn the_remote_script_has_classes_and_hosts_of_its_own() {
     assert!(!danger("ssh -p 2222 root@203.0.113.7 uptime").remote_odd);
     assert!(danger("ls").remote_classes.is_empty());
 }
+
+/// A host `python -c` line that only `pyread` reads (the bridge's `j4n.call`, which the probe does not take) is a read only when
+/// isolated (`-I` or `-P`): otherwise the current folder comes first on `sys.path`, and a `j4n.py` or `json.py` there runs.
+#[test]
+fn a_python_c_line_reads_by_its_names_only_when_isolated() {
+    let code = "import json, j4n; j4n.call('echo', text='x')";
+    let plain = danger(&format!("python3 -c \"{code}\""));
+    assert!(plain.writes, "not isolated: {plain:?}");
+    for flag in ["-I", "-P", "-u -I"] {
+        let d = danger(&format!("python3 {flag} -c \"{code}\""));
+        assert_eq!((d.class.as_str(), d.writes), ("read", false), "{flag}: {d:?}");
+    }
+}

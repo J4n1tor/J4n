@@ -235,9 +235,16 @@ impl Host {
 
     /// One call from the kernel: the reply to write back, and the row for the cell's event.
     pub fn serve(&self, name: &str, payload: &Json) -> (Json, Json) {
+        self.serve_for("", name, payload)
+    }
+
+    /// [`Host::serve`] for a cell of `task`: a `jev_many` that names a deadline, a warm-up or a session is a tick ([`crate::tick`]),
+    /// whose lanes and picks are the task's.
+    pub fn serve_for(&self, task: &str, name: &str, payload: &Json) -> (Json, Json) {
         let began = Instant::now();
         let mut row = json!({ "call": clip(name, 40) });
         let done = match name {
+            "jev_many" if crate::tick::is_tick(payload) => self.tick(task, payload, &mut row),
             "jev_many" => self.jev_many(payload, &mut row),
             "model" => self.chat(payload, &mut row),
             "need" => Err("need is served with the cell's task, by the tool py".into()),
@@ -264,6 +271,25 @@ impl Host {
             return Ok(());
         }
         Err(format!("refused, nothing was sent: {} hold what looks like a secret (at {}). Drop or cut those and call again", if at.len() == 1 { "a part" } else { "parts" }, at.join(", ")))
+    }
+
+    /// A tick (`j4n.tick`): the same checks as `jev_many`, in the same order, then one request with a deadline the host keeps.
+    fn tick(&self, task: &str, p: &Json, row: &mut Json) -> Result<Json, String> {
+        if !self.set.judge {
+            return Err("the decider is off for this project: the setting kit.judge is off, so nothing was sent. Set kit.judge to on if this project's text may go to Jev".into());
+        }
+        if task.is_empty() {
+            return Err("a tick is served with the cell's task".into());
+        }
+        if p.to_string().len() > MAX_BYTES {
+            return Err(format!("too much for one call: at most {MAX_BYTES} bytes"));
+        }
+        let jev = self.jev.as_ref().ok_or("Jev is not connected (no key, or the pack jev is off)")?;
+        self.refuse_leaks(&p["calls"], "calls")?;
+        (self.set.egress)(&jev.zone_word())?;
+        let (value, r) = crate::tick::tick(jev, self.set.jev_cap.as_ref(), task, p)?;
+        *row = r;
+        Ok(value)
     }
 
     fn jev_many(&self, p: &Json, row: &mut Json) -> Result<Json, String> {
@@ -467,6 +493,11 @@ impl Host {
         }
         if !out.changed.is_empty() {
             row["changed"] = json!(out.changed.iter().take(50).collect::<Vec<_>>());
+        }
+        if let Some(extra) = offer.row(&call, &out).and_then(|v| v.as_object().cloned()) {
+            for (k, v) in extra {
+                row.as_object_mut().map(|r| r.entry(k).or_insert(v));
+            }
         }
         if let Some(from) = offer.untrusted(&call) {
             row["taint"] = json!(self.guard.as_ref().is_some_and(|g| g.taint(&site.task, &from)));

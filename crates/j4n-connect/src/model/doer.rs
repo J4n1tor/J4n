@@ -92,6 +92,10 @@ pub trait Tools: Send + Sync {
     fn untrusted(&self, _call: &Call) -> Option<String> {
         None
     }
+    /// What a call called from code adds to its row of the cell's event, past the row's own fields (a terminal send says who chose it).
+    fn row(&self, _call: &Call, _out: &ToolOut) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 /// No functions at all: the model talks.

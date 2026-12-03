@@ -1,0 +1,7 @@
+api = 1
+id = "drive"
+version = "0.0.0"
+summary = "a terminal J4n holds, driven from code: a task's program on a PTY with no network and a memory cap, its screen read, keys sent, and a decider's move each tick (j4n.term, j4n.tick in the kit)"
+use_when = "a task runs a terminal program (a game, a TUI) and its code drives it, or a decider plays it move by move"
+needs = ["base", "kit"]
+stability = "experimental"

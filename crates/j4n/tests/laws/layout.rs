@@ -13,7 +13,7 @@ use toml::{Table, Value};
 /// The crates of docs/ARCHITECTURE.md §3. `j4n-memory` is the one place that holds SQLite, and the bench is a doer of its own.
 /// A new crate is a deliberate edit of this list that says why: `j4n-wire` holds the data protocol a client of another process
 /// speaks (the desktop app), apart from `j4n-proto` so the terminal screen neither carries nor rebuilds for it.
-const CRATES: [&str; 18] = ["j4n-proto", "j4n-wire", "j4n-core", "j4n-connect", "j4n-reach", "j4n-memory", "j4n-bench", "j4n-shape", "j4n-qc", "j4n-contribute", "j4n-inbox", "j4n-ledger", "j4n-parts", "j4n-habits", "j4n-tui", "j4n-forge", "j4n-lab", "j4n"];
+const CRATES: [&str; 19] = ["j4n-proto", "j4n-wire", "j4n-core", "j4n-connect", "j4n-drive", "j4n-reach", "j4n-memory", "j4n-bench", "j4n-shape", "j4n-qc", "j4n-contribute", "j4n-inbox", "j4n-ledger", "j4n-parts", "j4n-habits", "j4n-tui", "j4n-forge", "j4n-lab", "j4n"];
 
 /// The toolchain pin.
 const TOOLCHAIN: &str = "1.98.1";

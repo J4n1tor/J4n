@@ -1,0 +1,192 @@
+# B5, dry, on the test doer (no model): an `@c1` line typed in another chat's tab, Ctrl+\ from a chat's tab (from main it did
+# nothing, dry takes 13 and 15), X2's pair of `lanes` stepped by Enter in Settings and taken back by Ctrl+K `:undo`, and a plan
+# row on the `tasks` topic. Never posted.
+demo = "b5-tabs"
+folder = "dry"
+dry = true
+version = 2
+doer = "test"
+doers = ["test"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 3
+watch = ["chats", "tasks", "busy"]
+tolerate = 'needs'
+
+[settings]
+"chats.on" = true
+
+[project]
+name = "notes"
+commit = "notes: a folder for notes"
+
+[project.files]
+"README.md" = "# notes\n\nA folder for short notes.\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+card = '^chats\.on needs a Decider'
+press = "3"
+within = 10
+optional = true
+
+[[step]]
+hold = 1.0
+
+[[step]]
+type = ":new say one"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+hold = 2.0
+
+[[step]]
+type = ":new say two"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.5
+
+[[step]]
+shot = "01-two-chats"
+
+[[step]]
+key = "ctrl+2"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "02-tab-2"
+
+[[step]]
+type = "@c1 say three"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'chat\.routed'
+where = { line = 'say three', to = 'c1' }
+name = "the @c1 line, typed in another chat's tab, routed to c1"
+within = 10
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "03-at-c1"
+
+[[step]]
+# the window opens split (the app's default), so Ctrl+\ turns it off and on again (version 2; dry take 21)
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "04-split-off"
+
+[[step]]
+key = "ctrl+backslash"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "04b-split-on-from-tab-2"
+
+[[step]]
+key = "alt+3"
+
+[[step]]
+hold = 1.5
+
+[[step]]
+key = "slash"
+
+[[step]]
+type = "what acts on its own"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "05-find-lanes-line"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'lanes'" }
+name = "lanes stepped by Enter"
+within = 10
+
+[[step]]
+hold = 1.0
+
+[[step]]
+shot = "06-lanes-stepped"
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = ":undo"
+
+[[step]]
+key = "Return"
+
+[[step]]
+log = 'change\.recorded'
+where = { target = "'id': 'lanes'", cause = 'undo' }
+name = "Ctrl+K :undo took lanes back"
+within = 10
+
+[[step]]
+hold = 1.5
+
+[[step]]
+shot = "07-k-undo"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+key = "alt+1"
+
+[[step]]
+hold = 1.0
+
+[[step]]
+type = ":plan add write a short haiku about notes"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 3.0
+
+[[step]]
+shot = "08-plan"
+
+[[step]]
+key = "alt+2"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+shot = "09-tasks"

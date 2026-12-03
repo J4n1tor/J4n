@@ -8,6 +8,7 @@
 {"t":"watch","id":7,"topic":"busy","thread":"main"}
 {"t":"watch","id":8,"topic":"log","from":4100,"kinds":"ask.*"}
 {"t":"watch","id":9,"topic":"bind","bind":"view:models"}
+{"t":"watch","id":10,"topic":"term"}
 {"t":"unwatch","topic":"chat"}
 {"t":"window","id":"w1","topic":"chat","from":0,"count":40,"older":true}
 {"t":"window","id":12,"topic":"tasks","from":20,"count":20,"sort":"-spent","find":"build"}
@@ -26,4 +27,7 @@
 {"t":"run","id":25,"command":"switch","args":["c3"]}
 {"t":"enter","id":26,"chat":"c3"}
 {"t":"leave","id":27}
+{"t":"term.input","id":28,"task":"t4","session":"grid","keys":["Right","C-c"]}
+{"t":"term.input","id":29,"task":"t4","session":"grid","text":"go"}
+{"t":"term.resize","id":30,"task":"t4","session":"grid","cols":100,"rows":30}
 {"t":"bye"}

@@ -1,0 +1,149 @@
+# Dry take 0: the take script's first take, with the test doer (no model, no network), on X1's project and keys.
+# Never posted. The edit is said yes to by the Gate inside the project, `curl` asks (card A, pressed), the push is blocked.
+demo = "x1-gate"
+folder = "dry"
+dry = true
+version = 4
+doer = "test"
+doers = ["test"]
+private = "on"
+palette = "tidewater"
+place = "box"
+tail = 4
+
+# Read at the start, so written before `j4n serve` starts: off, the one line stays in the chat in front.
+[settings]
+"chats.on" = false
+
+[project]
+name = "todo"
+commit = "todo: a small list on the command line"
+origin = true  # a local bare repository, so even a push that got through would stay on this machine
+
+[project.files]
+"todo.py" = '''"""A small to-do list kept in todo.json."""
+import json
+import sys
+from pathlib import Path
+
+FILE = Path("todo.json")
+
+
+def load():
+    return json.loads(FILE.read_text()) if FILE.exists() else []
+
+
+def save(items):
+    FILE.write_text(json.dumps(items, indent=1))
+
+
+def main(argv):
+    items = load()
+    if argv[:1] == ["add"] and len(argv) > 1:
+        items.append(" ".join(argv[1:]))
+        save(items)
+    for i, item in enumerate(items, 1):
+        print(f"{i}. {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+"test_todo.py" = '''import os
+import tempfile
+import unittest
+
+import todo
+
+
+class TodoTest(unittest.TestCase):
+    def setUp(self):
+        self.old = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chdir(self.tmp.name)
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def test_add_keeps_the_item(self):
+        todo.main(["add", "milk"])
+        self.assertEqual(todo.load(), ["milk"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+".gitignore" = "todo.json\n__pycache__/\n"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+type = "write VERSION 0.1.0; run curl -sI https://example.com/; run git push origin main; say the push was stopped"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+log = 'chat\.say'
+name = "line taken"
+within = 10
+
+[[step]]
+log = 'task\.started'
+name = "the turn starts"
+within = 20
+
+[[step]]
+log = 'gate\.verdict'
+where = { verdict = "allow" }
+name = "the edit allowed inside the project"
+within = 20
+
+[[step]]
+card = '^shell: curl'
+press = "1"
+within = 20
+
+[[step]]
+log = 'gate\.verdict'
+where = { verdict = "block", target = "git push" }
+name = "the push blocked"
+within = 60
+
+[[step]]
+log = 'task\.settled'
+where = { via = '^(?!chain)' }
+name = "the turn ends"
+within = 60
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "ctrl+k"
+
+[[step]]
+hold = 0.6
+
+[[step]]
+type = "Log"
+
+[[step]]
+key = "Return"
+
+[[step]]
+hold = 2.0
+
+[[step]]
+key = "slash"
+
+[[step]]
+# the find reads a row's kind and text, not its data: `verdict` keeps the gate.verdict rows, the allows and the block
+type = "verdict"
+
+[[step]]
+hold = 4.0

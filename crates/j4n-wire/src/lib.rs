@@ -46,6 +46,9 @@ pub enum Topic {
     Log,
     /// Any binding the terminal screen can watch, by its name.
     Bind,
+    /// A terminal J4n holds (the pack `drive`, while it is on): the newest session's screen as one value, rows with their colour runs,
+    /// the cursor, and the last move with who chose it.
+    Term,
     #[serde(other)] Other,
 }
 
@@ -108,6 +111,25 @@ pub enum Client {
     /// The connection's chat in hand; empty is the orchestrator.
     Enter { #[serde(default)] id: Json, #[serde(default)] chat: String },
     Leave { #[serde(default)] id: Json },
+    /// The operator's typing into a terminal session (the `term` topic's): key names or text. It is not gated, as in any terminal, and
+    /// it takes the keys: code sends no more moves to that session, and a wait in flight returns `interrupted_by_user`.
+    #[serde(rename = "term.input")]
+    TermInput {
+        #[serde(default)] id: Json,
+        #[serde(default)] task: String,
+        #[serde(default)] session: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")] text: String,
+    },
+    /// The pane's size, for the session's PTY.
+    #[serde(rename = "term.resize")]
+    TermResize {
+        #[serde(default)] id: Json,
+        #[serde(default)] task: String,
+        #[serde(default)] session: String,
+        #[serde(default)] cols: u16,
+        #[serde(default)] rows: u16,
+    },
     /// Close this connection only.
     Bye,
     #[serde(other)] Other,

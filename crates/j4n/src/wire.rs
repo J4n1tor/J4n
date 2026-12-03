@@ -72,6 +72,8 @@ pub struct World {
     ended: std::sync::atomic::AtomicBool,
     /// Whether this J4n listens on the project's data socket (`wire.on`, read at the start).
     pub wire_on: bool,
+    /// The terminal sessions of the pack `drive`, while it is on: the bridge's verbs drive them and the data socket's `term` topic shows them.
+    pub terms: Option<Arc<j4n_drive::term::Terms>>,
 }
 
 impl World {
@@ -397,6 +399,13 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     connectors.set_envoys(orchestrating && settings.flag("crew.on", false) && settings.flag("crew.envoys", false));
     // the tool `access`, which asks for a read-only copy of another part's file, with `orchestrate.access` on under the same word
     connectors.set_access(access_on);
+    // the terminal of the pack `drive`: its verbs are offered to code only (the kit's bridge), never to a model, and only while the pack is on
+    let drive_on = harness.info.iter().any(|i| i.id == "drive" && i.on);
+    let terms = drive_on.then(|| {
+        let walls = j4n_drive::term::wall::Walls { mem: Some(settings.word("term.mem", "1G").to_string()), path: None, manager: j4n_drive::term::wall::Walls::manager() };
+        j4n_drive::term::Terms::new(walls, red.clone(), std::time::Duration::from_secs_f64(settings.num("term.idle", 600.0).clamp(10.0, 86_400.0)))
+    });
+    connectors.set_drive(terms.clone());
     // the parts of the kit the operator turned off, and the fold that counts what the cells use of it: only while it is on
     let off: Vec<String> = settings.word("kit.off", "").split_whitespace().map(String::from).collect();
     if kit {
@@ -831,7 +840,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     if interactive {
         front.cool_start();
     }
-    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false), wire_on })
+    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false), wire_on, terms })
 }
 
 /// The tools that reach out, and the memory among them: `memory` is the model's `recall`, anything else is the outside's.

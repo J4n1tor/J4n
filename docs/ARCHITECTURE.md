@@ -53,6 +53,7 @@ off. A pack that adds a gate, a check or a box asks twice before it turns on. Th
 | `j4n-wire` | the data protocol for a client of another process (the desktop app): JSON lines on a Unix socket, the rows, asks and actions of `j4n-proto` without the screen's tree, keys and look, and a small blocking client. Depends only on `j4n-proto` |
 | `j4n-core` | the eight parts, the pack loader, the gate and its matcher, the redactor, the front that turns the Log and the Table into what the screen shows, and the feed that serves the same to a client of `j4n-wire` as keyed changes |
 | `j4n-connect` | everything outside: the process runner, places (worktree, box), dialects for speaking to a program (plain text, JSON, JSONL streams, ACP, Claude's stream, Pi's RPC, HTTP APIs), the session pool, the built-in file, shell and git tools, accounts' proxies |
+| `j4n-drive` | a terminal a program draws on, driven from code move by move (the `drive` pack): a PTY and a terminal emulator per session, the screen as rows with their colours, keys by name, and the walls a driven program starts behind (no network, a memory cap) |
 | `j4n-reach` | tools of a model that reach out: the web (fetch policy, search, reading) and MCP servers |
 | `j4n-memory` | a derived index of the Log (SQLite full-text search) behind `:remember` and `:recall` |
 | `j4n-tui` | the screen framework: fields, parts, ask cards, themes, the headless backend the tests use. Depends only on `j4n-proto` and UI crates |

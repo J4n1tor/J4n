@@ -168,7 +168,7 @@ fn read(tx: UnboundedSender<Incoming>) {
         if tx.unbounded_send(Incoming::Msg(Server::Hello(hello))).is_err() {
             return;
         }
-        let topics = [Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log];
+        let topics = [Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log, Topic::Term];
         let mut sent = Ok(());
         for topic in topics {
             let name = serde_json::to_value(topic).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
