@@ -20,6 +20,9 @@ const PI: &str = "provider    model                       context  max-out\nopen
 fn a_table_gives_its_model_column_and_other_output_its_first_word() {
     assert_eq!(from_table(PI), ["~deepseek/deepseek-pro-latest", "deepseek/deepseek-v4.1-flash"]);
     assert_eq!(from_table("alpha one\n\n# note\nbeta two\n"), ["alpha", "beta"]);
+    // an id two providers list is said with its provider, so pi is never handed an id it calls ambiguous
+    let two = "provider  model  context\nopenrouter  deepseek/deepseek-v4.1-flash-1017  1M\nvercel-ai-gateway  deepseek/deepseek-v4.1-flash-1017  1M\nopenrouter  qwen/qwen-4  1M\n";
+    assert_eq!(from_table(two), ["openrouter/deepseek/deepseek-v4.1-flash-1017", "vercel-ai-gateway/deepseek/deepseek-v4.1-flash-1017", "qwen/qwen-4"]);
     assert!(from_table("  \n").is_empty());
     assert_eq!(from_endpoint(r#"{"data":[{"id":"a/b"},{"id":"c"},{"no":1}]}"#).unwrap(), ["a/b", "c"]);
     assert!(from_endpoint("<html>").is_err() && from_endpoint("{}").is_err());

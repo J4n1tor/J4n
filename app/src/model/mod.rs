@@ -366,3 +366,23 @@ impl Default for Ui {
         }
     }
 }
+
+impl Ui {
+    /// The split's other chat: kept while it is open and not the chat in front, else the tab after the front one (the one
+    /// before it when the front is the last). `count`: the open chats. Clamping the two to one index left the split showing
+    /// one pane for good once a list of one chat had come.
+    pub fn other_tab(&mut self, count: usize) {
+        if self.split_tab != self.tab && self.split_tab < count {
+            return;
+        }
+        self.split_tab = if self.tab + 1 < count { self.tab + 1 } else { self.tab.saturating_sub(1) };
+    }
+
+    /// A chat tab to the front; the split's other chat, brought to the front, changes sides with the one that was there.
+    pub fn front(&mut self, n: usize) {
+        if n == self.split_tab {
+            self.split_tab = self.tab;
+        }
+        self.tab = n;
+    }
+}

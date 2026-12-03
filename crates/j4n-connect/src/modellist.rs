@@ -145,20 +145,40 @@ fn ask(c: &Connector, secret: &Secret) -> Result<Vec<String>, String> {
 }
 
 /// The model of each line of a listing: the `model` column when the first line is a header that has one, else the first word of each
-/// line that is not prose (one that ends a sentence, or starts with a path or a word like `Warning:`).
+/// line that is not prose (one that ends a sentence, or starts with a path or a word like `Warning:`). An id the table lists under
+/// two providers or more is said with its provider (`openrouter/deepseek/…`, which pi takes as `provider/id`), since the bare id is
+/// ambiguous to the program (pi: "is ambiguous across providers"); an id one provider lists stays bare.
 pub fn from_table(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-    let header = lines.first().and_then(|l| l.split_whitespace().position(|w| w.eq_ignore_ascii_case("model")));
+    let head: Vec<&str> = lines.first().map(|l| l.split_whitespace().collect()).unwrap_or_default();
+    let header = head.iter().position(|w| w.eq_ignore_ascii_case("model"));
+    let provider = header.and(head.iter().position(|w| w.eq_ignore_ascii_case("provider")));
     let (col, rows) = match header {
         Some(col) => (col, &lines[1..]),
         None => (0, &lines[..]),
     };
-    let mut out: Vec<String> = Vec::new();
     // with no header, a line of prose (`No models available. … See:`, `Warning: …`) or a path it points at names no model
     let model = |l: &&str| header.is_some() || !(l.ends_with([':', '.']) || l.split_whitespace().next().is_some_and(prose));
-    for m in rows.iter().copied().filter(model).filter_map(|l| l.split_whitespace().nth(col)) {
-        if !out.iter().any(|o| o == m) {
-            out.push(m.to_string());
+    let listed: Vec<(&str, &str)> = rows
+        .iter()
+        .copied()
+        .filter(model)
+        .filter_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            Some((provider.and_then(|p| words.get(p).copied()).unwrap_or(""), *words.get(col)?))
+        })
+        .collect();
+    let providers = |m: &str| {
+        let mut of: Vec<&str> = listed.iter().filter(|(_, x)| *x == m).map(|(p, _)| *p).collect();
+        of.sort_unstable();
+        of.dedup();
+        of.len()
+    };
+    let mut out: Vec<String> = Vec::new();
+    for (p, m) in &listed {
+        let id = if !p.is_empty() && providers(m) > 1 { format!("{p}/{m}") } else { m.to_string() };
+        if !out.contains(&id) {
+            out.push(id);
         }
     }
     out

@@ -81,6 +81,9 @@ pub struct Turn {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
     Text { text: String },
+    /// J4n's own words on the turn, read as they come and never folded: a command's answer, a refusal, the read of the line
+    /// (`chat.note`, a core row with no icon).
+    Note { text: String },
     Table { head: Vec<String>, rows: Vec<Vec<String>> },
     Code { text: String },
 }
@@ -208,7 +211,8 @@ pub fn from_chats_rows(store: &mut Store) {
     let index = |s: &Store, id: &Option<String>| id.as_ref().and_then(|id| s.chats.open(&s.ui.closed).position(|c| c.id == *id));
     let count = store.chats.open(&store.ui.closed).count();
     store.ui.tab = index(store, &front).unwrap_or(store.ui.tab).min(count.saturating_sub(1));
-    store.ui.split_tab = index(store, &second).unwrap_or(store.ui.split_tab).min(count.saturating_sub(1));
+    store.ui.split_tab = index(store, &second).unwrap_or(store.ui.split_tab);
+    store.ui.other_tab(count);
 }
 
 /// A turn's words count as arriving this long after they last changed.
@@ -315,9 +319,13 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
             }
             "step" | "message" | "note" => {
                 let text = Keyed::first_cell(row);
-                let words = row.cells.first().is_some_and(|c| c.icon.is_empty()) && kind(row) == "step";
+                let plain = row.cells.first().is_some_and(|c| c.icon.is_empty());
+                let words = plain && kind(row) == "step";
                 if words && matches!(row.by, By::Doer | By::Model) && !text.is_empty() {
                     turn.blocks.push(Block::Text { text: text.to_string() });
+                } else if plain && kind(row) == "note" && row.by == By::Core && !text.is_empty() {
+                    // what J4n says to the operator is read, not folded; its marks (a binding, a notice) carry an icon and fold
+                    turn.blocks.push(Block::Note { text: text.to_string() });
                 } else {
                     steps[at] += 1;
                     if !text.is_empty() {
@@ -359,7 +367,7 @@ mod tests {
             row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "test", "model": "m", "state": "working"}})),
             // As the core's `rows.rs` makes them: a tool call is a doer's row with an icon, the words a doer's row without.
             row(serde_json::json!({"key": "s1", "cells": [{"text": "ls", "icon": "run"}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
-            row(serde_json::json!({"key": "s2", "cells": [{"text": "gate ✓"}], "parent": "l", "by": "core", "data": {"kind": "note"}})),
+            row(serde_json::json!({"key": "s2", "cells": [{"text": "gate ✓", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note"}})),
             row(serde_json::json!({"key": "s3", "cells": [{"text": "Two files."}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
         ];
         let turns = fold(&rows);
@@ -389,12 +397,24 @@ mod tests {
         assert_eq!((first.by.agent.as_str(), first.chips.clone()), ("test", vec!["▸ 2 steps".to_string()]));
         assert!(matches!(&first.blocks[..], [Block::Text { text }] if text == "wrote notes"), "{:?}", first.blocks);
         assert!(second.blocks.is_empty() && second.chips.is_empty() && second.by.agent.is_empty(), "{second:?}");
-        // a line J4n answered itself, with a note and no lane, is J4n's
+        // a line J4n answered itself, with a note and no lane, is J4n's, and its answer is read, not folded
         let own = fold(&[
             row(serde_json::json!({"key": "s108", "cells": [{"text": ":accounts"}], "data": {"kind": "turn"}})),
             row(serde_json::json!({"key": "s109", "cells": [{"text": "opening accounts"}], "parent": "s108", "by": "core", "data": {"kind": "note"}})),
         ]);
-        assert_eq!((own[0].by.agent.as_str(), own[0].chips.clone()), ("J4n", vec!["▸ 1 step".to_string()]));
+        assert_eq!(own[0].by.agent.as_str(), "J4n");
+        assert!(own[0].chips.is_empty() && matches!(&own[0].blocks[..], [Block::Note { text }] if text == "opening accounts"), "{:?}", own[0]);
+        // the read of a line is J4n's words on the turn, before the doer's answer; a mark with an icon still folds
+        let read = fold(&[
+            row(serde_json::json!({"key": "u", "cells": [{"text": "what does the README say?"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "r", "cells": [{"text": "read as one · model:haiku 5.5 · 5.4s"}], "parent": "u", "by": "core", "data": {"kind": "note"}})),
+            row(serde_json::json!({"key": "b", "cells": [{"text": "bound to claude", "icon": "session"}], "parent": "u", "by": "core", "data": {"kind": "note"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "u", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": "done"}})),
+            row(serde_json::json!({"key": "w", "cells": [{"text": "It says hello."}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+        ]);
+        let r = &read[0];
+        assert!(matches!(&r.blocks[..], [Block::Note { text }, Block::Text { .. }] if text.starts_with("read as one")), "{:?}", r.blocks);
+        assert_eq!((r.by.agent.as_str(), r.chips.clone()), ("claude", vec!["▸ 1 step".to_string()]));
     }
 
     /// A lane's words come as puts of the same row as it grows: the turn is marked as changing when its words change, and
@@ -467,6 +487,36 @@ mod tests {
         from_chats_rows(&mut store);
         let ids: Vec<&str> = store.chats.list.iter().map(|c| c.id.as_str()).collect();
         assert_eq!((ids, store.ui.tab), (vec!["main", "a"], 1));
+    }
+
+    /// Two chats split the chat area of a 1600 × 900 window: the chats list's first snapshot names main alone, and the
+    /// split's other chat is still the next one when a second chat comes. The split's other chat, brought to the
+    /// front, changes sides with the one there.
+    #[test]
+    fn a_second_chat_splits_the_window_after_a_list_of_one() {
+        let mut store = Store::default();
+        store.shell.thread = "main".into();
+        store.ui.panels.waiting.shown = true;
+        store.wire.chats.rows = vec![chats_row("main")];
+        from_chats_rows(&mut store);
+        let one = crate::shell::layout::of(&store, 1600.0, 900.0);
+        assert_eq!(one.panes, 1, "one chat, one pane");
+        store.wire.chats.rows = ["main", "c1"].map(chats_row).to_vec();
+        from_chats_rows(&mut store);
+        assert_eq!((store.ui.tab, store.ui.split_tab), (0, 1));
+        let two = crate::shell::layout::of(&store, 1600.0, 900.0);
+        assert_eq!((two.chat_w, two.panes), (1136.0, 2));
+        store.ui.front(1);
+        assert_eq!((store.ui.tab, store.ui.split_tab), (1, 0), "the two change sides");
+        // A new chat first in the list keeps both chats where they are shown.
+        store.wire.chats.rows = ["main", "c2", "c1"].map(chats_row).to_vec();
+        from_chats_rows(&mut store);
+        let ids: Vec<&str> = store.chats.open(&store.ui.closed).map(|c| c.id.as_str()).collect();
+        assert_eq!((ids[store.ui.tab], ids[store.ui.split_tab]), ("c1", "main"));
+        // Split turned on again from the tab it showed: the next tab joins it.
+        store.ui.split_tab = store.ui.tab;
+        store.ui.other_tab(3);
+        assert_ne!(store.ui.split_tab, store.ui.tab);
     }
 
     /// Every chat fixture loads, so a shot never shows a half-read file.

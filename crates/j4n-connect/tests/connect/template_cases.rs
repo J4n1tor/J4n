@@ -29,4 +29,6 @@ fn a_value_that_would_be_a_flag_is_refused_but_the_prompt_is_only_spaced() {
     assert!(render(&tpl, &v(&[("model", "--evil"), ("prompt", "x")])).is_err());
     assert_eq!(render(&tpl, &v(&[("model", "m"), ("prompt", "- one")])).unwrap(), ["--model", "m", " - one"]);
     assert_eq!(render(&t(&["--m={model}"]), &v(&[("model", "-x")])).unwrap(), ["--m=-x"], "inside an argument it is no flag");
+    // a prompt that starts with `@` is spaced too: pi reads `@path` as a file to attach
+    assert_eq!(render(&tpl, &v(&[("model", "m"), ("prompt", "@pi two")])).unwrap(), ["--model", "m", " @pi two"]);
 }

@@ -152,6 +152,20 @@ fn the_newest_task_first_is_sent_with_its_order_and_ends_where_a_fresh_snapshot_
     assert_eq!(want.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
 }
 
+/// The app's Tasks panel is the project's work: a client of the data socket, in Main, is sent the tasks of every chat, not only
+/// Main's.
+#[test]
+fn a_client_in_main_is_sent_the_tasks_of_every_chat() {
+    let f = fx(vec![chatty(&["a", "b"])], |c| c.chats.on = true);
+    let mut c = feed(&f);
+    let t0 = Instant::now();
+    run(&mut c, watch(Topic::Tasks, None), t0);
+    run(&mut c, say_line(1, ":new say a"), t0);
+    let rows = fresh(&f, Topic::Tasks);
+    let threads: Vec<&str> = rows.iter().filter_map(|r| r.data.as_ref()?.get("thread")?.as_str()).collect();
+    assert!(threads.contains(&"c1"), "the chat's task is listed: {rows:?} {}", f.rig.dump());
+}
+
 fn delta(text: &str) -> Ev {
     Ev { seq: 0, at_ms: 1, kind: "run.delta".into(), task: Some("t1".into()), thread: Some("main".into()), by: Actor::Doer("alpha".into()), cause: None, class: Default::default(), data: json!({ "text": text }) }
 }

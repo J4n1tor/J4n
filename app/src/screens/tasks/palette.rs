@@ -215,11 +215,14 @@ impl PaletteView {
             cx.observe(&store, |this: &mut PaletteView, store, cx| {
                 let open = store.read(cx).ui.palette_open;
                 if open && !this.was_open {
-                    // Each Ctrl+K starts in K1 with an empty field.
-                    this.field.update(cx, |f, cx| f.set_text("", cx));
+                    // Each Ctrl+K starts in K1 with an empty field, or with the words it was opened for (`:chats`).
+                    let query = store.update(cx, |s, _| {
+                        s.palette.view.ask = false;
+                        std::mem::take(&mut s.palette.view.query)
+                    });
+                    this.field.update(cx, |f, cx| f.set_text(query, cx));
                     this.selected = 0;
                     this.revealed = None;
-                    store.update(cx, |s, _| s.palette.view.ask = false);
                 }
                 this.was_open = open;
                 cx.notify();
@@ -488,6 +491,16 @@ mod tests {
         assert_eq!(found.first().map(|i| i.act.clone()), Some(Act::Chat("c1".into())));
         let run = k1(&s, ":steer go left");
         assert_eq!(run.first().map(|i| i.act.clone()), Some(Act::Run("steer".into(), vec!["go".into(), "left".into()])));
+    }
+
+    /// J4n's answer to `:chats` opens Ctrl+K on the chats, first.
+    #[test]
+    fn the_chats_answer_opens_ctrl_k_on_the_chats() {
+        let mut s = store();
+        crate::model::shell::acked(&mut s, &j4n_wire::Said::Open { node: "chats".into() });
+        assert!(s.ui.palette_open);
+        let found = k1(&s, &s.palette.view.query);
+        assert_eq!(found.first().map(|i| i.act.clone()), Some(Act::Chat("c1".into())), "{found:?}");
     }
 
     #[test]

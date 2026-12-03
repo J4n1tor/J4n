@@ -572,7 +572,7 @@ impl Serve {
             b if super::charts::is_chart(b) => vec![Down::Value { bind: b.into(), value: self.front.chart(&mut self.charts, b, &self.thread).unwrap_or(Json::Null), rev }],
             // the newest tasks of the thread, unless the screen asked for a window of them
             page::TASKS if !self.asked.contains_key(bind) => {
-                let (rows, show) = (self.thread_rows(), self.front.screen().show());
+                let (rows, show) = (self.listed_rows(), self.front.screen().show());
                 let plan: Vec<_> = self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).collect();
                 let total = (plan.len() + rows.len()) as u64;
                 let shown = plan.into_iter().chain(rows.iter().rev().take(TASKS_SHOWN).map(|r| task_row(r, show, self.data))).collect();
@@ -589,7 +589,7 @@ impl Serve {
         }
         let show = self.front.screen().show();
         Some(match bind {
-            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.thread_rows().iter().rev().map(|r| task_row(r, show, self.data))).collect(),
+            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.listed_rows().iter().rev().map(|r| task_row(r, show, self.data))).collect(),
             j4n_proto::CHATS if self.front.chats_on() => self.front.chat_list(),
             j4n_proto::CHATS => Vec::new(),
             page::BAR => vec![self.bar()],
@@ -907,6 +907,15 @@ impl Serve {
             Some(value) => serde_json::json!({ "field": kind, "value": value, "props": props }),
             None => serde_json::json!({ "field": "chip", "value": { "text": "nothing to draw yet", "tone": "dim" } }),
         })
+    }
+
+    /// The tasks the Tasks page lists: the thread's own on a terminal screen; for a client of the data socket the tasks of every
+    /// chat, since the app's Tasks panel is the project's work, not the work of the chat its connection is in.
+    fn listed_rows(&self) -> Vec<Row> {
+        if !self.data {
+            return self.thread_rows();
+        }
+        self.front.tasks().book().rows().into_iter().filter(|r| r.spec.doer != crate::task::HUMAN && r.spec.thread.is_some()).collect()
     }
 
     fn thread_rows(&self) -> Vec<Row> {

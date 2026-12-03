@@ -617,6 +617,11 @@ struct Pick {
 #[derive(Clone)]
 pub struct Front(Arc<Core>);
 
+/// Whether a line names a model, and another than the one held (`held`: the pin's or the binding's model, as words).
+fn other_model(named: &Option<String>, held: Option<&str>) -> bool {
+    named.as_deref().is_some_and(|m| Some(m) != held)
+}
+
 /// `lane.model` for the agent the election falls to: the model of its own `list` the word names, else none, so that agent runs on its own
 /// default (a pick made for one agent is no word for another). No list at all (a front wired to none) takes the word as typed.
 pub(crate) fn main_model_in(word: &str, list: Option<Vec<String>>) -> Option<String> {
@@ -1163,6 +1168,9 @@ impl Front {
         let operator = turn.operator;
         let due = turn.carry.or_else(|| inbox.filter(|_| brief && !turn.fresh).and_then(|i| i.due(thread, false)));
         let text = due.as_ref().filter(|d| !brief && text == d.line).map_or(text, |d| d.plain.as_str());
+        // the words that named the doer and its model are the operator's to J4n, not the doer's goal
+        let asked = self.named_rest(text);
+        let text = asked.as_deref().unwrap_or(text);
         let ids = due.as_ref().map(|d| d.ids.clone()).unwrap_or_default();
         let back = |said: Said| {
             if let Some(i) = inbox.filter(|_| !matches!(said, Said::Started { .. })) {
@@ -1689,6 +1697,14 @@ impl Front {
         Some((n.doer, model))
     }
 
+    /// The line without the words that named its doer and its model ([`named::rest`]); None when it names no doer.
+    fn named_rest(&self, text: &str) -> Option<String> {
+        let ids: Vec<&str> = self.0.who.doers().iter().map(|d| d.id()).collect();
+        let n = named::parse(text, &ids)?;
+        let used = self.0.cfg().models.models(&n.doer).filter(|l| !l.is_empty()).and_then(|list| (1..=n.words.len()).rev().find(|k| !matches!(models::resolve(&n.words[..*k].join(" "), &list), models::Resolved::None(_)))).unwrap_or(0);
+        named::rest(text, &ids, used)
+    }
+
     /// The model a line's words name for `doer`: the longest start of them that is one of the doer's models, through `model_for`. Several
     /// matches take the newest, and say so. A doer that lists no models is given none: the words are not passed on as typed.
     fn line_model(&self, thread: &str, doer: &str, words: &[String]) -> Option<String> {
@@ -1729,8 +1745,9 @@ impl Front {
                 let known: Vec<&str> = self.0.doers.iter().map(|d| d.id()).collect();
                 return Err(format!("no doer called `{doer}` (there are: {})", known.join(", ")));
             }
-            // a line that names a doer is the later word: the pin of the launch does not hold against it
-            if let Some((named, model)) = self.named(thread, text).filter(|(n, _)| n != doer) {
+            // a line that names a doer, or the pinned doer with another model, is the later word: the pin of the launch does not
+            // hold against it (`@claude sonnet` under `--doer claude --model haiku` is sonnet)
+            if let Some((named, model)) = self.named(thread, text).filter(|(n, m)| n != doer || other_model(m, cfg.model.as_deref())) {
                 let (b, route) = self.bind_to(named, model.as_deref(), "named");
                 return Ok((b, None, route));
             }
@@ -1740,11 +1757,12 @@ impl Front {
         // the operator's pick for the main lane (`:setup doer`), when it is ready; a line that names a doer is the later word
         if let Some(pick) = self.main_pick() {
             if self.0.who.ready(self.elects_as(thread), &[]).iter().any(|o| o.id == pick) {
-                if let Some((named, model)) = self.named(thread, text).filter(|(n, _)| *n != pick) {
+                let picked = self.0.cfg().main.model.clone().or(cfg.model.clone());
+                if let Some((named, model)) = self.named(thread, text).filter(|(n, m)| *n != pick || other_model(m, picked.as_deref())) {
                     let (b, route) = self.bind_to(named, model.as_deref(), "named");
                     return Ok((b, None, route));
                 }
-                let (mut b, route) = self.bind_to(pick, self.0.cfg().main.model.as_deref().or(cfg.model.as_deref()), "picked");
+                let (mut b, route) = self.bind_to(pick, picked.as_deref(), "picked");
                 // the account the operator picked with it (`lane.account`): the thread runs as that login, pinned
                 b.account = Some(self.0.live.word("lane.account", "")).filter(|a| !a.is_empty());
                 return Ok((b, None, route));
@@ -1766,13 +1784,14 @@ impl Front {
         Ok((b, said, route))
     }
 
-    /// A bound thread whose line names another doer moves there, as `:switch` does, with the way back. A line that names
-    /// nothing, or the doer the thread has, or a thread whose task is going, leaves it where it is.
+    /// A bound thread whose line names another doer, or its own doer with another model, moves there, as `:switch` does, with the
+    /// way back. A line that names nothing, or the doer and the model the thread has, or a thread whose task is going, leaves it
+    /// where it is.
     fn moved(&self, thread: &str, text: &str, b: Binding) -> Binding {
         if self.settled(thread).is_none() {
             return b;
         }
-        let Some((doer, model)) = self.named(thread, text).filter(|(d, _)| *d != b.doer) else { return b };
+        let Some((doer, model)) = self.named(thread, text).filter(|(d, m)| *d != b.doer || other_model(m, b.model.as_deref())) else { return b };
         let (now, _) = self.bind_to(doer, model.as_deref(), "named");
         let overrides = b.recent_answer().cloned();
         self.write(thread, "thread.bound", Actor::Operator, json!({ "doer": now.doer, "model": now.model, "endpoint": now.endpoint, "how": now.how, "overrides": overrides }));

@@ -9,6 +9,8 @@ use serde_json::Value as Json;
 #[serde(default)]
 pub struct TasksModel {
     pub list: Vec<Task>,
+    /// The rows of the `tasks` topic that are not tasks: the one switch, the plan and the branches, drawn above the groups.
+    pub plan: Vec<PlanRow>,
     /// What the Tasks view shows now; a fixture may set it to open on a given state.
     pub view: TasksView,
 }
@@ -170,13 +172,56 @@ pub fn commands_from_rows(rows: &[j4n_proto::Row]) -> Vec<Command> {
         .collect()
 }
 
-/// The `tasks` topic: `data` id, state, doer, model, goal, thread, spent_micros, listed_micros, started_ms, ended_ms (4b-5).
+/// A row of the `tasks` topic that is not a task: the one switch (`switch:lanes`), a plan item or a branch, which the core sends
+/// keyed `<kind>:…` and with no `data`. Read as a task it was drawn as one running since 1970.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlanRow {
+    pub key: String,
+    /// Its first cell: `switch`, `plan`, a branch's mark.
+    pub head: String,
+    /// The other cells with words: for the switch its word, then what it turns on and the needs.
+    pub words: Vec<String>,
+    pub actions: Vec<PlanAct>,
+    pub parent: Option<String>,
+}
+
+/// An action the core offers on a [`PlanRow`]: its key (`enter`, `u`), what it does, and the intent it sends.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlanAct {
+    pub key: String,
+    pub label: String,
+    pub intent: Json,
+}
+
+impl PlanRow {
+    /// A row of the topic is a task when it carries `data` or a key with no kind before a colon.
+    pub fn of(row: &j4n_proto::Row) -> Option<PlanRow> {
+        if row.data.is_some() || !row.key.contains(':') {
+            return None;
+        }
+        let mut cells = row.cells.iter().map(|c| c.text.trim().to_string()).filter(|t| !t.is_empty());
+        let head = cells.next().unwrap_or_default();
+        let actions = row
+            .actions
+            .iter()
+            .map(|a| PlanAct { key: a.key.clone(), label: a.label.clone(), intent: serde_json::to_value(&a.intent).unwrap_or_default() })
+            .collect();
+        Some(PlanRow { key: row.key.clone(), head, words: cells.collect(), actions, parent: row.parent.clone() })
+    }
+}
+
+/// The `tasks` topic: `data` id, state, doer, model, goal, thread, spent_micros, listed_micros, started_ms, ended_ms (4b-5); the
+/// rows that are not tasks go to [`TasksModel::plan`].
 pub fn from_task_rows(store: &mut Store) {
+    store.tasks.plan = store.wire.tasks.rows.iter().filter_map(PlanRow::of).collect();
     store.tasks.list = store
         .wire
         .tasks
         .rows
         .iter()
+        .filter(|row| PlanRow::of(row).is_none())
         .map(|row| {
             let d = row.data.clone().unwrap_or_default();
             let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -238,6 +283,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// The one switch comes on the `tasks` topic with no `data`: it is the switch, with its words and its keys, not a task.
+    #[test]
+    fn the_switch_row_is_not_a_task() {
+        let mut s = Store::default();
+        s.wire.tasks.rows = vec![
+            serde_json::from_value(serde_json::json!({"key": "switch:lanes", "cells": [{"text": "switch"}, {"text": "orchestrate"}, {"text": ""}, {"text": "2 unmet · look crew envoys"}], "actions": [{"key": "enter", "label": "turn orchestrate off", "intent": {"intent": "set", "kind": "setting", "id": "lanes", "field": "value", "value": "single"}}, {"key": "u", "label": "undo", "intent": {"intent": "run", "command": "undo", "args": ["e3"]}}]})).expect("a row"),
+            serde_json::from_value(serde_json::json!({"key": "t1", "cells": [], "data": {"id": "t1", "state": "running", "goal": "write it"}})).expect("a row"),
+        ];
+        from_task_rows(&mut s);
+        assert_eq!(s.tasks.list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1"]);
+        let p = &s.tasks.plan[0];
+        assert_eq!((p.head.as_str(), p.words.clone()), ("switch", vec!["orchestrate".to_string(), "2 unmet · look crew envoys".to_string()]));
+        assert_eq!(p.actions.iter().map(|a| (a.key.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("enter", "turn orchestrate off"), ("u", "undo")]);
+        let sent = crate::screens::tasks::client_of(&p.actions[0].intent);
+        assert!(matches!(sent, Some(j4n_wire::Client::Set { ref name, ref value, .. }) if name == "lanes" && value == "single"), "{sent:?}");
+    }
 
     fn ev(seq: u64) -> Event {
         Event { seq, kind: "task.note".into(), ..Event::default() }

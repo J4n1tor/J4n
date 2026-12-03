@@ -29,6 +29,18 @@ actions!(
     ]
 );
 
+/// The action an intent the core offers on a row stands for, sent as is: a setting set or a command run. Any other intent is not
+/// offered on a [`crate::model::tasks::PlanRow`].
+pub fn client_of(intent: &serde_json::Value) -> Option<j4n_wire::Client> {
+    use j4n_proto::Intent;
+    use j4n_wire::Client;
+    match serde_json::from_value::<Intent>(intent.clone()).ok()? {
+        Intent::Set { kind, id, field, value } => Some(Client::Set { id: crate::source::next_id(), kind, name: id, field, value }),
+        Intent::Run { command, args } => Some(Client::Run { id: crate::source::next_id(), command, args }),
+        _ => None,
+    }
+}
+
 pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window, cx: &mut App) {
     for ctx in ["Tasks", "Log", "Palette"] {
         cx.bind_keys([KeyBinding::new("up", Prev, Some(ctx)), KeyBinding::new("down", Next, Some(ctx)), KeyBinding::new("enter", Open, Some(ctx))]);
@@ -60,8 +72,9 @@ pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, cx: &mut App) {
 /// Brings a chat to the front as the tab in focus, opening its tab again if it was closed.
 fn show_chat(s: &mut Store, id: &str) {
     s.ui.closed.retain(|c| c != id);
-    if let Some(n) = s.chats.open(&s.ui.closed).position(|c| c.id == id) {
-        s.ui.tab = n;
+    let at = s.chats.open(&s.ui.closed).position(|c| c.id == id);
+    if let Some(n) = at {
+        s.ui.front(n);
     }
     s.ui.surface = Surface::Chat;
 }

@@ -2,7 +2,7 @@
 //! mark, time and cost. ↑↓ move, Enter opens the task's chat, `x` stops it.
 
 use super::{Forward, Next, Open, Prev, show_chat};
-use crate::model::tasks::{Task, TaskGroup, TasksModel};
+use crate::model::tasks::{PlanRow, Task, TaskGroup, TasksModel};
 use crate::model::{Note, RunState, Store, Surface};
 use crate::parts::{Dot, Press, age, caps, mark, model_label, place, sp, status_dot, tick_for, ty, usd, with_key};
 use crate::shell::keys::BackToInput;
@@ -156,6 +156,48 @@ impl TasksView {
         }
     }
 
+    /// A row that is not a task: the one switch (its word, what it turns on, the needs) or a plan or branch row, each action the
+    /// core offers a button with its key.
+    fn plan_row(&self, theme: &Theme, p: &PlanRow, n: usize, cx: &mut Context<TasksView>) -> Div {
+        let t = &theme.t;
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(sp::S10))
+            .py(px(sp::S6))
+            .px(px(sp::S12))
+            .when(p.parent.is_some(), |r| r.pl(px(sp::S12 * 2.0)))
+            .text_size(px(ty::ROW))
+            .child(caps(t, &p.head))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(t.text_muted).child(SharedString::from(p.words.join(" · "))));
+        for (i, a) in p.actions.iter().enumerate() {
+            let (intent, label) = (a.intent.clone(), a.label.clone());
+            let key = if a.key == "enter" { "↵".to_string() } else { a.key.clone() };
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("plan-{n}-{i}")))
+                    .press(t)
+                    .child(with_key(t, SharedString::from(a.label.clone()), key))
+                    .on_click(cx.listener(move |this, _, _, cx| this.act(&intent, &label, cx))),
+            );
+        }
+        row
+    }
+
+    /// A [`PlanRow`]'s action pressed: sent live; on a fixture said and not sent.
+    fn act(&mut self, intent: &serde_json::Value, label: &str, cx: &mut Context<TasksView>) {
+        let sent = super::client_of(intent);
+        if let Some(c) = sent.filter(|_| cx.global::<Outbox>().is_live()) {
+            cx.global::<Outbox>().send(c);
+            return;
+        }
+        let text = format!("{label} (a fixture: nothing was sent)");
+        self.store.update(cx, |s, cx| {
+            s.shell.note = Some(Note { text, bad: false });
+            cx.notify();
+        });
+    }
+
     fn row(&self, theme: &Theme, task: &Task, cols: Cols, selected: bool, now: u64, cx: &mut Context<TasksView>) -> Stateful<Div> {
         let t = &theme.t;
         let group = TaskGroup::of(task.state);
@@ -265,6 +307,9 @@ impl Render for TasksView {
         let mut body = div().id("tasks-body").track_scroll(&self.scroll).flex().flex_col().flex_1().min_h(px(0.0)).overflow_y_scroll().pb(px(sp::S12));
         let mut at = 0usize;
         let mut reveal = None;
+        for (n, p) in tasks.plan.iter().enumerate() {
+            body = body.child(self.plan_row(&theme, p, n, cx));
+        }
         if tasks.list.is_empty() {
             body = body.child(div().p(px(sp::S12)).text_color(t.text_muted).child("No tasks yet: a line in a chat starts one."));
         }

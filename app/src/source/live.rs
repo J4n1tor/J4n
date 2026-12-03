@@ -336,7 +336,9 @@ fn send(actions: Receiver<Client>, tx: UnboundedSender<Incoming>) {
             Some(enter) => o.writer.send(&enter).map(|()| o.here = said_in(&action)),
             None => Ok(()),
         };
-        if let Err(e) = sent.and_then(|()| o.writer.send(&action)) {
+        let sent = sent.and_then(|()| o.writer.send(&action));
+        o.here = here_after(&action, std::mem::take(&mut o.here));
+        if let Err(e) = sent {
             o.stop.stop();
             out = None;
             let _ = tx.unbounded_send(Incoming::Msg(Server::Note { text: format!("not sent: {e}"), tone: Default::default() }));
@@ -360,6 +362,19 @@ fn said_in(action: &Client) -> String {
     match action {
         Client::Say { thread, .. } => thread.clone(),
         _ => String::new(),
+    }
+}
+
+/// Not a chat: where the connection is after a command J4n may have moved it with (`:new`, `:top`).
+const MOVED: &str = "\u{1}moved";
+
+/// Where the connection is after `action`: unknown after a command (a line starting with `:`), since J4n may have moved it
+/// into another chat (`:new` enters the new chat), so the next line enters its own chat first; else where it was. A line
+/// sent after a bare `:new` on the chat that stayed in front was dropped.
+fn here_after(action: &Client, here: String) -> String {
+    match action {
+        Client::Say { text, .. } if text.trim_start().starts_with(':') => MOVED.into(),
+        _ => here,
     }
 }
 
@@ -395,7 +410,7 @@ fn open_sender(tx: &UnboundedSender<Incoming>) -> Result<Sender, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter_for, log_from};
+    use super::{enter_for, here_after, log_from};
     use j4n_wire::Client;
 
     fn say(thread: &str) -> Client {
@@ -414,6 +429,19 @@ mod tests {
         assert_eq!(chat(enter_for(&say("c1"), "main", "c1")), None);
         assert_eq!(chat(enter_for(&say(""), "main", "c1")), None);
         assert_eq!(chat(enter_for(&Client::Bye, "main", "c1")), None);
+    }
+
+    /// A command may move the connection (`:new` enters the new chat): the next line, in the chat still in front, enters that
+    /// chat first.
+    #[test]
+    fn a_line_after_a_command_enters_its_chat_first() {
+        let new = Client::Say { id: serde_json::json!(1), text: ":new".into(), with: Vec::new(), thread: "main".into() };
+        let here = here_after(&new, "main".into());
+        match enter_for(&say("main"), "main", &here) {
+            Some(Client::Enter { chat, .. }) => assert_eq!(chat, ""),
+            other => panic!("an enter first, got {other:?}"),
+        }
+        assert_eq!(here_after(&say("main"), "main".into()), "main", "a plain line leaves it where it was");
     }
 
     /// A reconnect asks the Log from the last event held; the first connect, and a Log whose head is behind it, from 500 back.

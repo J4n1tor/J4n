@@ -2,7 +2,8 @@
 //! a tool's `args` stand for what the run brings. An argument whose value is not there is left out together with the flag
 //! right before it (`--model {model}` with no model is nothing), so one `start` serves a run with a model and one without.
 //! A value never becomes a flag: one that would stand alone as an argument and starts with a dash is refused, except the prompt,
-//! which is given a space in front (a prompt of "- fix it" is still a prompt).
+//! which is given a space in front (a prompt of "- fix it" is still a prompt). A prompt that starts with `@` is given one too: pi
+//! reads an argument `@path` as a file to attach.
 
 use std::collections::BTreeMap;
 
@@ -61,7 +62,10 @@ pub fn render(template: &[String], vars: &Vars) -> Result<Vec<String>, String> {
         let wants = names(arg);
         match fill(arg, vars) {
             Some(mut text) => {
-                if wants.len() == 1 && arg == &format!("{{{}}}", wants[0]) && text.starts_with('-') {
+                let alone = wants.len() == 1 && arg == &format!("{{{}}}", wants[0]);
+                if alone && wants[0] == "prompt" && text.starts_with('@') {
+                    text.insert(0, ' ');
+                } else if alone && text.starts_with('-') {
                     if wants[0] == "prompt" {
                         text.insert(0, ' ');
                     } else {

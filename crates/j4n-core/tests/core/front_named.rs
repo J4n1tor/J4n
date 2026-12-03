@@ -238,3 +238,49 @@ fn a_first_line_that_names_a_doer_goes_past_the_pin_of_the_launch() {
     g.turn("build it");
     assert_eq!(g.front.binding("main").unwrap().how, "pinned");
 }
+
+/// A line that names the pinned doer with another model is the later word too: `@claude sonnet` under `--doer claude --model
+/// haiku` binds sonnet; the same doer and model, or the doer alone, keep the pin; and on the bound thread a line naming its own
+/// doer with another model moves it there.
+#[test]
+fn a_line_naming_the_pinned_doer_with_another_model_binds_that_model() {
+    let pinned = |model: &'static str| {
+        let (_, cfg) = held(None);
+        move |c: &mut j4n_core::front::Cfg| {
+            cfg(c);
+            c.doer = Some("claude".into());
+            c.model = Some(model.into());
+        }
+    };
+    let f = fx(vec![chatty("claude", &["a", "b", "c"])], pinned("haiku"));
+    f.turn("@claude sonnet reply with the one word: one");
+    let b = f.front.binding("main").unwrap();
+    assert_eq!((b.doer.as_str(), b.model.as_deref(), b.how.as_str()), ("claude", Some("sonnet"), "named"));
+    assert_eq!(f.tasks().last().unwrap().spec.tune.model.as_deref(), Some("sonnet"), "the line runs on sonnet");
+    f.turn("@claude haiku and now back");
+    let b = f.front.binding("main").unwrap();
+    assert_eq!((b.model.as_deref(), b.how.as_str()), (Some("haiku"), "named"), "the bound thread moves to the model named");
+    let g = fx(vec![chatty("claude", &["a", "b"])], pinned("haiku"));
+    g.turn("@claude haiku for this");
+    assert_eq!(g.front.binding("main").unwrap().how, "pinned", "the pin's own model keeps the pin");
+    g.turn("@claude for this");
+    assert_eq!(g.front.binding("main").unwrap().how, "pinned");
+}
+
+/// The words that named the doer and its model are not the doer's goal: `@pi deepseek 4.1, answer in one word` gives pi
+/// `answer in one word`, and `rest` leaves a line that names no doer alone.
+#[test]
+fn the_goal_leaves_out_the_words_that_named_the_doer_and_its_model() {
+    use j4n_core::front::named::rest;
+    let ids = ["pi", "claude"];
+    assert_eq!(rest("@pi deepseek 4.1, answer in one word", &ids, 2).as_deref(), Some("answer in one word"));
+    assert_eq!(rest("@pi with deepseek to build a game", &ids, 1).as_deref(), Some("to build a game"));
+    assert_eq!(rest("pi: build a game", &ids, 0).as_deref(), Some("build a game"));
+    assert_eq!(rest("@pi", &ids, 0), None, "nothing left: the line stays as it was");
+    assert_eq!(rest("build a game with pi", &ids, 0), None);
+    let (_, cfg) = held(None);
+    let f = fx(vec![chatty("claude", &["a"]), chatty("pi", &["b"])], cfg);
+    f.turn("@pi deepseek/deepseek-v4.1-flash-1017, answer in one word: what is two plus two?");
+    let t = f.tasks().last().unwrap().clone();
+    assert_eq!((t.spec.doer.as_str(), t.spec.goal.as_str()), ("pi", "answer in one word: what is two plus two?"), "{}", f.rig.dump());
+}

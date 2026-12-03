@@ -359,7 +359,7 @@ impl Shell {
             if group == Group::Chats {
                 let count = s.chats.open(&s.ui.closed).count();
                 if n < count {
-                    s.ui.tab = n;
+                    s.ui.front(n);
                 }
             } else if let Some(surface) = group.surfaces().get(n) {
                 s.ui.surface = *surface;
@@ -643,7 +643,13 @@ impl Render for Shell {
                     s.ui.tab = s.ui.tab.min(count.saturating_sub(1));
                 })
             }))
-            .on_action(cx.listener(|this, _: &SplitView, _, cx| this.ui(cx, |s| s.ui.split = !s.ui.split)))
+            .on_action(cx.listener(|this, _: &SplitView, _, cx| {
+                this.ui(cx, |s| {
+                    s.ui.split = !s.ui.split;
+                    let count = s.chats.open(&s.ui.closed).count();
+                    s.ui.other_tab(count);
+                })
+            }))
             .on_action(cx.listener(|this, _: &ToggleWaiting, window, cx| this.toggle(Panel::Waiting, true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTasks, window, cx| this.toggle(Panel::Tasks, true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle(Panel::Terminal, true, window, cx)))
@@ -905,7 +911,7 @@ impl Shell {
                 if places {
                     el = el.child(div().flex_none().child(place(t, &chat.place)));
                 }
-                el.on_click(cx.listener(move |this, _, _, cx| this.ui(cx, |st| st.ui.tab = n)))
+                el.on_click(cx.listener(move |this, _, _, cx| this.ui(cx, |st| st.ui.front(n))))
             }))
             .into_any_element()
     }

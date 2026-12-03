@@ -234,6 +234,13 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
             .line_height(relative(ty::PROSE_LINE))
             .child(prose(t, text, tail))
             .into_any_element(),
+        Block::Note { text } => div()
+            .max_w(px(PROSE_MAX))
+            .text_size(px(ty::ROW))
+            .line_height(relative(ty::PROSE_LINE))
+            .text_color(t.text_muted)
+            .child(SharedString::from(text.clone()))
+            .into_any_element(),
         Block::Table { head, rows } => table(t, head, rows).into_any_element(),
         Block::Code { text } => div()
             .max_w(px(PROSE_MAX))

@@ -94,7 +94,18 @@ pub fn from_busy_value(store: &mut Store, value: &Json) {
     }
 }
 
+/// The words Ctrl+K opens with for `:chats`: its rows `Chat · <name>`.
+pub const CHATS_QUERY: &str = "chat · ";
+
 pub fn acked(store: &mut Store, said: &Said) {
+    // J4n's answer to `:chats` is the list of the chats: Ctrl+K opens on them.
+    if let Said::Open { node } = said {
+        if node == "chats" {
+            store.palette.view.query = CHATS_QUERY.into();
+            store.ui.palette_open = true;
+        }
+        return;
+    }
     let text = match said {
         Said::Started { task } => format!("started {task}"),
         Said::Steered { task } => format!("sent to {task}"),

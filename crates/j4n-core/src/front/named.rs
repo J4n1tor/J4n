@@ -26,6 +26,26 @@ pub(super) fn clean(token: &str) -> String {
     token.trim_matches(|c: char| ",.;:!?\"'()".contains(c)).to_lowercase()
 }
 
+/// What `line` asks once the words that named its doer and its model are left out: `@pi deepseek 4.1 to build a game` with the two
+/// model words used is `to build a game`. `used`: how many of [`Named::words`] named the model. None when the line names no doer
+/// or nothing is left; a doer is never handed its own name as the start of its goal (pi reads `@…` as a file).
+pub fn rest(line: &str, ids: &[&str], used: usize) -> Option<String> {
+    parse(line, ids)?;
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let mut taken = 0;
+    let mut at = 1;
+    while taken < used && at < tokens.len() {
+        let w = clean(tokens[at]);
+        if !(w.is_empty() || taken == 0 && BETWEEN.contains(&w.as_str())) {
+            taken += 1;
+        }
+        at += 1;
+    }
+    let rest = tokens[at.min(tokens.len())..].join(" ");
+    let rest = rest.trim_start_matches([',', ':', ';']).trim();
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
 /// The doer among `ids` that `line` names in exact syntax, if it names one.
 pub fn parse(line: &str, ids: &[&str]) -> Option<Named> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
