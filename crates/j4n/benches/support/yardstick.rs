@@ -379,7 +379,7 @@ pub fn turn(pause: Option<f64>) -> String {
 /// Open the world of `project` and `home` as the binary does, on the screen's thread.
 pub fn open(project: &Path, home: &Path, claude: &str) -> World {
     let opts = Opts { doer: None, model: None, approval: None, wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    wire::open(Setup { root: project.to_path_buf(), home: home.to_path_buf(), claude: claude.to_string() }, &opts, true, "main").unwrap_or_else(|e| panic!("the world opens: {e}"))
+    wire::open(Setup { root: project.to_path_buf(), home: home.to_path_buf(), claude: Some(claude.to_string()) }, &opts, true, "main").unwrap_or_else(|e| panic!("the world opens: {e}"))
 }
 
 // ---- the screen loop, drawn into memory ----

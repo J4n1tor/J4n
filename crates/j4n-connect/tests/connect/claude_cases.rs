@@ -1370,14 +1370,15 @@ fn the_claude_child_does_not_see_the_apps_socket_token_and_session_and_does_see_
     assert!(env.contains("CLAUDE_CODE_OAUTH_TOKEN=tok-of-the-account") && env.contains("CLAUDE_CODE_ENABLE_TODO_TOOLS=1") && env.contains("PATH="), "{env}");
 }
 
-/// Under the scope `project` the row's `profile.project` is added to every child, its flags after the others and its environment with the
-/// profile's; with the scope off (`user`, the default of a bare config) the argv is what it was.
+/// The scope's profile (`Connector::scope`) is added to every child, its flags after the others; under the scope `project` its environment
+/// too. With the scope off (`user`) the profile is the one `scope` gives for it, and its environment is not added.
 #[test]
-fn the_project_scope_adds_its_flags_and_environment_to_every_child_and_off_adds_nothing() {
-    let project = Profile { args: vec!["--setting-sources".into(), "project,local".into(), "--strict-mcp-config".into()], env: [("SCOPE".to_string(), "project".to_string())].into(), reads: None };
+fn the_project_scope_adds_its_flags_and_environment_to_every_child_and_off_adds_only_the_users_sources() {
+    let project = Profile { args: vec!["--setting-sources".into(), "".into(), "--strict-mcp-config".into()], env: [("SCOPE".to_string(), "project".to_string())].into(), reads: None };
+    let user = Profile { args: vec!["--setting-sources".into(), "user".into()], ..Profile::default() };
     let started = |scoped: bool| {
         let rig = Rig::playing_with("two-turns.jsonl", |cfg| {
-            (cfg.scoped, cfg.project) = (scoped, project.clone());
+            (cfg.scoped, cfg.project) = (scoped, if scoped { project.clone() } else { user.clone() });
         });
         let mut spec = TaskSpec::new("look", "claude");
         spec.tune = Tune { model: Some("haiku".into()), endpoint: None, effort: None, mode: Mode::Read };
@@ -1385,8 +1386,9 @@ fn the_project_scope_adds_its_flags_and_environment_to_every_child_and_off_adds_
         done(&rig, &id);
         starts(&rig).remove(0)
     };
-    assert!(started(true).ends_with("--model haiku --setting-sources project,local --strict-mcp-config"), "{}", started(true));
-    assert!(!started(false).contains("--strict-mcp-config"), "{}", started(false));
+    assert!(started(true).ends_with("--model haiku --setting-sources  --strict-mcp-config"), "the empty sources are one argument: {}", started(true));
+    let off = started(false);
+    assert!(off.ends_with("--model haiku --setting-sources user") && !off.contains("--strict-mcp-config"), "{off}");
 }
 
 /// The row of claude ships the project scope (read from `claude --help` 2.1.323 and a child's init frame), and `set_scope` is what tells the
@@ -1401,11 +1403,57 @@ fn the_row_of_claude_ships_the_project_scope_and_the_setting_tells_the_config() 
     list.set_scope(true);
     let cfg = of(&list);
     assert!(cfg.scoped);
-    assert_eq!(cfg.project.args[..4], ["--setting-sources", "project,local", "--strict-mcp-config", "--no-chrome"]);
+    assert_eq!(cfg.project.args[..4], ["--setting-sources", "", "--strict-mcp-config", "--no-chrome"]);
     let denied = cfg.project.args.last().unwrap();
     for tool in ["ListAgents", "SendMessage", "PushNotification", "RemoteTrigger", "DesignSync"] {
         assert!(denied.split(',').any(|t| t == tool), "{tool} is denied: {denied}");
     }
+}
+
+/// A claude child loads no settings file of the project, whose hooks run outside the Gate and can answer J4n's question for
+/// it. Under `doer.scope = project` the sources are `""` (none), under `user` only the operator's (`user`); `doer.project_settings` on gives
+/// back `project,local` under `project` and every source under `user`. The notes claude would read by itself are then J4n's to give: the
+/// row's `reads` count only while the project's settings are loaded.
+#[test]
+fn a_claude_child_loads_no_project_settings_unless_the_operator_turns_them_on_and_its_notes_follow() {
+    let layer = Layer::new(LayerKind::Pack, "agents", vec![SourceFile { path: "connectors/agents.toml".into(), text: include_str!("../../../../packs/base/connectors/agents.toml").into() }]);
+    let (mut list, said) = j4n_connect::manifest::Connectors::load(&Tables::load(vec![layer]).0);
+    assert!(said.is_empty(), "{said:?}");
+    let sources = |list: &j4n_connect::manifest::Connectors| {
+        let cfg = j4n_connect::claude::Config::from_connector(list.all().iter().find(|c| c.id == "claude").unwrap(), Default::default());
+        let at = cfg.project.args.iter().position(|a| a == "--setting-sources");
+        (at.map(|i| cfg.project.args[i + 1].clone()), cfg.project.args.iter().filter(|a| *a == "--setting-sources").count() <= 1)
+    };
+    let files = |list: &j4n_connect::manifest::Connectors| list.reads()("claude", Some("work")).files;
+    let row_files = ["CLAUDE.md|AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/*"];
+    list.set_scope(true);
+    assert_eq!(sources(&list), (Some(String::new()), true), "project scope: no settings file");
+    assert!(files(&list).is_empty());
+    list.set_scope(false);
+    assert_eq!(sources(&list), (Some("user".into()), true), "user scope: the operator's own only");
+    assert!(files(&list).is_empty());
+    list.set_project_settings(true);
+    assert_eq!(sources(&list), (None, true), "user scope with the project's settings on: as the tool loads itself");
+    assert_eq!(files(&list), row_files);
+    list.set_scope(true);
+    assert_eq!(sources(&list), (Some("project,local".into()), true), "project scope with the project's settings on");
+    assert_eq!(files(&list), row_files);
+}
+
+/// A claude row whose `profile.project` names no sources (one Connect found on the machine, or one a home layer wrote) loads no settings
+/// file under `doer.scope = project` either: the scope adds `--setting-sources ""`, or `project,local` with `doer.project_settings` on.
+#[test]
+fn a_claude_row_whose_project_profile_names_no_sources_still_loads_no_project_settings() {
+    let layer = Layer::new(LayerKind::Pack, "agents", vec![SourceFile { path: "connectors/agents.toml".into(), text: include_str!("../../../../packs/base/connectors/agents.toml").into() }]);
+    let (list, _) = j4n_connect::manifest::Connectors::load(&Tables::load(vec![layer]).0);
+    let mut row = list.all().iter().find(|c| c.id == "claude").unwrap().clone();
+    row.profile.project = Profile::default();
+    (row.scoped, row.project_settings) = (true, false);
+    assert_eq!(row.scope().args, ["--setting-sources", ""]);
+    row.project_settings = true;
+    assert_eq!(row.scope().args, ["--setting-sources", "project,local"]);
+    row.scoped = false;
+    assert!(row.scope().args.is_empty(), "user scope with the project's settings on: as the tool loads itself");
 }
 
 // ---- a chat's tool list ----
@@ -1438,6 +1486,83 @@ fn a_task_with_no_tool_list_or_an_empty_one_is_started_exactly_as_before_and_a_n
         plain.push(starts(&rig)[0].clone());
     }
     assert!(plain.iter().all(|a| *a == plain[0] && !a.contains("--tools") && !a.contains("--disallowedTools")), "{plain:?}");
+}
+
+// ---- a live child and the wall it runs behind ----
+
+/// A box whose wall is a marker before the program (`env MARKER=boxed`): it runs anywhere, and its site has a wall.
+pub(crate) fn marked_box(lp: &mut j4n_core::task::Config) {
+    use j4n_connect::place::{Boxed, boxed};
+    let text = "api = 1\n[[box]]\nid = \"marked\"\nprobe = [\"true\"]\npre = [\"env\", \"MARKER=boxed\"]\nro = []\nrw = []\nhide_dir = []\nhide_file = []\nend = []\n";
+    let (rows, problems) = boxed::rows(&Tables::load(vec![Layer::new(LayerKind::Pack, "boxes", vec![SourceFile { path: "boxes/m.toml".into(), text: text.into() }])]).0);
+    assert!(problems.is_empty(), "{problems:?}");
+    let here = Arc::new(j4n_core::place::Here::new(&lp.home, &lp.root, j4n_core::place::checkpoint::Cfg::default()));
+    let (home, j4n_home) = (lp.home.clone(), lp.home.join(".j4n"));
+    lp.places.push(Arc::new(Boxed::new("box", here, rows, &j4n_core::setting::Settings::from_pairs([]), &home, &j4n_home)));
+}
+
+/// A claude that answers each message it is sent with a result, for as long as it lives, and logs how it was started.
+fn turns_rig() -> Rig {
+    let body = format!("echo \"start $*\" >> \"$FAKE_LOG\"\nwhile IFS= read -r l; do\n{INIT}\n{}\ndone", result("ok"));
+    let bin = crate::world::Scratch::new("bin");
+    let log = bin.join("log");
+    let program = script(&bin, "claude", &body);
+    Rig::over(bin, config(&program, &[("FAKE_LOG", log.to_str().unwrap())]), marked_box)
+}
+
+/// A task of `place` that carries on in the session `session` (None: a new one).
+fn turn(rig: &Rig, place: &str, session: Option<&j4n_core::task::SessionRef>) -> String {
+    turn_reading(rig, place, session, &[])
+}
+
+/// [`turn`], with a step's `reads`: paths the wall shows read-only.
+fn turn_reading(rig: &Rig, place: &str, session: Option<&j4n_core::task::SessionRef>, reads: &[&str]) -> String {
+    let mut spec = TaskSpec::new("go", "claude");
+    spec.tune.mode = Mode::Write;
+    spec.place = place.into();
+    spec.resume = session.cloned();
+    spec.reads = reads.iter().map(|r| r.to_string()).collect();
+    let id = rig.tasks.spawn(spec, Actor::Operator).unwrap_or_else(|e| panic!("{e}"));
+    done(rig, &id);
+    id
+}
+
+#[test]
+fn a_live_child_started_unboxed_is_not_reused_for_a_turn_behind_the_box_and_the_conversation_is_resumed() {
+    let rig = turns_rig();
+    let first = turn(&rig, "here", None);
+    let session = rig.tasks.book().get(&first).unwrap().session.expect("it knows its session");
+    let second = turn(&rig, "box", Some(&session));
+    let all = starts(&rig);
+    assert_eq!(all.len(), 2, "a new child behind the box: {all:?}");
+    assert!(all[1].ends_with("--resume S"), "{all:?}");
+    let notices = events(&rig, &second, "run.notice");
+    assert!(notices.iter().any(|n| n["text"].as_str().is_some_and(|t| t.contains(j4n_connect::pool::RELAUNCHED))), "the pool replaced it: {notices:?}");
+}
+
+#[test]
+fn turns_behind_the_same_wall_share_the_child_and_a_turn_through_via_signs_as_the_box() {
+    let rig = turns_rig();
+    let first = turn(&rig, "box", None);
+    let session = rig.tasks.book().get(&first).unwrap().session.expect("it knows its session");
+    turn(&rig, "box", Some(&session));
+    assert_eq!(starts(&rig).len(), 1, "another task behind the same wall takes the same child: {:?}", starts(&rig));
+    turn(&rig, &format!("@{first}"), Some(&session));
+    assert_eq!(starts(&rig).len(), 1, "a turn where the boxed task worked is behind its box: {:?}", starts(&rig));
+    let unboxed = turn(&rig, "here", Some(&session));
+    assert_eq!(starts(&rig).len(), 2, "and a turn unboxed is not: {:?}", starts(&rig));
+    assert!(!events(&rig, &unboxed, "run.notice").is_empty());
+}
+
+#[test]
+fn a_turn_behind_the_box_that_shows_other_paths_through_it_gets_its_own_child() {
+    let rig = turns_rig();
+    let first = turn_reading(&rig, "box", None, &["/srv/a"]);
+    let session = rig.tasks.book().get(&first).unwrap().session.expect("it knows its session");
+    turn_reading(&rig, "box", Some(&session), &["/srv/a"]);
+    assert_eq!(starts(&rig).len(), 1, "the same reads, the same wall: {:?}", starts(&rig));
+    turn_reading(&rig, "box", Some(&session), &["/srv/b"]);
+    assert_eq!(starts(&rig).len(), 2, "other reads are another wall: {:?}", starts(&rig));
 }
 
 // ---- the stop bridge: J4n's Stop hook, and no request left unanswered ----

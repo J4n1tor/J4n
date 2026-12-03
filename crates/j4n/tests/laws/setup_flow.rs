@@ -46,7 +46,7 @@ fn open_as(d: &Dirs, root: &Path, claude: &str, doer: Option<&str>) -> World {
 /// [`open_as`], with the launch's `--model` too.
 fn open_pinned(d: &Dirs, root: &Path, claude: &str, doer: Option<&str>, model: Option<&str>) -> World {
     let opts = Opts { doer: doer.map(String::from), model: model.map(String::from), approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: root.to_path_buf(), home: d.j4n_home(), claude: claude.into() };
+    let setup = Setup { root: root.to_path_buf(), home: d.j4n_home(), claude: Some(claude.into()) };
     let w = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
     answered(&w);
     w

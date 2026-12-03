@@ -1,0 +1,9 @@
+api = 1
+
+# The decider's price, for the cap on the kit's Jev spend (`kit.jev_usd`): a request whose reply names no dollars is counted
+# at its tokens times this. Measured, not quoted.
+[[model]]
+id = "jev-latest"
+doc = "The decider of `connector jev`, and what its tokens cost."
+connector = "jev"
+endpoints = [{ host = "typesafe", p_in = 0.042, p_out = 0.042 }]

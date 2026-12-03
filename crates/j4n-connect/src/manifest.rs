@@ -31,6 +31,73 @@ use std::time::Duration;
 /// How long a probe is given.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
 
+/// An entry of a connector's `login`: where the program keeps its login and its own state (`~/.claude`), which a box binds writable.
+/// The table form also walls the parts of it that run programs later, outside the box (its settings, hooks, agents): `ro` are bound
+/// read-only inside it, `private` are folders the box gives an empty one of its own, `make` makes a missing `ro` or `private` part first
+/// (an empty folder for a name ending in `/`, `{}` for a `.json` file, else an empty file) so the wall always has a target, and `copy`
+/// shows a file as a copy made when the box starts, nothing of it written back. A part is a relative path; a `*` part is every folder there.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Login {
+    pub path: String,
+    pub ro: Vec<String>,
+    pub make: bool,
+    pub private: Vec<String>,
+    pub copy: bool,
+}
+
+impl Login {
+    /// Whether it walls anything inside its path, or is shown as a copy.
+    pub fn walled(&self) -> bool {
+        !self.ro.is_empty() || !self.private.is_empty() || self.copy
+    }
+}
+
+impl From<&str> for Login {
+    fn from(path: &str) -> Login {
+        Login { path: path.into(), ..Login::default() }
+    }
+}
+
+/// A login is its path, whatever it walls.
+impl PartialEq<&str> for Login {
+    fn eq(&self, other: &&str) -> bool {
+        self.path == *other
+    }
+}
+
+impl<'de> Deserialize<'de> for Login {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Login, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Form {
+            path: String,
+            #[serde(default)]
+            ro: Vec<String>,
+            #[serde(default)]
+            make: bool,
+            #[serde(default)]
+            private: Vec<String>,
+            #[serde(default)]
+            copy: bool,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Entry {
+            Path(String),
+            Form(Form),
+        }
+        let f = match Entry::deserialize(d)? {
+            Entry::Path(path) => return Ok(Login { path, ..Login::default() }),
+            Entry::Form(f) => f,
+        };
+        // a part is inside the login's path: never absolute, never above it
+        if let Some(bad) = f.ro.iter().chain(&f.private).find(|p| p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c == ".")) {
+            return Err(serde::de::Error::custom(format!("login `{}`: `{bad}` is not a path inside it", f.path)));
+        }
+        Ok(Login { path: f.path, ro: f.ro, make: f.make, private: f.private, copy: f.copy })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Is {
@@ -389,6 +456,9 @@ pub struct Connector {
     /// The setting `doer.scope` is `project`, told by the wire: the child gets the row's `profile.project`. Not a field of a row.
     #[serde(skip)]
     pub scoped: bool,
+    /// The setting `doer.project_settings`, told by the wire: a claude child loads the project's own settings files. Not a field of a row.
+    #[serde(skip)]
+    pub project_settings: bool,
     /// J4n's own key file for this connector (`<home>/keys/<id>`), told by the wire for a row that has a `key`. Not a field of a row.
     #[serde(skip)]
     pub kept: Option<std::path::PathBuf>,
@@ -411,7 +481,7 @@ pub struct Connector {
     #[serde(skip)]
     pub pass_all: Vec<String>,
     #[serde(default)]
-    pub login: Vec<String>,
+    pub login: Vec<Login>,
     /// `false`: a tool of this connector runs with the network cut where a box can cut it (place `box`), whatever `box.net` says. Left out, `box.net` decides.
     #[serde(default)]
     pub net: Option<bool>,
@@ -510,6 +580,29 @@ impl Kind for Connector {
 }
 
 impl Connector {
+    /// What every claude child is started with for the setting `doer.scope`, beyond its profile. Under `project`, the row's `profile.project`
+    /// and no settings file (`--setting-sources ""`, added when the profile names no sources: a row Connect found, or one a home layer wrote,
+    /// would otherwise load the project's hooks); under `user`, the operator's own settings and no project's (`--setting-sources user`). With
+    /// `doer.project_settings` on, the project's settings come back: `project,local` under `project`, and under `user` no sources flag, as the
+    /// tool loads itself.
+    pub fn scope(&self) -> Profile {
+        let mut p = if self.scoped { self.profile.project.clone() } else { Profile { args: vec!["--setting-sources".into(), "user".into()], ..Profile::default() } };
+        let sources = if self.project_settings { "project,local" } else { "" };
+        match p.args.iter().position(|a| a == "--setting-sources") {
+            Some(i) if self.project_settings && self.scoped && i + 1 < p.args.len() => p.args[i + 1] = sources.into(),
+            Some(i) if self.project_settings => drop(p.args.drain(i..(i + 2).min(p.args.len()))),
+            Some(_) => {}
+            None if self.scoped => p.args.extend(["--setting-sources".to_string(), sources.to_string()]),
+            None => {}
+        }
+        p
+    }
+
+    /// The paths of its `login`, as a launch names them.
+    pub fn login_paths(&self) -> Vec<String> {
+        self.login.iter().map(|l| l.path.clone()).collect()
+    }
+
     /// The program, which the dialects that start one must have.
     pub fn program(&self) -> &str {
         self.program.as_deref().unwrap_or_default()
@@ -769,7 +862,7 @@ impl Connector {
         if self.probe.signed.is_empty() {
             // a key J4n keeps signs it in only where it was given (it is then in `env`)
             let keyed = self.secrets.iter().any(|(n, r)| !r.starts_with("kept:") || set(n));
-            return !self.probe.auth.is_empty() || keyed || self.login.iter().all(|l| !l.starts_with("~/")) || self.login.iter().any(|l| there(l));
+            return !self.probe.auth.is_empty() || keyed || self.login.iter().all(|l| !l.path.starts_with("~/")) || self.login.iter().any(|l| there(&l.path));
         }
         self.probe.signed.iter().any(|s| s.strip_prefix('$').map_or_else(|| there(s), set))
     }
@@ -1008,6 +1101,11 @@ impl Connectors {
         self.list.iter_mut().for_each(|c| c.scoped = project);
     }
 
+    /// The setting `doer.project_settings`: on, a claude child loads the project's own settings files again (see [`Connector::scope`]).
+    pub fn set_project_settings(&mut self, on: bool) {
+        self.list.iter_mut().for_each(|c| c.project_settings = on);
+    }
+
     /// The doers a task of `role` is started lean for, and whose `lean` profile says something: the places a `light` line may go to. With the
     /// setting `profile` at `full`, or a `lean` that is empty, none.
     pub fn lean_doers(&self, role: &str) -> Vec<String> {
@@ -1021,7 +1119,10 @@ impl Connectors {
         move |doer, role| {
             let Some(c) = rows.iter().find(|c| c.id == doer) else { return j4n_core::front::Reads::default() };
             let lean = c.profile.lean.reads.as_ref().filter(|_| c.pick.lean(&c.profile.lean_for, role));
-            j4n_core::front::Reads { files: lean.unwrap_or(&c.reads).clone(), imports: c.imports, lean: lean.is_some() }
+            // a claude child given no project source reads none of the project's notes by itself, so J4n gives them
+            let unsourced = c.dialect == Dialect::ClaudeStream && !c.project_settings;
+            let files = if unsourced { Vec::new() } else { lean.unwrap_or(&c.reads).clone() };
+            j4n_core::front::Reads { files, imports: c.imports, lean: lean.is_some() }
         }
     }
 

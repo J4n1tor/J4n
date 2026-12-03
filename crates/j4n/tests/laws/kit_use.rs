@@ -39,7 +39,7 @@ fn open_kept(d: &Dirs, doer: &str, gateway: Option<&Mock>) -> World {
         let mine = format!("api = 1\n[[connector]]\nid = \"own\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\"]\n", g.url(), key.display());
         fs::write(d.j4n_home().join("connectors/mine.toml"), mine).unwrap();
     }
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let w = crate::support::opened(|| wire::open(setup.clone(), &opts(doer), true, "main"));
     assert!(w.notices.is_empty(), "{:?}", w.notices);
     w

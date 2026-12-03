@@ -305,3 +305,140 @@ fn a_rule_reads_whether_the_work_was_applied_as_the_task_ended() {
     assert_eq!(rig.tasks.book().rows().iter().filter(|r| r.spec.doer == "check").count(), 1);
     assert_eq!(rig.of_kind("task.applied")[0].data["auto"], true, "and it says the place did it as the task ended");
 }
+
+/// The lane under the name of another place: a boxed place or its twin, as far as the loop can tell.
+struct Named(&'static str, Handle);
+
+impl Place for Named {
+    fn id(&self) -> &str {
+        self.0
+    }
+
+    fn prepare(&self, cx: &Prepare) -> Result<Site, Problem> {
+        self.1.prepare(cx)
+    }
+
+    fn wrap(&self, site: &Site, launch: Launch) -> Launch {
+        self.1.wrap(site, launch)
+    }
+
+    fn settle(&self, site: &Site) -> Settled {
+        self.1.settle(site)
+    }
+
+    fn site_of(&self, task: &str) -> Option<Site> {
+        self.1.site_of(task)
+    }
+}
+
+/// A check a rule starts about a change made in a box runs behind the box, whatever place the rule names (`here` becomes `box`,
+/// `worktree` becomes `worktree-box`, and behind the sealed box `sealed` and `worktree-sealed`); about a change made unboxed, the rule's
+/// place stands.
+#[test]
+fn a_check_a_rule_starts_about_a_boxed_change_runs_boxed_and_about_an_unboxed_one_where_the_rule_says() {
+    let cases = [("worktree-box", "here", "box"), ("box", "worktree", "worktree-box"), ("worktree", "here", "here"), ("box", "lane", "lane"), ("worktree-sealed", "here", "sealed"), ("sealed", "worktree", "worktree-sealed")];
+    for (from, named, want) in cases {
+        let lane = Lane::applying(PathBuf::from("/lanes"));
+        let checker = Scripted::new("check", vec![vec![end("green")]]);
+        let rules = format!("[[rule]]\nid = \"after\"\non = \"task.settled\"\nwhen = \"fold.tasks[task].applied and fold.tasks[task].doer == 'd'\"\nthen = \"start\"\ndoer = \"check\"\nplace = \"{named}\"\ntext = \"check {{task}}\"\n");
+        let places: Vec<Arc<dyn Place>> = ["box", "worktree-box", "sealed", "worktree-sealed", "worktree"].into_iter().map(|n| Arc::new(Named(n, Handle(lane.clone()))) as Arc<dyn Place>).chain([Arc::new(Handle(lane.clone())) as Arc<dyn Place>]).collect();
+        let rig = Rig::based(vec![Scripted::new("d", vec![vec![end("ok")]]), checker], &rules, move |c| c.places.extend(places));
+        let first = in_lane(&rig, "d", from);
+        assert!(rig.finished(&first).applied.is_some());
+        settle(&rig);
+        let rows = rig.tasks.book().rows();
+        let check = rows.iter().find(|r| r.spec.doer == "check").unwrap_or_else(|| panic!("{from}: the rule started a check"));
+        assert_eq!(check.spec.place, want, "a change made in {from}, a rule that names {named}");
+    }
+}
+
+/// A task that works where a boxed one did (`@t5`) is behind that box: a check a rule starts about its change stays boxed too,
+/// though the task's own place is named `@t5`.
+#[test]
+fn a_check_a_rule_starts_about_a_change_made_where_a_boxed_task_worked_runs_boxed() {
+    let lane = Lane::new(PathBuf::from("/lanes"), false);
+    let checker = Scripted::new("check", vec![vec![end("green")], vec![end("green")]]);
+    let rules = "[[rule]]\nid = \"after\"\non = \"task.settled\"\nwhen = \"fold.tasks[task].doer == 'd'\"\nthen = \"start\"\ndoer = \"check\"\nplace = \"here\"\ntext = \"check {task}\"\n";
+    let places: Vec<Arc<dyn Place>> = vec![Arc::new(Named("box", Handle(lane.clone()))), Arc::new(Handle(lane.clone()))];
+    let rig = Rig::based(vec![Scripted::new("d", vec![vec![end("ok")], vec![end("ok")]]), checker], rules, move |c| c.places.extend(places));
+    let first = in_lane(&rig, "d", "box");
+    rig.finished(&first);
+    settle(&rig);
+    let second = in_lane(&rig, "d", &format!("@{first}"));
+    rig.finished(&second);
+    settle(&rig);
+    let rows = rig.tasks.book().rows();
+    let checks: Vec<&str> = rows.iter().filter(|r| r.spec.doer == "check").map(|r| r.spec.place.as_str()).collect();
+    assert_eq!(checks, ["box", "box"], "{}", rig.dump());
+}
+
+/// With `box.all` (BOX-FIXES U6) every task of the folder goes to the boxed twin of its place, whatever its doer: an
+/// operator's task in `here` or `worktree`, a reading one, and the check a rule starts in `here` about a change, all behind the sealed
+/// box with `sealed`, behind the box with `box`. A place it does not box (`lane`) is kept, and where the twin is not described the task
+/// fails for want of it, never runs unboxed.
+#[test]
+fn with_box_all_every_task_of_the_folder_the_check_a_rule_starts_too_goes_to_the_boxed_twin_of_its_place() {
+    use j4n_core::setting::Settings;
+    use j4n_core::value::Value;
+    for (all, here, worktree) in [("sealed", "sealed", "worktree-sealed"), ("box", "box", "worktree-box")] {
+        let lane = Lane::applying(PathBuf::from("/lanes"));
+        let checker = Scripted::new("check", vec![vec![end("green")]; 4]);
+        let rules = "[[rule]]\nid = \"after\"\non = \"task.settled\"\nwhen = \"fold.tasks[task].applied and fold.tasks[task].doer == 'd'\"\nthen = \"start\"\ndoer = \"check\"\nplace = \"here\"\ntext = \"check {task}\"\n";
+        let places: Vec<Arc<dyn Place>> = ["box", "worktree-box", "sealed", "worktree-sealed", "worktree"].into_iter().map(|n| Arc::new(Named(n, Handle(lane.clone()))) as Arc<dyn Place>).chain([Arc::new(Handle(lane.clone())) as Arc<dyn Place>]).collect();
+        let rig = Rig::based(vec![Scripted::new("d", vec![vec![end("ok")]; 4]), checker], rules, move |c| {
+            c.places.extend(places);
+            c.settings = Settings::from_pairs([("box.all", Value::text(all))]);
+        });
+        let a = in_lane(&rig, "d", "here");
+        let mut spec = TaskSpec::new("look", "d");
+        spec.tune.mode = j4n_core::task::Mode::Read;
+        let read = rig.tasks.spawn(spec, Actor::Operator).unwrap();
+        let w = in_lane(&rig, "d", "worktree");
+        let kept = in_lane(&rig, "d", "lane");
+        for id in [&a, &read, &w, &kept] {
+            rig.finished(id);
+        }
+        settle(&rig);
+        let rows = rig.tasks.book().rows();
+        let place = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.spec.place.clone()).unwrap_or_default();
+        assert_eq!([place(&a), place(&read), place(&w), place(&kept)], [here, here, worktree, "lane"], "box.all = {all}: {}", rig.dump());
+        let checks: Vec<&str> = rows.iter().filter(|r| r.spec.doer == "check").map(|r| r.spec.place.as_str()).collect();
+        assert!(!checks.is_empty() && checks.iter().all(|p| *p == here), "box.all = {all}, the rule's checks: {checks:?}");
+    }
+    // where the boxed twin is not described, the task fails for want of it and does not run where it was put
+    let rig = Rig::based(vec![Scripted::new("d", vec![vec![end("ok")]])], "", |c| c.settings = Settings::from_pairs([("box.all", Value::text("sealed"))]));
+    let id = in_lane(&rig, "d", "here");
+    let row = rig.finished(&id);
+    assert!(matches!(&row.state, State::Stopped { why: j4n_core::task::Why::Failed { message } } if message.contains("no place called `sealed`")), "{:?}", row.state);
+}
+
+/// A task that works where an unboxed one did (`@t1`, t1 in `here` from before `box.all` was on) is refused under `box.all`, never run
+/// in that folder; one placed in `here` goes to the box as before (the U6 review).
+#[test]
+fn with_box_all_a_task_that_would_work_where_an_unboxed_task_did_is_refused() {
+    use j4n_core::setting::{Live, Settings};
+    use j4n_core::value::Value;
+    let lane = Lane::new(PathBuf::from("/lanes"), false);
+    let live = Live::new(Settings::default());
+    let places: Vec<Arc<dyn Place>> = ["here", "box"].into_iter().map(|n| Arc::new(Named(n, Handle(lane.clone()))) as Arc<dyn Place>).collect();
+    let l = live.clone();
+    let rig = Rig::based(vec![Scripted::new("d", vec![vec![end("ok")]; 3])], "", move |c| {
+        c.places.extend(places);
+        c.live = Some(l);
+    });
+    let old = in_lane(&rig, "d", "here");
+    rig.finished(&old);
+    live.set(Settings::from_pairs([("box.all", Value::text("box"))]));
+    let mut spec = TaskSpec::new("go on", "d");
+    spec.place = format!("@{old}");
+    let err = rig.tasks.spawn(spec, Actor::Operator).expect_err("refused");
+    assert!(format!("{err:?}").contains("box.all") && format!("{err:?}").contains("`here`"), "{err:?}");
+    let boxed = in_lane(&rig, "d", "here");
+    rig.finished(&boxed);
+    let rows = rig.tasks.book().rows();
+    assert_eq!(rows.iter().find(|r| r.id == boxed).map(|r| r.spec.place.as_str()), Some("box"), "{}", rig.dump());
+    // a task that works where a boxed one did is let through
+    let mut spec = TaskSpec::new("again", "d");
+    spec.place = format!("@{boxed}");
+    assert!(rig.tasks.spawn(spec, Actor::Operator).is_ok());
+}

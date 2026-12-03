@@ -15,7 +15,7 @@ use std::fs;
 
 fn open(d: &Dirs) -> World {
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 
@@ -258,7 +258,7 @@ fn a_basic_home_says_what_it_did_before() {
 fn chats_on_in_a_pipe_says_the_chats_are_on_and_only_a_screen_shows_them_and_off_still_says_off() {
     let said = |d: &Dirs, screen: bool| {
         let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-        let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+        let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
         let w = crate::support::opened(|| wire::open(setup.clone(), &opts, screen, "main"));
         let got = w.front.say("main", ":chats");
         w.close();

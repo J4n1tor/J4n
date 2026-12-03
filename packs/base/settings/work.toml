@@ -25,10 +25,61 @@ words = ["refuse", "here"]
 live = false
 
 [[setting]]
+id = "box.all"
+doc = "Whether every task of the folder runs in a box, whatever its doer: `box` puts a task placed `here` in `box` and one in `worktree` in `worktree-box`; `sealed` puts them in `sealed` and `worktree-sealed` (and a task placed in `box` in `sealed`). The project's check and every rule's task are boxed too. Where that box cannot run, the task is refused, whatever `box.unavailable` says. `off` (the default) boxes only a doer with no wall of its own. Set it in J4n's home or its folder for one project; a project's own `.j4n` cannot set it. Read at the start."
+ty = "str"
+default = "off"
+words = ["off", "box", "sealed"]
+live = false
+
+[[setting]]
 id = "box.net"
 doc = "Whether a boxed task may use the network. The agents are API clients: leave it on unless the row can cut it and the work needs none."
 ty = "bool"
 default = true
+live = false
+
+[[setting]]
+id = "box.session"
+doc = "What a boxed task sees of your desktop session. `hidden` (the default): the session's runtime folder (the session bus, the compositor, the ssh and gpg agents) is empty inside, its variables are unset, and every other path socket that listens or takes datagrams when the box is built is covered, another J4n's included, since a socket answers through the read-only host and some of them run programs outside the box. Not covered: a socket that starts later; an abstract socket (an X server's `@/tmp/.X11-unix/X0`, a terminal's remote control on an `@` name) and a loopback TCP port, which stay reachable while `box.net` is on; a path socket of another network namespace, and one J4n binds through `/proc` because its path is 100 bytes or more. So in a box an ssh push and a signed commit fail, no window or screenshot can be made, a keyring login is gone, printing and mDNS fail, a build cache daemon is not reached, and a build that needs its memory cap refuses. `shown` gives all of it back; `box.show` brings back one socket at a time. Read at the start."
+ty = "str"
+default = "hidden"
+words = ["hidden", "shown"]
+live = false
+
+[[setting]]
+id = "box.show"
+doc = "The sockets a boxed task gets back while `box.session` is `hidden`, with spaces between: `ssh-agent` the agent's socket and `SSH_AUTH_SOCK`, `wayland` the compositor's socket and `WAYLAND_DISPLAY` (with `XDG_RUNTIME_DIR`, a folder that holds only it), an absolute path that socket. Empty by default. Each one widens what code in a box can reach outside it. A project's own `.j4n` cannot set it. Read at the start."
+ty = "str"
+default = ""
+live = false
+
+[[setting]]
+id = "box.pass"
+doc = "The key variables of `keys.pass` a task in the sealed box is given, with spaces between. Empty by default: a sealed task keeps only its agent's own key variables (its row's `pass`), and `GH_TOKEN` and the like are unset inside. Set it in J4n's home or its folder for one project; a project's own `.j4n` cannot set it. Read at the start."
+ty = "str"
+default = ""
+live = false
+
+[[setting]]
+id = "box.mem"
+doc = "The most memory a task in the sealed box may use, with its children (the scope's `MemoryMax`: a number with K, M, G or T after it). Past it the kernel ends a process of the task. A GUESS: a working doer is not measured yet. Read at the start."
+ty = "str"
+default = "2G"
+live = false
+
+[[setting]]
+id = "box.tasks"
+doc = "The most processes and threads a task in the sealed box may run at once (the scope's `TasksMax`): a fork loop stops there. A GUESS. Read at the start."
+ty = "int"
+default = 512
+live = false
+
+[[setting]]
+id = "box.fsize"
+doc = "The largest file a program in the sealed box may write (a number of bytes, or one with K, M, G or T after it): a write past it fails with `EFBIG`. A GUESS. Read at the start."
+ty = "str"
+default = "1G"
 live = false
 
 [[setting]]

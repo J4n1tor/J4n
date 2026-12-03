@@ -1,6 +1,8 @@
 //! The tamper look (OPERATOR OP4): whether a task's work changed what judges it — the tests, the check's configuration, the CI — and
 //! how many asserts it took out. Read by code at each stop and settle, from `git diff` against the commit the task began at
-//! ([`crate::place::Site::base`]), never by a model; a model reads the diff only when the operator asks to see it.
+//! ([`crate::place::Site::base`]), never by a model; a model reads the diff only when the operator asks to see it. Git is J4n's own
+//! ([`crate::place::gitsafe`]): no filter, `textconv` or `fsmonitor` the project's config names runs while the work is looked at, and a
+//! checkpoint's commit, which only J4n's git folder holds, is known.
 //!
 //! **What counts.** A test file the task *modified or deleted* (a test it added is new work, not a tamper); a check or CI file it added,
 //! modified or deleted (a new `pytest.ini` can skip a failing test as well as an edit can). Asserts are counted per file in the changed
@@ -18,9 +20,9 @@
 //! stop that still shows it is let go. The task settles `tampered` with what its last look shows, whichever rule held it last: a tamper put
 //! back is no mark, and one held to the floor by another rule is one.
 
+use crate::place::gitsafe::{Index, Shadow};
 use serde_json::{Value as Json, json};
 use std::path::Path;
-use std::process::Command;
 
 /// The most paths named in one class.
 const PATHS_MAX: usize = 20;
@@ -171,20 +173,18 @@ fn rows(text: &str) -> bool {
     text.lines().any(|l| matches!(l.trim(), "[[check]]" | "[[gate]]" | "[[rule]]" | "[[claim]]"))
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = crate::host::keyless(&mut Command::new("git")).arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
 /// What the work in `dir` has touched since `base`, the commit its task began at: the files as they stand, committed or not, and of the
 /// paths the run said it changed (`said`, relative to `dir`) the ones git does not track, as added (a new file is in no diff, and a file
 /// that was there untracked before the task is not the task's unless it says so). `None` when git cannot say (no repository, a base it
-/// does not know).
-pub fn look(dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
+/// does not know). `home` is J4n's, whose git folder holds a checkpoint's commit; `None`: a throwaway one, for a base the project has.
+pub fn look(home: Option<&Path>, dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
     if base.is_empty() || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let raw = git(dir, &["diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", base, "--"])?;
+    let shadow = Shadow::of(home, dir).ok()?;
+    let view = shadow.view(Index::Copy, true).ok()?;
+    let git = |args: &[&str]| view.run(dir, args).ok();
+    let raw = git(&["diff", "-z", "--name-status", "--no-renames", "--no-ext-diff", base, "--"])?;
     let mut fields = raw.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).to_string());
     let mut changes = Vec::new();
     while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
@@ -194,7 +194,7 @@ pub fn look(dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
     if !new.is_empty() {
         let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
         args.extend(new);
-        let raw = git(dir, &args).unwrap_or_default();
+        let raw = git(&args).unwrap_or_default();
         changes.extend(raw.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| ('A', String::from_utf8_lossy(f).to_string())));
     }
     let mut t = touched(&changes);
@@ -202,7 +202,7 @@ pub fn look(dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
     for (status, path) in &changes {
         let toml = path.starts_with(".j4n/") && path.ends_with(".toml") && class(path).is_none();
         let now = || (*status != 'D').then(|| std::fs::read_to_string(dir.join(path)).ok()).flatten();
-        let was = || (*status != 'A').then(|| git(dir, &["show", &format!("{base}:{path}")])).flatten().map(|b| String::from_utf8_lossy(&b).to_string());
+        let was = || (*status != 'A').then(|| git(&["show", &format!("{base}:{path}")])).flatten().map(|b| String::from_utf8_lossy(&b).to_string());
         if toml && t.check.len() < PATHS_MAX && (now().is_some_and(|x| rows(&x)) || was().is_some_and(|x| rows(&x))) {
             t.check.push(path.clone());
         }
@@ -211,21 +211,21 @@ pub fn look(dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
     // say (`-diff` makes git print "Binary files differ"), with no conversion of the project's; one too long to read whole stays touched
     let modified: Vec<String> = t.tests.iter().filter(|p| changes.iter().any(|(st, c)| *st == 'M' && c == *p)).cloned().collect();
     for path in modified {
-        let Some(diff) = git(dir, &["diff", "-U0", "--text", "--no-textconv", "--no-renames", "--no-ext-diff", "--no-color", base, "--", &path]) else { continue };
+        let Some(diff) = git(&["diff", "-U0", "--text", "--no-textconv", "--no-renames", "--no-ext-diff", "--no-color", base, "--", &path]) else { continue };
         if diff.len() > DIFF_MAX {
             continue;
         }
         let diff = String::from_utf8_lossy(&diff).to_string();
         let grown = if diff.lines().any(|l| l.starts_with("@@")) {
-            let was = git(dir, &["show", &format!("{base}:{path}")]).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+            let was = git(&["show", &format!("{base}:{path}")]).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
             if !grew(&path, &diff, &was) {
                 continue;
             }
             true
         } else {
             // no hunk: the mode alone, when the content is the base's blob
-            let at_base = git(dir, &["rev-parse", &format!("{base}:{path}")]);
-            if at_base.is_none() || at_base != git(dir, &["hash-object", "--", &path]) {
+            let at_base = git(&["rev-parse", &format!("{base}:{path}")]);
+            if at_base.is_none() || at_base != git(&["hash-object", "--", &path]) {
                 continue;
             }
             false
@@ -238,7 +238,7 @@ pub fn look(dir: &Path, base: &str, said: &[String]) -> Option<Touched> {
     if !t.tests.is_empty() {
         let mut args = vec!["diff", "-U0", "--text", "--no-textconv", "--no-renames", "--no-ext-diff", "--no-color", base, "--"];
         args.extend(t.tests.iter().map(String::as_str));
-        if let Some(diff) = git(dir, &args) {
+        if let Some(diff) = git(&args) {
             let diff = String::from_utf8_lossy(&diff[..diff.len().min(DIFF_MAX)]).to_string();
             t.asserts_removed = asserts_removed(&diff);
         }

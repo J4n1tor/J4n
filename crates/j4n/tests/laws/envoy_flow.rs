@@ -55,7 +55,7 @@ pub fn open_with(tag: &str, more: &str) -> (Dirs, World) {
     let rows = "api = 1\n[[enable]]\nid = \"crew\"\n[[setting]]\nid = \"lanes\"\nvalue = \"orchestrate\"\n[[setting]]\nid = \"crew.on\"\nvalue = true\n[[setting]]\nid = \"crew.envoys\"\nvalue = true\n";
     fs::write(d.home().join(".j4n/settings/envoy.toml"), format!("{rows}{more}")).unwrap();
     let opts = Opts { doer: Some("claude".into()), model: Some("haiku".into()), approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: program.display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(program.display().to_string()) };
     let world = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
     (d, world)
 }

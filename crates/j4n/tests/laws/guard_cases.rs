@@ -106,7 +106,7 @@ fn restart_ends_the_screen_for_the_guard_to_start_again_and_waits_for_a_task_tha
     fs::create_dir_all(here.join("connectors")).unwrap();
     fs::write(here.join("connectors/slow.toml"), format!("api = 1\n[[connector]]\nid = \"slow\"\nis = \"agent\"\ndialect = \"text\"\nprogram = \"{}\"\nstart = [\"{{prompt}}\"]\n", slow.display())).unwrap();
     let opts = Opts { doer: Some("slow".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let world = wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() }, &opts, false, "main").unwrap();
+    let world = wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) }, &opts, false, "main").unwrap();
     let Said::Started { task } = world.front.say("main", "go") else { panic!("no task") };
     // a restart ends what goes on, so it waits for the operator to say so
     assert!(matches!(world.front.say("main", ":restart"), Said::Refused(why) if why.contains("is still going")));

@@ -126,7 +126,10 @@ fn what_a_task_edited_added_and_deleted_lands_in_the_folder_uncommitted_and_the_
     assert_eq!(git(w.project.path(), &["log", "--oneline"]).lines().count(), 1, "nothing was committed");
     assert!(!site.dir.exists() && place.site_of("t1").is_none());
     assert!(git(w.project.path(), &["branch", "--list", "j4n/t1"]).is_empty());
-    assert!(!git(w.project.path(), &["rev-parse", "refs/j4n/backups/t1"]).is_empty(), "the copy is kept reachable");
+    let shadow = j4n_core::place::gitsafe::Shadow::open(w.home.path(), w.project.path()).unwrap();
+    assert!(shadow.get("refs/j4n/backups/t1").is_some(), "the copy is kept reachable, in J4n's own git folder");
+    assert!(git(w.project.path(), &["for-each-ref", "refs/j4n/backups"]).is_empty(), "the project's git folder holds no backup of J4n's");
+    assert!(!git(w.project.path(), &["for-each-ref", "refs/j4n/kept/backups/t1"]).is_empty(), "only the lane's last commit, kept alive");
 }
 
 #[test]
@@ -492,8 +495,11 @@ fn a_task_that_only_committed_still_has_its_work_backed_up_when_the_copy_is_remo
     git(&site.dir, &["commit", "-qm", "task work"]);
     assert!(place.settle(&site).applied.is_some());
     assert!(!site.dir.exists());
-    let saved = git(w.project.path(), &["show", "refs/j4n/backups/t1:committed.txt"]);
-    assert_eq!(saved, "only in the copy's history", "the commit is reachable from the backup, though no branch is left");
+    // the branch is gone; a prune of the project's own git does not take the lane's commit
+    git(w.project.path(), &["reflog", "expire", "--expire=now", "--all"]);
+    git(w.project.path(), &["gc", "-q", "--prune=now"]);
+    let saved = j4n_core::place::gitsafe::read(Some(w.home.path()), w.project.path(), &["show", "refs/j4n/backups/t1:committed.txt"]).unwrap();
+    assert_eq!(String::from_utf8_lossy(&saved).trim(), "only in the copy's history", "the file is in the backup, though no branch is left");
 }
 
 #[test]

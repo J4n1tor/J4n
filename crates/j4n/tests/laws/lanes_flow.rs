@@ -17,7 +17,7 @@ fn opts() -> Opts {
 
 fn open(d: &Dirs) -> World {
     let opts = opts();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

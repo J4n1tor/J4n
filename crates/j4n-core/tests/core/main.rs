@@ -17,6 +17,8 @@ mod compact_cases;
 mod complete_cases;
 mod charts_load;
 mod checkpoint_cases;
+mod gitsafe_cases;
+mod gitsafe_fixture;
 mod tamper_cases;
 mod consumers;
 mod cpu;

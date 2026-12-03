@@ -436,7 +436,8 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
     let held = d.dir.join("bin/held");
     let held_up = matches!(how, Leave::QuitHeld | Leave::QuitHeldLine | Leave::QuitHeldLines | Leave::QuitSlowLine | Leave::TermHeld);
     if held_up {
-        // the project is a repository, and the `git` J4n finds first is a stand-in that runs the real one, but for one `stash` (the
+        // the project is a repository, and the `git` J4n finds first is a stand-in that runs the real one, but for one reading of the
+        // commit a checkpoint's snapshot is made on (`HEAD^{commit}`, once at each checkpoint's start; the
         // checkpoint of the line's task, or the second: that of the carry-on), which it never answers, its pid written down so the test
         // ends it if it outlives the screen
         let (nth, hold) = match how {
@@ -449,7 +450,7 @@ fn left_mid_turn(tag: &str, how: Leave) -> (Dirs, Left) {
         let stand_in = d.dir.join("held-git");
         fs::create_dir_all(&stand_in).unwrap();
         let (seen, real) = (stand_in.join("stashes"), real.display());
-        let script = format!("#!/bin/sh\ncase \" $* \" in *\" stash \"*) echo >> '{s}'; [ $(wc -l < '{s}') -ge {nth} ] && echo $$ >> '{h}' && {hold} ;; esac\nexec '{real}' \"$@\"\n", s = seen.display(), h = held.display());
+        let script = format!("#!/bin/sh\ncase \" $* \" in *\" HEAD^{{commit}} \"*) echo >> '{s}'; [ $(wc -l < '{s}') -ge {nth} ] && echo $$ >> '{h}' && {hold} ;; esac\nexec '{real}' \"$@\"\n", s = seen.display(), h = held.display());
         fs::write(stand_in.join("git"), script).unwrap();
         fs::set_permissions(stand_in.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
         path = std::env::join_paths(std::iter::once(stand_in).chain(std::env::split_paths(&path))).unwrap();

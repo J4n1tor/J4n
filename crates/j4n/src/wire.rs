@@ -108,16 +108,17 @@ impl World {
     }
 }
 
-/// Where J4n works: the project, its own folder, and the program that is Claude Code.
+/// Where J4n works: the project, its own folder, and the program that is Claude Code when the environment names one.
 #[derive(Debug, Clone)]
 pub struct Setup {
     pub root: PathBuf,
     pub home: PathBuf,
-    pub claude: String,
+    /// `$J4N_CLAUDE`: it wins over the `program` of the `claude` row. None: the row's own, a home layer's if one says it, else `claude`.
+    pub claude: Option<String>,
 }
 
 impl Setup {
-    /// This folder; J4n's own folder is `$J4N_HOME`, else `~/.j4n`; Claude is `$J4N_CLAUDE`, else `claude`.
+    /// This folder; J4n's own folder is `$J4N_HOME`, else `~/.j4n`; Claude is `$J4N_CLAUDE`, else what the `claude` row says.
     pub fn from_env() -> Result<Setup, String> {
         let root = std::env::current_dir().map_err(|e| format!("cannot tell which folder this is: {e}"))?;
         let home = match std::env::var_os("J4N_HOME").filter(|h| !h.is_empty()) {
@@ -127,7 +128,7 @@ impl Setup {
                 .map(|h| PathBuf::from(h).join(".j4n"))
                 .ok_or("HOME is not set, so there is no folder for J4n's own files")?,
         };
-        let claude = std::env::var("J4N_CLAUDE").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "claude".into());
+        let claude = std::env::var("J4N_CLAUDE").ok().filter(|p| !p.is_empty());
         Ok(Setup { root, home, claude })
     }
 }
@@ -274,7 +275,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let policy = opts.approval.unwrap_or(if interactive { Approval::Ask } else { Approval::Deny });
     let (mut connectors, found) = Connectors::load(&tables);
     notices.extend(found.iter().map(ToString::to_string));
-    connectors.set_program("claude", &program);
+    if let Some(program) = &program {
+        connectors.set_program("claude", program);
+    }
     // each row that takes a key reads it at each child start: `env:` when set, else J4n's own key file, else its own `file:`
     connectors.keep_keys(keys.dir(), &j4n_core::keys::provider_refs(&tables));
     // the programs the operator gave the key J4n keeps for their provider, in place of their own sign-in
@@ -292,6 +295,8 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     }));
     // a CLI doer works inside the project (not in the operator's user settings, plugins, MCP servers and other sessions) unless `doer.scope` is `user`
     connectors.set_scope(settings.word("doer.scope", "project") != "user");
+    // a project's own claude settings run hooks outside the Gate: loaded only when the operator turned them on
+    connectors.set_project_settings(settings.flag("doer.project_settings", false));
     let (models, found) = Models::load(&tables);
     notices.extend(found.iter().map(ToString::to_string));
     let mut registry = Registry::new();
@@ -400,7 +405,8 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     }
     // what the kit's host calls are held to: kit.judge (off until the operator turns it on), the redactor, and the egress Gate
     let registry = asks.registry.clone();
-    connectors.set_kit_set(j4n_connect::kithost::KitSet { home: home.clone(), uv: "uv".into(), grants: settings.word("kit.grants", "").split_whitespace().map(String::from).collect(), off, judge: kit && settings.word("kit.judge", "off") == "on", keep: settings.num("kit.keep", 0.15), model: settings.word("kit.model", "light").into(), red: red.clone(), egress: Arc::new(move |zone| registry.allows(j4n_core::schema::DataClass::Project, zone)) });
+    let jev_cap = (kit && settings.word("kit.judge", "off") == "on").then(|| jev_cap(&settings, &models, &connectors, &log));
+    connectors.set_kit_set(j4n_connect::kithost::KitSet { jev_cap, home: home.clone(), uv: "uv".into(), grants: settings.word("kit.grants", "").split_whitespace().map(String::from).collect(), off, judge: kit && settings.word("kit.judge", "off") == "on", keep: settings.num("kit.keep", 0.15), model: settings.word("kit.model", "light").into(), red: red.clone(), egress: Arc::new(move |zone| registry.allows(j4n_core::schema::DataClass::Project, zone)) });
     if let Some(p) = screen.packs.iter_mut().find(|p| p.id == "kit").filter(|_| kit && !j4n_connect::py::python_here()) {
         p.note = "there is no python3 on the PATH, so the tool py is not offered".into();
     }
@@ -481,18 +487,35 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let (walls, found) = boxed::rows(&tables);
     notices.extend(found.iter().map(ToString::to_string));
     let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
+    // a box hides the credentials of the user's own home too, when J4n was given another one
+    let real_home = passwd_home().unwrap_or_else(|| user_home.clone());
+    // every login: the walled ones are walled, and under another home all of them are hidden in the user's own
+    let forms: Vec<j4n_connect::manifest::Login> = connectors.all().iter().flat_map(|c| c.login.iter().cloned()).collect();
     let worktree = Arc::new(Worktree::new(&home, &root, Apply::parse(settings.word("work.apply", "auto")), Checkpoints::default()));
     let here: Arc<dyn Place> = Arc::new(Here::new(&home, &root, Checkpoints::default()));
     let mut cfg = Loop::new(&log, &folds, &timers, &root, &home);
     cfg.places.push(worktree.clone());
     if !walls.is_empty() {
+        // a box that keeps only some of the environment keeps of `keys.pass` only what `box.pass` names
+        let pass_all: Vec<String> = settings.word("keys.pass", "GH_TOKEN GITHUB_TOKEN").split_whitespace().map(String::from).collect();
         // the pack `guard` also lets a box show a secret file as its view
+        // J4n's own program, the helper a row with `net = "landlock"` runs first inside the box (`j4n boxinit`): the sealed row's, or a
+        // home-layer row's
+        let exe = own_exe(std::env::current_exe());
         let boxed = |id: &str, inner: Arc<dyn Place>, walls: Vec<boxed::BoxRow>| {
-            let place = Boxed::new(id, inner, walls, &settings, &user_home, &home);
-            Arc::new(if guard { place.guarded(&red, &settings) } else { place })
+            let place = Boxed::new(id, inner, walls, &settings, &user_home, &home).real_home(&real_home).logins(forms.clone()).keys(pass_all.clone());
+            let place = match &exe {
+                Some(exe) => place.helper(exe),
+                None => place,
+            };
+            if guard { place.guarded(&red, &settings) } else { place }
         };
-        cfg.places.push(boxed("box", here, walls.clone()));
-        cfg.places.push(boxed("worktree-box", worktree.clone(), walls));
+        // the sealed row is for the sealed places, which are pinned to it; `box.use = auto` never picks it
+        let base: Vec<boxed::BoxRow> = walls.iter().filter(|r| r.id != boxed::SEALED).cloned().collect();
+        cfg.places.push(Arc::new(boxed("box", here.clone(), base.clone())));
+        cfg.places.push(Arc::new(boxed("worktree-box", worktree.clone(), base)));
+        cfg.places.push(Arc::new(boxed("sealed", here, walls.clone()).pinned(boxed::SEALED)));
+        cfg.places.push(Arc::new(boxed("worktree-sealed", worktree.clone(), walls).pinned(boxed::SEALED)));
     }
     cfg.doers = doers.clone();
     cfg.doers.extend(flow_doers.iter().cloned());
@@ -874,4 +897,107 @@ fn remember_root(here: &Path, root: &Path) {
 fn gateway_of(url: &str) -> Option<String> {
     let host = url.split("://").nth(1)?.split(['/', ':']).next()?;
     host.rsplit('.').nth(1).or(Some(host)).filter(|h| !h.is_empty()).map(String::from)
+}
+
+/// The home of the user J4n runs as, from the passwd entry of its uid (homed and NSS users included), not `$HOME`, which a caller may set
+/// to a throwaway folder. None where it cannot be read.
+#[cfg(target_os = "linux")]
+fn passwd_home() -> Option<PathBuf> {
+    use std::ffi::{CStr, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    // `struct passwd` of Linux's libc: name, password, uid, gid, gecos, home, shell
+    #[repr(C)]
+    struct Passwd {
+        _name: *mut c_char,
+        _passwd: *mut c_char,
+        _uid: u32,
+        _gid: u32,
+        _gecos: *mut c_char,
+        dir: *mut c_char,
+        _shell: *mut c_char,
+    }
+    // SAFETY: the declarations match libc's `getuid(2)` and `getpwuid_r(3)` (`uid_t` is `u32`, `size_t` is `usize`), and the process links libc.
+    unsafe extern "C" {
+        fn getuid() -> u32;
+        fn getpwuid_r(uid: u32, pwd: *mut Passwd, buf: *mut c_char, len: usize, result: *mut *mut Passwd) -> i32;
+    }
+    const ERANGE: i32 = 34;
+    let mut len = 1024usize;
+    while len <= 1 << 20 {
+        let mut buf = vec![0 as c_char; len];
+        let mut pwd = std::mem::MaybeUninit::<Passwd>::zeroed();
+        let mut found: *mut Passwd = std::ptr::null_mut();
+        // SAFETY: getuid takes nothing and cannot fail; the entry, the buffer and its length live through the call, and getpwuid_r writes
+        // only into them, setting `found` to the entry or to null.
+        let said = unsafe { getpwuid_r(getuid(), pwd.as_mut_ptr(), buf.as_mut_ptr(), len, &mut found) };
+        if said == ERANGE {
+            len *= 4;
+            continue;
+        }
+        if said != 0 || found.is_null() {
+            return None;
+        }
+        // SAFETY: on success `found` points at `pwd`, whose strings point into `buf`, which is alive here.
+        let dir = unsafe { (*found).dir };
+        if dir.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null `pw_dir` is a NUL-terminated string in `buf`.
+        let home = PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(dir) }.to_bytes()));
+        return home.is_absolute().then_some(home);
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn passwd_home() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod passwd_tests {
+    /// Run under a throwaway `HOME` (as `scripts/t` runs every test): the passwd entry still names the user's own home.
+    #[test]
+    fn the_passwd_home_is_the_users_own_folder_whatever_home_says() {
+        // a user with no passwd entry (a container run as an arbitrary uid) has none to find
+        let Some(home) = super::passwd_home() else {
+            eprintln!("SKIPPED, not run: this user has no passwd entry");
+            return;
+        };
+        assert!(home.is_absolute(), "{}", home.display());
+        // `scripts/t` marks its runs hermetic, with a HOME of their own
+        if std::env::var_os("J4N_HERMETIC").is_some() {
+            assert_ne!(Some(home.into_os_string()), std::env::var_os("HOME"), "a throwaway HOME is not taken for the user's own");
+        }
+    }
+}
+
+/// J4n's own program as the helper's path: none when it cannot be told (a sealed place then says J4n's own program was not found),
+/// and the path without Linux's ` (deleted)` when the program was replaced since it started (an upgrade: the new one is at that path).
+pub fn own_exe(found: std::io::Result<PathBuf>) -> Option<PathBuf> {
+    let p = found.ok().filter(|p| !p.as_os_str().is_empty())?;
+    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(was) => Some(PathBuf::from(was)),
+        None => Some(p),
+    }
+}
+
+/// The day's cap on the kit's Jev spend (`kit.jev_usd`): one total for this J4n, priced by the model row of the connector
+/// `jev` (the dearest decider row's price when it has none), read from the Log's `py.cell` rows of the UTC day at the first request,
+/// and a refusal told as a `guard.alert` row.
+fn jev_cap(settings: &Settings, models: &Models, connectors: &Connectors, log: &Log) -> Arc<j4n_connect::jevcap::JevCap> {
+    use j4n_connect::jevcap::{JevCap, Price};
+    let price_of = |r: &j4n_connect::hosts::ModelRow| {
+        r.endpoints.iter().filter_map(|e| Some(Price { p_in: e.p_in?, p_out: e.p_out.or(e.p_in)? })).max_by(|a, b| a.p_in.max(a.p_out).total_cmp(&b.p_in.max(b.p_out)))
+    };
+    let decider = |id: &str| connectors.get(id).is_some_and(|c| c.is == j4n_connect::manifest::Is::Decider);
+    let rows: Vec<Price> = models.rows().iter().filter(|r| decider(&r.connector)).filter_map(price_of).collect();
+    let own = models.rows().iter().filter(|r| r.connector == "jev").find_map(price_of);
+    let (reader, teller) = (log.clone(), log.clone());
+    let cap = JevCap::new(settings.num("kit.jev_usd", 20.0), own, &rows)
+        .with_log(Box::new(move |since| reader.read(0).filter(|e| e.kind == "py.cell" && e.at_ms >= since).collect()))
+        .with_alert(Some(Arc::new(move |data| {
+            let _ = teller.append(New::of("guard.alert", Actor::Core, data));
+        })));
+    Arc::new(cap)
 }

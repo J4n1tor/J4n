@@ -22,7 +22,7 @@ fn open(d: &Dirs, connectors: &str, opts: Opts) -> World {
 fn open_as(d: &Dirs, connectors: &str, opts: Opts, interactive: bool) -> World {
     fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
     fs::write(d.j4n_home().join("connectors/mine.toml"), format!("api = 1\n{connectors}")).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     wire::open(setup, &opts, interactive, "main").unwrap_or_else(|e| panic!("opens: {e}"))
 }
 

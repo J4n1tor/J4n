@@ -18,17 +18,22 @@
 //! * An apply is taken under a checkpoint of the project's folder, so `rewind` undoes it (the checkpoint of place `here`, filed
 //!   under the task that made the change). Its record is kept under `laid/`: a copy laid in and rewound is cut again from the commit it was cut
 //!   from, holding what its backup holds, when it is taken once more. The files git ignores are not in the backup, so they do not come back.
+//! * Every git call goes through J4n's own git folder ([`gitsafe::Shadow`]), so no filter, hook or `fsmonitor` the project's config
+//!   names runs; the project's own git folder is used only to add, remove and prune the worktree and its branch ([`Real`]). A lane is
+//!   cut with `--no-checkout` and filled through the shadow, which keeps the lane's index and its backups (`refs/j4n/backups/<task>`;
+//!   the lane's last commit is kept alive in the project under `refs/j4n/kept/backups/<task>`).
+//!   A gitlink or a nested repository in a lane is left out of J4n's `add`, so a moved submodule pointer or a new nested repository is
+//!   not carried back.
 
 use j4n_core::place::checkpoint::{self, Cfg, SKIP};
+use j4n_core::place::gitsafe::{self, Index, Real, Shadow};
 use j4n_core::place::{Kept, Launch, Place, Prepare, Settled, Shared, Site, Take, Taken, Work};
 use j4n_core::state::project_key;
 use j4n_core::table::Problem;
 use j4n_core::task::{Mode, id_number};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 const ID: &str = "worktree";
@@ -104,50 +109,29 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn git(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = j4n_core::host::keyless(&mut Command::new("git"))
-        .arg("-C")
-        .arg(cwd)
-        .args(["-c", "user.name=j4n", "-c", "user.email=j4n@localhost", "-c", "commit.gpgsign=false"])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git cannot run ({e})"))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(format!("git {} failed: {}", args.first().copied().unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim()))
-    }
-}
-
-fn git_text(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    git(cwd, args).map(|b| String::from_utf8_lossy(&b).trim().to_string())
-}
-
 /// What git printed, as it printed it (names with spaces at their ends, and the first entry of a `-z` list, are not trimmed).
-fn git_raw(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    git(cwd, args).map(|b| String::from_utf8_lossy(&b).into_owned())
+fn raw(out: Vec<u8>) -> String {
+    String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `git apply <flags>` with the patch on stdin; the refusal when it refuses.
-fn apply_patch(cwd: &Path, flags: &[&str], patch: &[u8]) -> Result<(), String> {
-    let mut child = j4n_core::host::keyless(&mut Command::new("git"))
-        .arg("-C")
-        .arg(cwd)
-        .arg("apply")
-        .args(flags)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git apply cannot run ({e})"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // a refusal closes the pipe before the patch is all written
-        let _ = stdin.write_all(patch);
-    }
-    let out = child.wait_with_output().map_err(|e| format!("git apply: {e}"))?;
-    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+/// The task a lane is the worktree of: the name of its folder.
+fn task_of(l: &Lane) -> String {
+    l.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// The project's own git folder, for the worktree list and the branches.
+fn real(root: &Path) -> Result<Real, String> {
+    gitsafe::find(root).map(|r| Real::of(&r)).ok_or_else(|| format!("{} is not in a git repository", root.display()))
+}
+
+/// Fill a lane cut with `--no-checkout` with the files of `rev`, through J4n's git folder and the lane's index there; then set the lane's own
+/// index to the commit it was cut from (index only, on its own git folder), so the agent's git there finds what it expects.
+fn fill(home: &Path, lane: &Lane, rev: &str) -> Result<(), String> {
+    let shadow = Shadow::open(home, &lane.dir)?;
+    let task = task_of(lane);
+    shadow.forget_lane(&task);
+    shadow.view(Index::Lane(&task), false)?.run(&lane.dir, &["read-tree", "-u", "--reset", rev])?;
+    Real::at(&shadow.repo().git_dir, &lane.dir).run(&["read-tree", &lane.base]).map(drop)
 }
 
 /// A commit id is data read back from disk and goes to git as a revision: only hex digits are let through, so a record that was
@@ -162,14 +146,17 @@ fn check_rev(base: &str) -> Result<(), String> {
 
 /// What a worktree changed against `base`, as numbers and as the names git tracks and the names it ignores. Stages everything in
 /// the worktree (it is J4n's, and a patch needs the new files to be known to git).
-fn work_of(l: &Lane) -> Result<(Work, Settled), String> {
+fn work_of(home: &Path, l: &Lane) -> Result<(Work, Settled), String> {
     let (lane, base) = (l.dir.as_path(), l.base.as_str());
     check_rev(base)?;
-    git(lane, &["add", "-A"])?;
+    let shadow = Shadow::open(home, lane)?;
+    let task = task_of(l);
+    let view = shadow.view(Index::Lane(&task), false)?;
+    view.add(true)?;
     // `-z`: names come back as they are and not quoted
     let specs = specs_of(l);
-    let status = git_raw(lane, &with_over(&["diff", "--cached", "--name-status", "-z", "--no-renames", base], &specs))?;
-    let numstat = git_raw(lane, &with_over(&["diff", "--cached", "--numstat", "-z", "--no-renames", base], &specs))?;
+    let status = raw(view.run(lane, &with_over(&["diff", "--cached", "--name-status", "-z", "--no-renames", base], &specs))?);
+    let numstat = raw(view.run(lane, &with_over(&["diff", "--cached", "--numstat", "-z", "--no-renames", base], &specs))?);
     let (mut work, mut found) = (Work::default(), Settled::default());
     let mut parts = status.split('\0');
     while let (Some(how), Some(name)) = (parts.next(), parts.next()) {
@@ -188,7 +175,7 @@ fn work_of(l: &Lane) -> Result<(Work, Settled), String> {
         work.removed += r.parse::<u64>().unwrap_or(0);
     }
     // a worktree holds no ignored file but the ones the task made, so each is its work; build output and dependencies are not
-    let others = git(lane, &["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?;
+    let others = view.run(lane, &["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?;
     work.ignored = others
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
@@ -202,7 +189,7 @@ fn work_of(l: &Lane) -> Result<(Work, Settled), String> {
 }
 
 /// Copy `from` into the worktree at `rel` as a share, read-only. A file the task made or changed there is its own and is never laid over.
-fn share_into(lane: &mut Lane, rel: &str, from: &Path) -> Result<Shared, String> {
+fn share_into(home: &Path, lane: &mut Lane, rel: &str, from: &Path) -> Result<Shared, String> {
     if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|c| matches!(c, "" | "." | ".." | ".git" | ".j4n")) {
         return Err(format!("`{rel}` is not a path a share may take"));
     }
@@ -211,8 +198,11 @@ fn share_into(lane: &mut Lane, rel: &str, from: &Path) -> Result<Shared, String>
     if !meta.file_type().is_file() || meta.len() > SHARE_MAX {
         return Err(format!("{} is not a plain file of at most {SHARE_MAX} bytes", from.display()));
     }
-    if !lane.shares.contains_key(rel) && !git_raw(&lane.dir, &["--literal-pathspecs", "status", "--porcelain", "--ignored", "--", rel])?.trim().is_empty() {
-        return Err(format!("{rel} is this task's own work"));
+    if !lane.shares.contains_key(rel) {
+        let (shadow, task) = (Shadow::open(home, &lane.dir)?, task_of(lane));
+        if !raw(shadow.view(Index::Lane(&task), true)?.run(&lane.dir, &["--literal-pathspecs", "status", "--porcelain", "--ignored", "--", rel])?).trim().is_empty() {
+            return Err(format!("{rel} is this task's own work"));
+        }
     }
     let bytes = std::fs::read(from).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
     let hash = j4n_core::text::hex_hash(&bytes);
@@ -251,17 +241,20 @@ enum Landed {
 
 /// Bring the worktree's change to the project's folder: the patch, then the ignored files. Everything is checked first, so a
 /// change that cannot be laid down whole is not laid down in part.
-fn land(root: &Path, lane: &Lane, mood: Mood) -> Result<Landed, String> {
-    let (work, found) = work_of(lane)?;
+fn land(home: &Path, root: &Path, lane: &Lane, mood: Mood) -> Result<Landed, String> {
+    let (work, found) = work_of(home, lane)?;
     if work.is_empty() {
         return Ok(Landed::Nothing);
     }
+    // the operator's folder is read and written through J4n's git folder too, with a copy of its index: `apply` writes the files only
+    let project = Shadow::open(home, root)?;
+    let mine = project.view(Index::Copy, true)?;
     // work the operator already has in those files is theirs: never laid over, never merged blind
     let (mut same, mut over): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     if !work.files.is_empty() {
         let mut args: Vec<&str> = vec!["--literal-pathspecs", "status", "--porcelain", "-z", "--no-renames", "--"];
         args.extend(work.files.iter().map(String::as_str));
-        let busy = git_raw(root, &args)?;
+        let busy = raw(mine.run(root, &args)?);
         let busy: Vec<(String, String)> = busy.split('\0').filter(|l| !l.trim().is_empty()).map(|l| (l.get(..2).unwrap_or_default().to_string(), l.get(3..).unwrap_or(l).trim().to_string())).collect();
         // a file the folder already holds as the task left it (two parts that made the same empty `__init__.py`) is no clash: it is left out of the patch
         let file = |dir: &Path, p: &str| Some(dir.join(p)).filter(|f| f.is_file()).and_then(|f| std::fs::read(f).ok());
@@ -291,13 +284,18 @@ fn land(root: &Path, lane: &Lane, mood: Mood) -> Result<Landed, String> {
         return Ok(Landed::Blocked(why, work));
     }
     let specs: Vec<String> = specs_of(lane).into_iter().chain(same).collect();
-    let patch = if work.files.is_empty() { Vec::new() } else { git(&lane.dir, &with_over(&["diff", "--cached", "--binary", "--full-index", &lane.base], &specs))? };
+    let patch = if work.files.is_empty() {
+        Vec::new()
+    } else {
+        let (shadow, task) = (Shadow::open(home, &lane.dir)?, task_of(lane));
+        shadow.view(Index::Lane(&task), false)?.run(&lane.dir, &with_over(&["diff", "--cached", "--binary", "--full-index", &lane.base], &specs))?
+    };
     if !patch.is_empty() {
-        if let Err(why) = apply_patch(root, &["--check"], &patch) {
+        if let Err(why) = mine.feed(root, &["apply", "--check"], &patch) {
             return Ok(Landed::Blocked(format!("the change does not apply to your folder as it is now: {why}"), work));
         }
         if matches!(mood, Mood::Do)
-            && let Err(why) = apply_patch(root, &["--whitespace=nowarn"], &patch)
+            && let Err(why) = mine.feed(root, &["apply", "--whitespace=nowarn"], &patch)
         {
             return Ok(Landed::Blocked(format!("applying failed part-way: {why}"), work));
         }
@@ -314,17 +312,24 @@ fn land(root: &Path, lane: &Lane, mood: Mood) -> Result<Landed, String> {
     Ok(Landed::Clean(work))
 }
 
-/// Remove a worktree whose work is known to be somewhere else, after a backup that keeps whatever is in it reachable.
-fn remove(root: &Path, lane: &Lane, task: &str, backup: bool) -> Result<(), String> {
-    if backup {
-        let _ = git(&lane.dir, &["add", "-A"]);
-        let sha = git_text(&lane.dir, &["stash", "create"]).ok().filter(|s| !s.is_empty()).or_else(|| git_text(&lane.dir, &["rev-parse", "HEAD"]).ok());
-        if let Some(sha) = sha {
-            let _ = git(root, &["update-ref", &format!("refs/j4n/backups/{task}"), &sha]);
-        }
+/// Remove a worktree whose work is known to be somewhere else, after a backup that keeps whatever is in it reachable: a snapshot of every
+/// file git does not ignore, on the commit the lane was cut from, kept in J4n's git folder (its objects are there, not in the project's).
+fn remove(home: &Path, root: &Path, lane: &Lane, task: &str, backup: bool) -> Result<(), String> {
+    let shadow = Shadow::open(home, &lane.dir);
+    if backup
+        && let Ok(shadow) = &shadow
+        && let Ok(sha) = shadow.view(Index::Lane(task), false).and_then(|v| v.snapshot(true, &lane.base, "j4n backup"))
+    {
+        // the lane's own commits are the project's, and `branch -D` below stops naming them
+        let tip = shadow.real().commit("HEAD").unwrap_or_else(|| lane.base.clone());
+        let _ = shadow.keep(&format!("refs/j4n/backups/{task}"), &sha, &tip);
     }
-    git(root, &["worktree", "remove", "--force", &lane.dir.to_string_lossy()])?;
-    let _ = git(root, &["branch", "-D", &lane.branch]);
+    let real = real(root)?;
+    real.run(&["worktree", "remove", "--force", &lane.dir.to_string_lossy()])?;
+    let _ = real.run(&["branch", "-D", &lane.branch]);
+    if let Ok(shadow) = shadow {
+        shadow.forget_lane(task);
+    }
     Ok(())
 }
 
@@ -361,11 +366,14 @@ impl Worktree {
         if lane.dir != self.store().join(task) || lane.dir.exists() {
             return None;
         }
-        let backup = git_text(&self.root, &["rev-parse", "--verify", "-q", &format!("refs/j4n/backups/{task}^{{commit}}")]).ok().filter(|s| !s.is_empty())?;
+        let shadow = Shadow::open(&self.home, &self.root).ok()?;
+        let name = format!("refs/j4n/backups/{task}");
+        // a backup an older J4n made is a ref of the project's own git folder
+        let backup = shadow.get(&name).or_else(|| shadow.real().commit(&name))?;
         let cut = || -> Result<Lane, String> {
             check_rev(&lane.base)?;
-            git(&self.root, &["worktree", "add", "-B", &lane.branch, &lane.dir.to_string_lossy(), &lane.base])?;
-            git(&lane.dir, &["read-tree", "-u", "--reset", &backup])?;
+            shadow.real().run(&["worktree", "add", "--no-checkout", "-B", &lane.branch, &lane.dir.to_string_lossy(), &lane.base])?;
+            fill(&self.home, &lane, &backup)?;
             self.save(task, &lane)?;
             let _ = std::fs::remove_file(self.laid(task));
             Ok(lane.clone())
@@ -397,7 +405,7 @@ impl Worktree {
             .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".json").map(String::from))
             .filter_map(|task| {
                 let lane = self.lane(&task)?;
-                let (work, _) = work_of(&lane).ok()?;
+                let (work, _) = work_of(&self.home, &lane).ok()?;
                 let why = "J4n stopped while the task ran: its work is here, and not in your folder".to_string();
                 (!work.is_empty()).then(|| (task, Kept { dir: lane.dir.display().to_string(), work, why }))
             })
@@ -419,7 +427,7 @@ impl Worktree {
     fn lay_held(&self, task: &str, lane: &Lane) -> Result<(Landed, Vec<String>), String> {
         let mut notes = Vec::new();
         // the ignored files the apply will write are the checkpoint's too, so that rewinding the apply takes them out
-        let ignored = work_of(lane).map(|(w, _)| w.ignored).unwrap_or_default();
+        let ignored = work_of(&self.home, lane).map(|(w, _)| w.ignored).unwrap_or_default();
         let cp = match checkpoint::begin_with(&self.home, &self.root, task, &self.cfg, &ignored) {
             Ok(cp) => Some(cp),
             Err(why) => {
@@ -427,7 +435,7 @@ impl Worktree {
                 None
             }
         };
-        let landed = land(&self.root, lane, Mood::Do)?;
+        let landed = land(&self.home, &self.root, lane, Mood::Do)?;
         if let Some(cp) = cp
             && let Err(why) = cp.end()
         {
@@ -447,7 +455,7 @@ impl Place for Worktree {
         if id_number(cx.task).is_none() {
             return Err(refuse(format!("`{}` is not a task", cx.task)));
         }
-        let base = git_text(cx.root, &["rev-parse", "HEAD"]).map_err(|_| {
+        let (real, base) = real(cx.root).ok().and_then(|r| r.commit("HEAD").map(|b| (r, b))).ok_or_else(|| {
             refuse(format!("{} has no commit yet — a task in a worktree works in a copy cut from the latest commit, so make a first commit (an empty one is enough) and ask again", cx.root.display()))
         })?;
         let dir = self.store().join(cx.task);
@@ -455,15 +463,16 @@ impl Place for Worktree {
         let _ = std::fs::remove_file(self.laid(cx.task));
         if dir.exists() || self.record(cx.task).exists() {
             // a task name made again starts from nothing
-            let _ = git(cx.root, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
+            let _ = real.run(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
             let _ = std::fs::remove_dir_all(&dir);
-            let _ = git(cx.root, &["branch", "-D", &branch]);
-            let _ = git(cx.root, &["worktree", "prune"]);
+            let _ = real.run(&["branch", "-D", &branch]);
+            let _ = real.run(&["worktree", "prune"]);
         }
         std::fs::create_dir_all(self.store()).map_err(|e| refuse(format!("cannot make {}: {e}", self.store().display())))?;
-        git(cx.root, &["worktree", "add", "-b", &branch, &dir.to_string_lossy(), &base]).map_err(refuse)?;
-        let git_dir = git_text(&dir, &["rev-parse", "--git-common-dir"]).ok().map(|p| if Path::new(&p).is_absolute() { PathBuf::from(p) } else { dir.join(p) }).and_then(|p| p.canonicalize().ok());
+        real.run(&["worktree", "add", "--no-checkout", "-b", &branch, &dir.to_string_lossy(), &base]).map_err(refuse)?;
+        let git_dir = gitsafe::find(&dir).map(|r| r.common);
         let lane = Lane { dir: dir.clone(), branch, base: base.clone(), git_dir: git_dir.clone(), hold: cx.spec.input.get("hold").and_then(serde_json::Value::as_bool).unwrap_or(false), shares: BTreeMap::new() };
+        fill(&self.home, &lane, &base).map_err(refuse)?;
         self.save(cx.task, &lane).map_err(refuse)?;
         lock(&self.open).insert(cx.task.to_string(), lane);
         let mut site = Site::new(cx.task, &dir);
@@ -479,7 +488,8 @@ impl Place for Worktree {
         site.base = Some(base.clone());
         let short = base.chars().take(8).collect::<String>();
         site.notes.push(format!("works in a copy of its own, cut from {short}"));
-        if git_text(cx.root, &["status", "--porcelain", "--untracked-files=no"]).is_ok_and(|s| !s.is_empty()) {
+        let dirty = Shadow::open(&self.home, cx.root).and_then(|s| s.view(Index::Copy, true).and_then(|v| v.run(cx.root, &["status", "--porcelain", "--untracked-files=no"])));
+        if dirty.is_ok_and(|s| !s.is_empty()) {
             site.notes.push("your folder has changes that are not committed: they are not in the copy".into());
         }
         Ok(site)
@@ -494,7 +504,7 @@ impl Place for Worktree {
         let _one = lock(&self.writing);
         let Some(lane) = self.lane(&site.task) else { return Settled { unknown: true, ..Settled::default() } };
         let task = site.task.as_str();
-        let (work, mut found) = match work_of(&lane) {
+        let (work, mut found) = match work_of(&self.home, &lane) {
             Ok(w) => w,
             Err(why) => {
                 let kept = Kept { dir: lane.dir.display().to_string(), work: Work::default(), why: format!("what the task changed is not known: {why}") };
@@ -502,7 +512,7 @@ impl Place for Worktree {
             }
         };
         if work.is_empty() {
-            if let Err(why) = remove(&self.root, &lane, task, false) {
+            if let Err(why) = remove(&self.home, &self.root, &lane, task, false) {
                 found.notes.push(format!("the worktree of a task that changed nothing could not be removed: {why}"));
             } else {
                 self.forget(task);
@@ -514,7 +524,7 @@ impl Place for Worktree {
             match self.lay_held(task, &lane) {
                 Ok((Landed::Clean(done), notes)) => {
                     found.notes.extend(notes);
-                    match remove(&self.root, &lane, task, true) {
+                    match remove(&self.home, &self.root, &lane, task, true) {
                         Ok(()) => self.forget(task),
                         Err(why) => {
                             found.notes.push(format!("applied to your folder, but the worktree could not be removed: {why}"));
@@ -537,7 +547,7 @@ impl Place for Worktree {
             }
         }
         // off: it waits; look, so that what is said is true
-        let why = match land(&self.root, &lane, Mood::Look) {
+        let why = match land(&self.home, &self.root, &lane, Mood::Look) {
             Ok(Landed::Clean(_)) => "waiting to be applied; it would apply cleanly".to_string(),
             Ok(Landed::Blocked(why, _)) => format!("waiting to be applied; it does not apply now: {why}"),
             Ok(Landed::Nothing) => "waiting to be applied".to_string(),
@@ -569,7 +579,7 @@ impl Place for Worktree {
     fn share(&self, task: &str, rel: &str, from: &Path) -> Result<Shared, String> {
         let _one = lock(&self.writing);
         let mut lane = self.lane(task).ok_or_else(|| format!("the worktree of {task} is gone"))?;
-        let said = share_into(&mut lane, rel, from)?;
+        let said = share_into(&self.home, &mut lane, rel, from)?;
         if said != Shared::Same {
             self.save(task, &lane)?;
             lock(&self.open).insert(task.to_string(), lane);
@@ -587,7 +597,7 @@ impl Place for Worktree {
             Take::Look => Ok(match {
                 let _one = lock(&self.writing);
                 let lane = self.lane(task).unwrap_or(lane);
-                land(&self.root, &lane, Mood::Look)
+                land(&self.home, &self.root, &lane, Mood::Look)
             }
             .map_err(refuse)?
             {
@@ -599,7 +609,7 @@ impl Place for Worktree {
                 let (landed, mut notes) = self.lay(task, &lane).map_err(refuse)?;
                 match landed {
                     Landed::Nothing => {
-                        remove(&self.root, &lane, task, false).map_err(refuse)?;
+                        remove(&self.home, &self.root, &lane, task, false).map_err(refuse)?;
                         self.forget(task);
                         Ok(Taken::Nothing)
                     }
@@ -611,7 +621,7 @@ impl Place for Worktree {
                         if let Err(why) = record {
                             notes.push(format!("the record of the copy was not kept, so it cannot be laid in again once rewound: {why}"));
                         }
-                        if let Err(why) = remove(&self.root, &lane, task, true) {
+                        if let Err(why) = remove(&self.home, &self.root, &lane, task, true) {
                             notes.push(format!("applied to your folder, but the worktree could not be removed: {why}"));
                         }
                         self.forget(task);

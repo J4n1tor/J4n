@@ -14,7 +14,7 @@ fn open(d: &Dirs, row: &str) -> World {
 fn open_with(d: &Dirs, row: &str, retired: &'static [j4n_core::retired::Row]) -> World {
     fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
     fs::write(d.j4n_home().join("settings/mine.toml"), format!("api = 1\n{row}")).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: None, model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     wire::open_with(setup, &opts, false, "main", retired).unwrap_or_else(|e| panic!("opens: {e}"))
 }

@@ -12,7 +12,7 @@ use j4n_core::text::line as clip;
 use crate::effects;
 use crate::manifest::Connector;
 use crate::permit;
-use crate::pool::{Pool, Pooled, Reuse, signature};
+use crate::pool::{Pool, Pooled, Reuse, signature, walled};
 use crate::proc::{self, Child, Exit};
 use crate::template::{self, Vars};
 use j4n_core::ask::{Answer, AskShape, AskSpec};
@@ -637,7 +637,7 @@ impl Doer for Acp {
             let read_only = cx.spec.tune.mode == Mode::Read || cx.site.read_only;
             env.insert(g.env.clone(), permit::opencode_asking(g, self.c.permit_full, read_only, &dir, &cx.site.also, &scratch, walled, cx.spec.tune.model.as_deref()));
         }
-        let want = signature(&argv, &dir, &env);
+        let want = signature(&walled(&argv, &cx.site.wall), &dir, &env);
         self.pool.reap(Instant::now());
         let resume = cx.resume.as_ref().filter(|r| r.doer == id).map(|r| r.id.clone());
         let mut live: Option<Arc<Session>> = None;
@@ -659,7 +659,7 @@ impl Doer for Acp {
         let (session, known) = match live {
             Some(s) => (s, resume.clone()),
             None => {
-                let launch = cx.wrap(Launch { login: self.c.login.clone(), ..Launch::new(argv, dir.clone(), env) });
+                let launch = cx.wrap(Launch { login: self.c.login_paths(), ..Launch::new(argv, dir.clone(), env) });
                 let s = Session::spawn(&id, &launch, want).map_err(|e| refuse(format!("could not start `{}`: {e}", self.c.program())))?;
                 self.pool.insert(s.clone());
                 (s, None)

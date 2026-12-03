@@ -405,6 +405,9 @@ fn each_row_says_which_notes_its_program_reads_by_itself_and_a_lean_claude_reads
     use j4n_connect::claude::Pick;
     let (mut list, said) = load(vec![pack("base", "base-data"), pack("connect", "connect")]);
     assert!(said.is_empty(), "{said:?}");
+    // a claude child that loads no project settings reads none of the notes by itself: J4n gives them
+    assert!(list.reads()("claude", Some("work")).files.is_empty());
+    list.set_project_settings(true);
     let reads = list.reads();
     let claude = reads("claude", Some("work"));
     assert_eq!(claude.files, ["CLAUDE.md|AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/*"]);

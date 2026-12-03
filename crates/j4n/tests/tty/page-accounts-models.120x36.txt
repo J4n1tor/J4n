@@ -4,16 +4,16 @@
 Setup Overview Lab Accounts Add account List Models Providers Plans Trust Tools Services MCP Deciders 󰧮 󰒓
 ─────────────────────────────────────────────━━━━━━─────────────────────────────────────────────────────────────────────
   task time  —
-  model                     had through  now            price       window  used  last
-├ deepseek-v4.1-flash-1017  own          no key         not priced  131072  0     —
+  model                     had through  now            price                window  used  last
+├ deepseek-v4.1-flash-1017  own          no key         not priced           131072  0     —
 │   own · no key · sends deepseek/deepseek-v4.1-flash-1017
 │   not used yet
-├ gpt-oss-20b               light        no key         not priced  131072  0     —
-├ haiku                     claude       not installed  not priced  —       0     —
-├ jev-latest                jev          no key         not priced  —       0     —
-├ opus                      claude       not installed  not priced  —       0     —
-├ sonnet                    claude       not installed  not priced  —       0     —
-╰ span 01                   span         no key         not priced  —       0     —
+├ gpt-oss-20b               light        no key         not priced           131072  0     —
+├ haiku                     claude       not installed  not priced           —       0     —
+├ jev-latest                jev          no key         $0.042/$0.042 per M  —       0     —
+├ opus                      claude       not installed  not priced           —       0     —
+├ sonnet                    claude       not installed  not priced           —       0     —
+╰ span 01                   span         no key         not priced           —       0     —
 
 
 

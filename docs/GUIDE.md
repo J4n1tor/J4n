@@ -87,7 +87,9 @@ widens what is allowed needs its digit pressed twice.
 
 - **Places.** `here` works in your folder behind a checkpoint you can rewind to. `worktree` works in a copy and lays the
   result into your folder when it is over (the setting `work.apply`). `box` runs the task behind a wall (bubblewrap): the
-  host is read-only, secrets are hidden and the project folder is writable. `worktree-box` is both.
+  host is read-only, secrets and the desktop session (ssh agent, keyring, windows) are hidden and the project folder is
+  writable. `worktree-box` is both. `sealed` and
+  `worktree-sealed` also hide your home, your logins and all but a few variables (see `GATE.md`).
 - **Read-only.** A task started with `--mode read`, or a step that is only a review, may not write.
 - **Grants.** An approval can hold once, for this task, for this session or always here. `:grant` lists them and takes one
   back.

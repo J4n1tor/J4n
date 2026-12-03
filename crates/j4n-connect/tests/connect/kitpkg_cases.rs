@@ -371,7 +371,10 @@ fn in_a_box_the_kernel_reads_the_packages_after_they_are_added_and_cannot_write_
     assert!(!j4n_home.join("py/env/owned.txt").exists());
     assert!(run("import os\nos.path.exists('/nonexistent')").text.contains("False"));
     let listing = run(&format!("import os\nsorted(os.listdir({:?}))", j4n_home.display().to_string()));
-    assert!(listing.text.contains("=> ['py']"), "J4n's home holds nothing else in the box: {}", listing.text);
+    // and the project's own caches (`box/<project key>/cache`, `state`), which the box binds back for the tools it runs
+    assert!(listing.text.contains("=> ['box', 'py']"), "J4n's home holds nothing else in the box: {}", listing.text);
+    let own = run(&format!("import os\nsorted(os.listdir({:?}))", j4n_home.join("box").join(j4n_core::state::project_key(w.path())).display().to_string()));
+    assert!(own.text.contains("=> ['cache', 'state']"), "{}", own.text);
 }
 
 #[test]

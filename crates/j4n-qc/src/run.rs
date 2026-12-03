@@ -3,7 +3,7 @@
 //! the score — and writes `qc.mark` and `qc.run`. It never blocks a lane: it is a task of its own, off the line's path.
 
 use j4n_core::text::line as clip;
-use crate::change::{Change, git};
+use crate::change::Change;
 use crate::facts::{self, Facts, Work};
 use crate::judge::{self, Jev, Rubric};
 use crate::part::{self, Goal};
@@ -221,7 +221,7 @@ impl Quality {
                 let mut paths = w.paths.clone();
                 paths.extend(w.deleted.iter().cloned());
                 let goal = Goal { line: w.goal.clone(), answer_head: w.answer.clone(), check: w.check.clone(), ..Goal::default() };
-                (Ok(Change::of_task(&dir, base, &paths)), goal, format!("task {t}"), Some(w), trigger.clone())
+                (Ok(Change::of_task(Some(&self.cfg.home), &dir, base, &paths)), goal, format!("task {t}"), Some(w), trigger.clone())
             }
             None => {
                 let report = if ask.report.is_empty() { String::new() } else { crate::change::inside(&ask.report).then(|| std::fs::read_to_string(dir.join(&ask.report)).ok()).flatten().unwrap_or_default() };
@@ -247,7 +247,7 @@ impl Quality {
         if exists || !plain {
             return if exists { Change::of_path(dir, scope) } else { Change::of_range(dir, scope) };
         }
-        if git(dir, &["rev-parse", "--verify", "--quiet", &format!("{scope}^{{commit}}")]).is_some() || scope.contains("..") {
+        if crate::change::commit(dir, scope).is_some() || scope.contains("..") {
             return Change::of_range(dir, scope);
         }
         Err(format!("`{scope}` is neither a path here nor a git range"))

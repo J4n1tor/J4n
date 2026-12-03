@@ -19,7 +19,7 @@ fn open(tag: &str, pause: u32) -> (Dirs, j4n::wire::World) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     settings(&d, "orchestrate");
     let opts = Opts { doer: Some("claude".into()), model: Some("haiku".into()), approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: program.display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(program.display().to_string()) };
     let world = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
     (d, world)
 }
@@ -66,7 +66,7 @@ fn the_catalogue_is_a_page_of_its_own_that_says_what_main_is_told_and_leads_to_t
     let text = fs::read_to_string(&file).unwrap().replace("id = \"orchestrate.look\"\nvalue = true", "id = \"orchestrate.look\"\nvalue = false");
     fs::write(&file, text).unwrap();
     let opts = Opts { doer: Some("claude".into()), model: Some("haiku".into()), approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: d.dir.join("bin/claude").display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(d.dir.join("bin/claude").display().to_string()) };
     let world = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
     let mut op = Operator::sit(&world);
     op.press(vec![ctrl('k')]);

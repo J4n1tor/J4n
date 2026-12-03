@@ -154,7 +154,8 @@ Options:
                    parked, and a run that goes on to one and a half times it is stopped
   --mode MODE      write (default) or read
   --place PLACE    where the work is done: here (default; the folder itself, with a checkpoint to rewind) · worktree (a copy of
-                   its own, laid into the folder when it is over) · box (here, behind a wall) · worktree-box
+                   its own, laid into the folder when it is over) · box (here, behind a wall) · worktree-box · sealed (a
+                   box that also hides your home, logins and variables) · worktree-sealed
   --shape          shape each line first (the pack `shape`): the notes that hold are sent with it, and listed on stderr
   --anywhere       work in your home folder or in `/` itself (refused without it: go into a project folder instead)
 
@@ -174,7 +175,8 @@ Options:
   --usd N          soft spend limit in dollars, for the task and everything it starts: parked past it, stopped at 1.5 times it
   --mode MODE      write (default) or read
   --place PLACE    where the work is done: here (default; the folder itself, with a checkpoint to rewind) · worktree (a copy of
-                   its own, laid into the folder when it is over) · box (here, behind a wall) · worktree-box
+                   its own, laid into the folder when it is over) · box (here, behind a wall) · worktree-box · sealed (a
+                   box that also hides your home, logins and variables) · worktree-sealed
   --shape          shape the line first (the pack `shape`); what was added is listed on stderr, the answer stays on stdout
   --anywhere       work in your home folder or in `/` itself (refused without it: go into a project folder instead)
 

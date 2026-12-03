@@ -167,6 +167,20 @@ fn doctor_lists_each_row_that_names_a_removed_pack_or_entry_as_gone_and_still_wo
     }
 }
 
+/// A claude in the sealed box sees no sign-in of the home: while no token is in J4n's environment, the doctor names the way, once, and
+/// never runs a sign-in itself.
+#[test]
+fn doctor_names_how_a_sealed_claude_signs_in_while_no_token_is_set() {
+    let d = Dirs::new("doctor-sealed");
+    let program = claude(&d);
+    let o = doctor(&d, &[("J4N_CLAUDE", program.as_str())]);
+    let sealed = line(&o.out, "sealed");
+    assert!(sealed.contains("claude setup-token") && sealed.contains("CLAUDE_CODE_OAUTH_TOKEN") && sealed.contains("Not logged in"), "{sealed}");
+    let o = doctor(&d, &[("J4N_CLAUDE", program.as_str()), ("CLAUDE_CODE_OAUTH_TOKEN", "made-up-token")]);
+    assert!(!o.out.contains("setup-token"), "{}", o.out);
+    assert_eq!(j4n::doctor::sealed_signin(false, &|_| false), None, "no sealed box described, nothing said");
+}
+
 #[test]
 fn doctor_takes_no_words() {
     let words = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
@@ -197,7 +211,7 @@ fn world_with(d: &Dirs, pi_there: bool, retired: &'static [j4n_core::retired::Ro
     fs::write(d.j4n_home().join("connectors/doctor-rows.toml"), rows).unwrap();
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     // a world that was closed a moment ago may still hold the Log: it is asked again for a few seconds
-    crate::support::opened(|| wire::open_with(Setup { root: d.project(), home: d.j4n_home(), claude: claude(d) }, &opts, true, "main", retired))
+    crate::support::opened(|| wire::open_with(Setup { root: d.project(), home: d.j4n_home(), claude: Some(claude(d)) }, &opts, true, "main", retired))
 }
 
 #[test]
@@ -272,7 +286,7 @@ fn every_mend_line_of_the_doctor_opens_a_row_of_setup_with_the_key_that_mends_it
     };
     let open = |d: &Dirs, claude: String| {
         let opts = Opts { doer: None, model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-        crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: claude.clone() }, &opts, true, "main"))
+        crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: Some(claude.clone()) }, &opts, true, "main"))
     };
     let basic = Dirs::bare("doctor-mend-basic");
     let keys = basic.j4n_home().join("keys");
@@ -394,4 +408,56 @@ fn a_program_that_hangs_in_its_probe_holds_no_catalogue_page_and_the_doers_that_
     assert!(!rows.iter().any(|r| r.starts_with("opencode doer")), "the program that hangs is not offered: {rows:#?}");
     let _ = up.send(Up::Quit);
     w.close();
+}
+
+/// With no `J4N_CLAUDE`, the `program` a home layer gives the `claude` row is the one run; `J4N_CLAUDE` still wins; the same row in
+/// the project's own `.j4n` is ignored with the warning (a project nobody trusted names no program).
+#[test]
+fn a_home_layers_program_for_claude_is_run_j4n_claude_wins_and_a_projects_is_ignored() {
+    let d = Dirs::new("doctor-claude-program");
+    let own = d.dir.join("tools/my-claude");
+    script(&own, "case \"$1\" in --version) echo '9.9.1 (Claude Code)';; auth) echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}';; esac");
+    let row = format!("api = 1\n[[connector]]\nid = \"claude\"\nprogram = \"{}\"\n", own.display());
+    fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
+    fs::write(d.j4n_home().join("connectors/claude.toml"), &row).unwrap();
+    fs::create_dir_all(d.dir.join("bin")).unwrap();
+    let o = doctor(&d, &[]);
+    assert!(line(&o.out, "claude").contains("9.9.1"), "the home layer's program: {}{}", o.out, o.err);
+    let program = claude(&d);
+    let o = doctor(&d, &[("J4N_CLAUDE", program.as_str())]);
+    assert!(line(&o.out, "claude").contains("2.1.0"), "J4N_CLAUDE wins: {}", o.out);
+    // in the project's own folder the row says nothing: the `claude` on PATH is run
+    fs::remove_file(d.j4n_home().join("connectors/claude.toml")).unwrap();
+    d.put(".j4n/connectors/claude.toml", &row);
+    let o = doctor(&d, &[]);
+    assert!(line(&o.out, "claude").contains("2.1.0") && !o.out.contains("9.9.1"), "{}", o.out);
+    // and a project layer that names it is ignored with the warning, the row's own program standing
+    use j4n_core::table::{Layer, LayerKind, SourceFile, Tables};
+    let agents = Layer::new(LayerKind::Pack, "agents", vec![SourceFile { path: "connectors/agents.toml".into(), text: include_str!("../../../../packs/base/connectors/agents.toml").into() }]);
+    let project = Layer::new(LayerKind::Project, "project", vec![SourceFile { path: "connectors/claude.toml".into(), text: row.clone() }]);
+    let (tables, said) = Tables::load(vec![agents, project]);
+    assert!(said.iter().any(|p| p.to_string().contains("[[connector]] claude") && p.to_string().contains("not trusted")), "{said:?}");
+    let (list, _) = j4n_connect::manifest::Connectors::load(&tables);
+    assert_eq!(list.all().iter().find(|c| c.id == "claude").map(|c| c.program()), Some("claude"));
+}
+
+/// The world the binary opens with no `$J4N_CLAUDE` runs the `program` a home layer's `claude` row names: a task of claude starts it.
+#[test]
+fn with_no_j4n_claude_the_world_runs_the_program_a_home_layers_claude_row_names() {
+    let d = Dirs::new("wire-claude-program");
+    let ran = d.dir.join("ran");
+    let own = d.dir.join("tools/my-claude");
+    script(&own, &format!("echo \"$*\" >> '{}'", ran.display()));
+    fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
+    fs::write(d.j4n_home().join("connectors/claude.toml"), format!("api = 1\n[[connector]]\nid = \"claude\"\nprogram = \"{}\"\n", own.display())).unwrap();
+    let opts = Opts { doer: None, model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
+    let w = crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: None }, &opts, true, "main"));
+    let task = w.front.tasks().spawn(j4n_core::task::TaskSpec::new("hello", "claude"), j4n_core::change::Actor::Operator).unwrap_or_else(|e| panic!("{e}"));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !ran.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    w.front.tasks().book().wait(&task, |r| r.state.is_terminal(), std::time::Duration::from_secs(20));
+    w.close();
+    assert!(fs::read_to_string(&ran).is_ok_and(|t| !t.is_empty()), "the home layer's program was started for the task");
 }

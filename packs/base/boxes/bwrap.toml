@@ -8,7 +8,8 @@ api = 1
 id = "bwrap"
 doc = "bubblewrap: the host read-only, the task's folder writable, secrets hidden, its own pid/ipc/uts namespaces."
 probe = ["bwrap", "--ro-bind", "/", "/", "true"]
-pre = ["bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
+# J4N_BOXED names the row (no secret), so a build started inside refuses to run without its memory cap (scripts/cap.sh)
+pre = ["bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--setenv", "J4N_BOXED", "bwrap"]
 ro = ["--ro-bind", "{p}", "{p}"]
 mounts = ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
 rw = ["--bind", "{p}", "{p}"]
@@ -23,5 +24,57 @@ end = ["--"]
 read_only = ["/"]
 # credentials and keys: never visible inside, whatever the program asks
 hide = ["~/.ssh", "~/.gnupg", "~/.aws", "~/.netrc", "~/.config/gh", "~/.password-store", "~/.mozilla", "~/.config/chromium"]
-# caches the tools keep in the home; what a program needs for its own login is the connector's `login`
-write_home = ["~/.cache", "~/.local/state"]
+# when J4n gives the program another home (a throwaway `HOME`), the config folder of the user's own home is empty too: the program reads
+# its config from the home it is given, and a token file the user keeps there for that home stays outside
+hide_real = ["~/.config"]
+# the desktop session, unless `box.session` is `shown`: the runtime folder (the session bus, the compositor, the agents) and its
+# variables; with it, every other path socket that listens or takes datagrams when the box is built is hidden (`box.show` brings one
+# back). Abstract sockets and loopback TCP are not paths: while the network is shared they stay reachable
+session = ["--tmpfs", "/run/user/{uid}", "--unsetenv", "WAYLAND_DISPLAY", "--unsetenv", "DISPLAY", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "HYPRLAND_INSTANCE_SIGNATURE", "--unsetenv", "SSH_AUTH_SOCK", "--unsetenv", "XDG_RUNTIME_DIR"]
+# nothing of the home is writable but what a connector's `login` names: a cache in the home is read by the user's own programs later, so
+# a file left in it would run outside the box. The project gets caches of its own in J4n's home instead, named by these variables; a tool
+# that writes `~/.cache` by its literal path gets a read-only error
+write_home = []
+setenv = ["--setenv", "{k}", "{v}"]
+# the configs the user trusted for a version manager (mise): its list in the home, shown read-only in the project's own state folder,
+# so a program started through the manager's wrapper still starts in a project whose config needs trust, and nothing inside adds to it
+state_ro = ["mise/trusted-configs"]
+
+# The sealed box (places `sealed` and `worktree-sealed`, pinned to this row; opt-in). As `bwrap`, and: `/run` empty (the resolver's file
+# bound back where `/etc/resolv.conf` points into it); the home empty, with only the project, its box caches, the program's real file and
+# the doer's config folder in J4n's home bound back; no login of the home bound (claude signs in by `CLAUDE_CODE_OAUTH_TOKEN`); the
+# project's `.j4n` read-only but its `run/`; every variable not kept here unset by name, the program's own key variables (its row's) kept and of
+# `keys.pass` only what `box.pass` names; J4n's helper first, which walls the network by port, and a scope with caps around it. Nothing
+# in it names a path of one machine: the homes, the program and the folders are found when
+# the box is built.
+[[box]]
+id = "bwrap-sealed"
+doc = "bubblewrap, sealed: as bwrap, with the home and /run empty, no login of yours, the project's .j4n read-only and only the variables it keeps."
+probe = ["bwrap", "--ro-bind", "/", "/", "--tmpfs", "/run", "true"]
+pre = ["bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--setenv", "J4N_BOXED", "bwrap-sealed"]
+ro = ["--ro-bind", "{p}", "{p}"]
+mounts = ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+rw = ["--bind", "{p}", "{p}"]
+hide_dir = ["--tmpfs", "{p}"]
+hide_file = ["--ro-bind", "/dev/null", "{p}"]
+cwd = ["--chdir", "{p}"]
+no_net = ["--unshare-net"]
+view = ["--ro-bind", "{src}", "{p}"]
+view_rw = ["--bind", "{src}", "{p}"]
+end = ["--"]
+read_only = ["/"]
+hide = ["~/.ssh", "~/.gnupg", "~/.aws", "~/.netrc", "~/.config/gh", "~/.password-store", "~/.mozilla", "~/.config/chromium"]
+session = ["--tmpfs", "/run/user/{uid}", "--unsetenv", "WAYLAND_DISPLAY", "--unsetenv", "DISPLAY", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "HYPRLAND_INSTANCE_SIGNATURE", "--unsetenv", "SSH_AUTH_SOCK", "--unsetenv", "XDG_RUNTIME_DIR"]
+write_home = []
+setenv = ["--setenv", "{k}", "{v}"]
+home = "hide"
+bin = "resolve"
+env_keep = ["PATH", "HOME", "LANG", "LC_*", "TERM", "TZ", "USER", "LOGNAME", "SHELL", "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY", "J4N_*", "CLAUDE_CONFIG_DIR"]
+login = "project"
+dot_j4n = "ro"
+# J4n's helper first inside: TCP connect only to the proxy's ports, 443 and 53, and bind only to a free port; IPv4 and IPv6 streams
+# plain TCP (no MPTCP or SCTP), no io_uring; abstract sockets and signals kept inside; files capped at `box.fsize`. A port is not an
+# address: a loopback listener on one of those ports is still reached
+net = "landlock"
+# from outside the wall, a scope with caps (`box.mem`, `box.tasks`); no user systemd, and the sealed places refuse
+scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax={mem}", "-p", "TasksMax={tasks}", "--"]

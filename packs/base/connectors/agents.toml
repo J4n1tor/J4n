@@ -15,7 +15,16 @@ probe = { argv = ["claude", "--version"] }
 # tools that write denied by name, not `plan`: under `plan` the CLI runs another model than the one asked for the settings `haiku` and
 # `opusplan`.
 modes = { read = ["--permission-mode", "default", "--disallowedTools", "Edit,Write,NotebookEdit"], write = ["--permission-mode", "default"] }
-login = ["~/.claude", "~/.claude.json"]
+# `~/.claude` stays a writable folder (a token refresh replaces `.credentials.json` by a rename, which a bind of the file alone refuses), and
+# what in it runs later outside the box is read-only inside: settings, notes, rules, plugins, hooks, commands, agents, skills, output styles
+# and each project's memory, made first, empty, when missing; a local install of the program (`local/`) and the status line's script are
+# read-only when they are there (a part named `x?` is never made). A link in place of a part that is made refuses the box. The folders a live
+# session reads as it runs are the box's own, empty. `~/.claude.json` (its MCP servers run at the next start) is a copy made when the box
+# starts, nothing of it written back.
+login = [
+  { path = "~/.claude", make = true, ro = ["settings.json", "settings.local.json", "CLAUDE.md", "rules/", "plugins/", "hooks/", "commands/", "agents/", "skills/", "output-styles/", "projects/*/memory/", "local/?", "statusline-command.sh?"], private = ["shell-snapshots/", "session-env/", "todos/", "file-history/"] },
+  { path = "~/.claude.json", copy = true },
+]
 models = ["haiku", "sonnet", "opus"]
 roles = ["plan", "work", "main", "scout", "review", "validate"]
 # The notes it loads by itself (read in the 2.1.332 binary: AGENTS.md only where there is no CLAUDE.md, and `@` imports anywhere in the text):
@@ -47,13 +56,14 @@ args = ["--strict-mcp-config", "--disable-slash-commands", "--tools", "Read"]
 env = { CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS = "1", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS = "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1", CLAUDE_CODE_DISABLE_CRON = "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1", CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS = "1" }
 
 # The project scope (setting `doer.scope`): while it is `project` every child also gets these. Read from `claude --help` 2.1.323 and from a child's
-# `system/init` frame (tools, mcp_servers, plugins, skills, agents): `--setting-sources project,local` leaves out the user's settings and so the
-# plugins and skills they enabled, `--strict-mcp-config` leaves out every MCP server that is not given with `--mcp-config` (the account's own
+# `system/init` frame (tools, mcp_servers, plugins, skills, agents): `--setting-sources ""` loads no settings file, neither the user's (and so the
+# plugins and skills they enabled) nor the project's and its local one, whose hooks run at every tool call and could answer J4n's own question
+# for it (the setting `doer.project_settings` gives back `project,local`), `--strict-mcp-config` leaves out every MCP server that is not given with `--mcp-config` (the account's own
 # connectors too), `--no-chrome` keeps the Claude in Chrome browser out,
 # and the five tools are those that reach other sessions (`ListAgents`, `SendMessage`: the registry `~/.claude/sessions` lists the live ones of the config folder)
 # or the account (`PushNotification`, `RemoteTrigger`, `DesignSync`). The flag `--disallowedTools` is given twice with the read mode's and the lists add up.
 [connector.profile.project]
-args = ["--setting-sources", "project,local", "--strict-mcp-config", "--no-chrome", "--disallowedTools", "ListAgents,SendMessage,PushNotification,RemoteTrigger,DesignSync"]
+args = ["--setting-sources", "", "--strict-mcp-config", "--no-chrome", "--disallowedTools", "ListAgents,SendMessage,PushNotification,RemoteTrigger,DesignSync"]
 
 # As an account (pack `accounts`): the login runs with the account's folder as its config, its link opens in the
 # account's own window, and `auth status` says who it is signed in as (it exits 0 when it is not, so `ok` reads the answer).

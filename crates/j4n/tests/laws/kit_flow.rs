@@ -21,7 +21,7 @@ fn open(d: &Dirs, gateway: &Mock, kit: &str, mode: Mode) -> World {
     if !kit.is_empty() {
         fs::write(d.j4n_home().join("settings/kit.toml"), format!("api = 1\n[[setting]]\nid = \"kit.mode\"\nvalue = \"{kit}\"\n")).unwrap();
     }
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode, place: None, shape: false, anywhere: false };
     let w = wire::open(setup, &opts, false, "main").unwrap_or_else(|e| panic!("opens: {e}"));
     assert!(w.notices.is_empty(), "{:?}", w.notices);
@@ -200,7 +200,7 @@ fn open_shell(d: &Dirs, kit: &str, script: &str) -> World {
     if !kit.is_empty() {
         fs::write(d.j4n_home().join("settings/kit.toml"), format!("api = 1\n[[setting]]\nid = \"kit.mode\"\nvalue = \"{kit}\"\n")).unwrap();
     }
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("shell".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     let w = wire::open(setup, &opts, false, "main").unwrap_or_else(|e| panic!("opens: {e}"));
     assert!(w.notices.is_empty(), "{:?}", w.notices);
@@ -482,7 +482,7 @@ fn a_tell_call_of_a_model_reaches_the_post_of_the_wired_front() {
     fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
     fs::write(d.j4n_home().join("connectors/mine.toml"), format!("api = 1\n[[connector]]\nid = \"own\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\"]\n", gateway.url(), key.display())).unwrap();
     fs::write(d.j4n_home().join("settings/chats.toml"), "api = 1\n[[setting]]\nid = \"chats.on\"\nvalue = true\n").unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     // a screen uses the chats, so the post is wired
     let w = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));

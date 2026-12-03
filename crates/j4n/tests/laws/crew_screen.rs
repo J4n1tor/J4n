@@ -27,7 +27,7 @@ fn open(tag: &str, rows: &str) -> (Dirs, World) {
     let d = Dirs::new(tag);
     d.committed();
     fs::write(d.j4n_home().join("settings/crew.toml"), rows).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let world = crate::support::opened(|| wire::open(setup.clone(), &opts(), true, "main"));
     (d, world)
 }

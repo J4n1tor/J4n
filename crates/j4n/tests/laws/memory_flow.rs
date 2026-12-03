@@ -12,7 +12,7 @@ use std::fs;
 
 fn open_as(d: &Dirs, doer: &str, approval: Approval, interactive: bool) -> World {
     let opts = Opts { doer: Some(doer.into()), model: None, approval: Some(approval), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, interactive, "main"))
 }
 

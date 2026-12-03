@@ -103,7 +103,10 @@ fn a_task_in_a_repository_is_undone_for_tracked_untracked_and_ignored_files_alik
     let status = git(&w.root, &["status", "--porcelain"]);
     assert!(status.starts_with("M a.txt") && !status.contains("A  "), "{status}");
     assert_eq!(git(&w.root, &["stash", "list"]), "");
-    assert!(git(&w.root, &["for-each-ref", "refs/j4n/checkpoints"]).contains("refs/j4n/checkpoints/t1"));
+    // the checkpoint's ref is in J4n's own git folder, not the project's; the project only keeps its base commit alive
+    assert!(git(&w.root, &["for-each-ref", "refs/j4n/checkpoints"]).is_empty());
+    assert_eq!(git(&w.root, &["rev-parse", "refs/j4n/kept/checkpoints/t1"]), git(&w.root, &["rev-parse", "HEAD"]));
+    assert!(j4n_core::place::gitsafe::Shadow::open(&w.home, &w.root).unwrap().get("refs/j4n/checkpoints/t1").is_some());
 }
 
 #[test]
@@ -219,8 +222,9 @@ fn only_the_newest_checkpoints_are_kept_and_an_unsettled_one_is_never_the_latest
     left.sort();
     assert_eq!(left, ["t3", "t4"]);
     assert_eq!(latest(&w.home, &w.root).as_deref(), Some("t3"), "t4 never settled");
-    let refs = git(&w.root, &["for-each-ref", "refs/j4n/checkpoints"]);
-    assert!(!refs.contains("/t1") && !refs.contains("/t2") && refs.contains("/t3"), "{refs}");
+    let shadow = j4n_core::place::gitsafe::Shadow::open(&w.home, &w.root).unwrap();
+    let refs: Vec<bool> = ["t1", "t2", "t3"].iter().map(|t| shadow.get(&format!("refs/j4n/checkpoints/{t}")).is_some()).collect();
+    assert_eq!(refs, [false, false, true], "the refs go with their checkpoints");
     let err = rewind(&w.home, &w.root, Some("t4"), false).unwrap_err();
     assert!(err.contains("never settled"), "{err}");
 }
@@ -637,4 +641,24 @@ fn the_stamp_of_a_folder_changes_with_its_files_and_not_with_what_a_test_run_lea
         std::fs::write(w.root.join("a.py"), "x = 10\n").unwrap();
         assert_ne!(stamp(&w.home, &w.root), added, "a file rewritten (git {git})");
     }
+}
+
+#[test]
+fn a_checkpoint_s_commit_survives_a_rewritten_history_and_a_prune_of_the_project() {
+    let w = world(true);
+    w.put("a.txt", "v0\n");
+    w.commit_all();
+    w.put("a.txt", "v1, only in the commit the task drops\n");
+    w.commit_all();
+    let cp = w.begin("t1");
+    tick();
+    w.put("a.txt", "the task's\n");
+    cp.end().unwrap();
+    // the task drops the commit, and the project's git prunes what nothing of its own names
+    run(&w.root, &["reset", "-q", "HEAD~1"]);
+    run(&w.root, &["reflog", "expire", "--expire=now", "--all"]);
+    run(&w.root, &["gc", "-q", "--prune=now"]);
+    let report = w.rewind(Some("t1"), false);
+    assert!(report.not_restorable.is_empty() && report.skipped.is_empty(), "{report:?}");
+    assert_eq!(w.read("a.txt").as_deref(), Some("v1, only in the commit the task drops\n"));
 }

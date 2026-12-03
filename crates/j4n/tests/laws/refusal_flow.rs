@@ -21,7 +21,7 @@ fn open(d: &Dirs) -> World {
 /// The world of the project `root` in the home of `d`, with the launch's pin `doer` (none: a line's doer is elected), and no `claude` at all.
 fn open_in(d: &Dirs, root: &std::path::Path, doer: Option<&str>) -> World {
     let opts = Opts { doer: doer.map(String::from), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: root.to_path_buf(), home: d.j4n_home(), claude: d.dir.join("bin/no-claude").display().to_string() };
+    let setup = Setup { root: root.to_path_buf(), home: d.j4n_home(), claude: Some(d.dir.join("bin/no-claude").display().to_string()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

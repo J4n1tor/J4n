@@ -2,7 +2,8 @@
 //! `good` code is not.
 
 use crate::{dir, ready, seeds, whole};
-use j4n_qc::change::{Change, git};
+use crate::git;
+use j4n_qc::change::Change;
 use j4n_qc::diff::{FileDiff, Hunk, Line};
 use j4n_qc::pattern::{Ready, Scope, Way, glob};
 use j4n_qc::scan;
@@ -107,7 +108,7 @@ fn a_new_dependency_is_marked_at_its_line_and_a_manifest_with_none_is_not() {
     git(&d, &["add", "."]).unwrap();
     git(&d, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "first"]).unwrap();
     std::fs::write(d.join("package.json"), r#"{"dependencies": {"left-pad": "1", "is-odd": "2"}}"#).unwrap();
-    let c = Change::of_task(&d, None, &["package.json".to_string()]);
+    let c = Change::of_task(None, &d, None, &["package.json".to_string()]);
     let marks = j4n_qc::cmd::run(&r, &c).unwrap();
     assert_eq!(marks.len(), 1, "{marks:?}");
     assert_eq!(marks[0].line, 1);
@@ -130,7 +131,7 @@ fn edited(tag: &str, before: &str, after: &str) -> (std::path::PathBuf, Change) 
     git(&d, &["add", "."]).unwrap();
     git(&d, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "first"]).unwrap();
     std::fs::write(d.join("x.rs"), after).unwrap();
-    let c = Change::of_task(&d, None, &["x.rs".to_string()]);
+    let c = Change::of_task(None, &d, None, &["x.rs".to_string()]);
     (d, c)
 }
 

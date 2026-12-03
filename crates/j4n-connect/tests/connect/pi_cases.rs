@@ -222,6 +222,35 @@ fn the_second_turn_of_a_session_runs_in_the_same_child_and_a_model_or_a_read_tas
     assert_eq!(starts, ["start --mode rpc", "start --mode rpc --model glm --session pi-sess-1 --tools read"], "settings are fixed at launch: another child, on the transcript");
 }
 
+/// [`pi`], with a box (`box`) whose wall is a marker before the program.
+fn pi_boxed() -> Bench {
+    let bin = crate::world::Scratch::new("bin");
+    crate::world::script(&bin, "fake-pi", FAKE);
+    let (list, said, tables) = crate::bench::connectors(&bin, &manifest("pi", "pi-turn.jsonl", ""));
+    assert!(said.is_empty(), "{said:?}");
+    let (doers, said) = list.doers(&|_, r| Err(format!("no secret `{r}`")));
+    assert!(said.is_empty(), "{said:?}");
+    Bench::tuned(bin, doers, &tables, crate::claude_cases::marked_box)
+}
+
+#[test]
+fn a_live_pi_child_started_unboxed_is_not_reused_for_a_turn_of_its_session_behind_the_box() {
+    let b = pi_boxed();
+    let first = b.run("pi", "one");
+    let mut spec = TaskSpec::new("two", "pi");
+    spec.resume = first.session.clone();
+    spec.place = "box".into();
+    let second = b.end(&b.tasks.spawn(spec, Actor::Operator).unwrap());
+    assert_eq!(second.answer.as_deref(), Some("9.9 is larger."), "{}", b.dump());
+    let starts: Vec<String> = sent(&b).into_iter().filter(|l| l.starts_with("start")).collect();
+    assert_eq!(starts, ["start --mode rpc", "start --mode rpc --session pi-sess-1"], "a new child behind the box, on the transcript");
+    let mut spec = TaskSpec::new("three", "pi");
+    spec.resume = first.session;
+    spec.place = "box".into();
+    b.end(&b.tasks.spawn(spec, Actor::Operator).unwrap());
+    assert_eq!(sent(&b).iter().filter(|l| l.starts_with("start")).count(), 2, "behind the same wall the child is shared: {:?}", sent(&b));
+}
+
 #[test]
 fn a_refused_prompt_fails_the_turn_with_the_programs_words() {
     let b = pi(", FAKE_REFUSE = \"1\"");

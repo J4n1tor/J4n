@@ -43,6 +43,9 @@ mod proc_cases;
 mod py_cases;
 mod template_cases;
 mod worktree_cases;
+mod gitsafe_cases;
+#[path = "../../../j4n-core/tests/core/gitsafe_fixture.rs"]
+mod gitsafe_fixture;
 mod test_cases;
 mod log_receipt_cases;
 mod taint_cases;

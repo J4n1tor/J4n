@@ -323,7 +323,7 @@ impl Book {
     /// Link in what the connector says to share, from where the operator's own login is kept (its first folder). A name that is not
     /// a plain file name, one that holds a login, one that is not there or is there already, is left alone.
     fn link_shared(&self, a: &Account, c: &Connector) {
-        let (Some(s), Some(from)) = (c.signin.as_ref(), c.login.iter().map(|l| expand(l, &self.user_home)).find(|p| p.is_dir())) else { return };
+        let (Some(s), Some(from)) = (c.signin.as_ref(), c.login.iter().map(|l| expand(&l.path, &self.user_home)).find(|p| p.is_dir())) else { return };
         let home = self.dir(&a.id).join("home");
         for item in &s.share {
             if item.is_empty() || item.contains('/') || item == "." || item == ".." || NEVER_SHARED.contains(&item.as_str()) {

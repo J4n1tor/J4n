@@ -1,5 +1,8 @@
 //! The patterns, the change as hunks, the parts and the questions to Jev, and the score.
 
+mod gitsafe_cases;
+#[path = "../../../j4n-core/tests/core/gitsafe_fixture.rs"]
+mod gitsafe_fixture;
 mod judge_cases;
 mod keep_cases;
 mod pattern_cases;
@@ -54,4 +57,11 @@ pub fn surfaces() -> Vec<j4n_qc::keep::Rule> {
     let text = std::fs::read_to_string(root().join("packs/qc/keeps/keep.toml")).unwrap();
     let table: toml::Table = text.parse().unwrap();
     table["qc_keep"].as_array().unwrap().iter().map(|p| j4n_qc::keep::Rule::new(p.clone().try_into().unwrap_or_else(|e| panic!("keep: {e}"))).unwrap()).collect()
+}
+
+/// Plain git in a test's own folder, to make the repository a case reads (qc's own reads go through J4n's git folder, which runs no
+/// `init`, `add` or `commit` in the project).
+pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }

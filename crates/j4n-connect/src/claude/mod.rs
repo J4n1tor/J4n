@@ -162,7 +162,7 @@ fn tool_args(argv: &mut Vec<String>, spec: &TaskSpec) {
 impl Config {
     /// The row `claude` of the connectors, with the environment its secrets made.
     pub fn from_connector(c: &crate::manifest::Connector, env: BTreeMap<String, String>) -> Config {
-        let mut cfg = Config { program: c.program().to_string(), env, login: c.login.clone(), ..Config::default() };
+        let mut cfg = Config { program: c.program().to_string(), env, login: c.login_paths(), ..Config::default() };
         if let Some(read) = c.modes.get("read") {
             cfg.read = read.clone();
         }
@@ -170,7 +170,7 @@ impl Config {
             cfg.write = write.clone();
         }
         (cfg.full, cfg.lean, cfg.lean_for, cfg.pick) = (c.profile.full.clone(), c.profile.lean.clone(), c.profile.lean_for.clone(), c.pick);
-        (cfg.scoped, cfg.project) = (c.scoped, c.profile.project.clone());
+        (cfg.scoped, cfg.project) = (c.scoped, c.scope());
         cfg
     }
 }
@@ -228,8 +228,8 @@ impl Claude {
         );
         argv.extend(if spec.tune.mode == Mode::Read { self.cfg.read.clone() } else { self.cfg.write.clone() });
         tool_args(&mut argv, spec);
-        // the operator's own allow rules (user, project, local settings) answer before the prompt tool does; these settings ask for what the Gate judges
-        // and deny the credentials, and a deny or an ask beats an allow. The sources are kept (CLAUDE.md, hooks, model, plugins): only the answer is taken back.
+        // the operator's own allow rules (of the settings files the scope loads) answer before the prompt tool does; these settings ask for what the Gate judges
+        // and deny the credentials, and a deny or an ask beats an allow. Which settings files load is the scope's `--setting-sources` (below); this one comes by flag, which that list does not name.
         // the child's own config folder (an operator's `CLAUDE_CONFIG_DIR`, or the process's) is asked about for its projects, as `~/.claude` is
         let config = self.env(which).get("CLAUDE_CONFIG_DIR").cloned().or_else(|| std::env::var("CLAUDE_CONFIG_DIR").ok());
         argv.extend(["--settings".to_string(), door::claude_settings_in(config.as_deref())]);
@@ -243,9 +243,7 @@ impl Claude {
             argv.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]);
         }
         argv.extend(self.profile(which).args.clone());
-        if self.cfg.scoped {
-            argv.extend(self.cfg.project.args.clone());
-        }
+        argv.extend(self.cfg.project.args.clone());
         argv
     }
 
@@ -331,6 +329,7 @@ impl Doer for Claude {
         let argv = self.argv(&cx.spec, folder.as_deref(), which);
         let mut kept = self.argv(&cx.spec, None, which);
         kept.extend(skills::mark(&cx.spec));
+        kept.extend(Some(&cx.site.wall).filter(|w| !w.is_empty()).map(|w| format!("wall:{w}")));
         let env = self.env(which);
         let want = signature(&kept, &dir, &env);
         let turn = Turn { task: cx.task.clone(), dir: dir.clone(), read_only: if cx.spec.tune.mode == Mode::Read { ReadOnly::Explicit } else { ReadOnly::No }, compacting: cx.compacting };

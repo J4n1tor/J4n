@@ -8,7 +8,6 @@ use j4n_core::log::Log;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// How many turns of the thread the shaper is shown, and how much of an answer.
 const TURNS: usize = 3;
@@ -21,11 +20,11 @@ pub const STATE_TOKENS: usize = 2_000;
 /// Commands that exited 0 in the thread, at most.
 const PASSED: usize = 10;
 
-/// The files of the project: `git ls-files`, or outside git a walk with a skip list.
+/// The files of the project: `git ls-files` through a throwaway git folder of J4n's (no config of the project's runs), or outside git a
+/// walk with a skip list.
 fn files(root: &Path) -> Vec<String> {
-    let out = j4n_core::host::keyless(&mut Command::new("git")).args(["ls-files", "-z"]).current_dir(root).stdin(Stdio::null()).stderr(Stdio::null()).output();
-    if let Ok(o) = out.as_ref().map_err(|_| ()).and_then(|o| o.status.success().then_some(o).ok_or(())) {
-        return String::from_utf8_lossy(&o.stdout).split('\0').filter(|p| !p.is_empty()).map(String::from).collect();
+    if let Some(out) = j4n_core::place::gitsafe::read(None, root, &["ls-files", "-z"]) {
+        return String::from_utf8_lossy(&out).split('\0').filter(|p| !p.is_empty()).map(String::from).collect();
     }
     let (mut found, mut stack) = (Vec::new(), vec![root.to_path_buf()]);
     while let Some(dir) = stack.pop() {

@@ -27,7 +27,7 @@ fn open_on(d: &Dirs, row: &str, approval: Approval, interactive: bool) -> World 
         fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
         fs::write(d.j4n_home().join("connectors/test.toml"), format!("api = 1\n[[connector]]\nid = \"test\"\nis = \"agent\"\ndialect = \"test\"\nroles = [\"scripted\"]\n{row}\n")).unwrap();
     }
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(approval), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     let w = crate::support::opened(|| wire::open(setup.clone(), &opts, interactive, "main"));
     assert!(w.notices.is_empty(), "{:?}", w.notices);

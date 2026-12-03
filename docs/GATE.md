@@ -32,7 +32,8 @@ asks you twice before it turns on, because it widens what J4n may do.
 | A task that only looks read-only writing | asked |
 | Reading an environment file, a private key, or a credentials folder | blocked (example, sample and template files and public keys are not) |
 | A shell line that reads, copies, uploads or prints a credentials file or login | blocked |
-| Writing outside the project | asked |
+| Writing outside the project | asked; a kit cell's write is seen when it opens a path written out in its code (`open('../x', 'w')`), not one it builds while it runs |
+| Writing inside the project, by an agent's tool, a shell line or a kit cell | allowed: the wall is the place the task runs in (`here`, or a box) |
 | Writing into git's internals or J4n's own folder (`.j4n`) | blocked |
 | Wiping a disk or a home folder, fork bombs, piping a download into a shell | blocked |
 | A push of any kind | blocked: pushing is yours to do |
@@ -118,9 +119,48 @@ pinned. A tool that is new, or that changed after you pinned it, is not offered 
 
 A task works in a place: `here` (your folder, with a checkpoint to rewind to), `worktree` (a copy laid back when it ends),
 `box` (here, behind a wall) or `worktree-box`. The box is bubblewrap: the host is read-only, `/tmp` is private and empty,
-credentials and J4n's own folder are empty, the project folder is writable, and the process dies with J4n. Network use in a
-box is the setting `box.net`. A box needs `bwrap`; where none can run, the setting `box.unavailable` says whether the task
+credentials and J4n's own folder are empty, the project folder is writable, and the process dies with J4n. What would run
+later outside the box stays read-only inside it: what in the project's git folder git reads as config or runs (`config`,
+`config.worktree`, `commondir`, `hooks/`, `info/`, the submodules' `modules/`, and a worktree's own links to its git
+folder), so `git config`, `git remote add`, a branch with an upstream and any submodule work fail in a box, while commits
+and local branches work; and the parts of an agent's login that load programs (Claude Code's settings, rules, hooks,
+agents, commands, skills, plugins, memory notes, its status line script and a local install). A box cannot wall a link:
+when one of those parts that J4n makes when missing is a link (a dotfile), the task is refused and the message names it. The home's caches are
+read-only too; each project gets caches of its own in J4n's folder (`XDG_CACHE_HOME`, `XDG_STATE_HOME`), so a tool that writes `~/.cache` by its literal path fails in a
+box; mise's list of the configs you trusted is shown in the project's state read-only, so a tool started through mise still
+starts and nothing in the box adds to the list. Credentials and the agents' logins of your own home are hidden even when J4n was started with another `HOME`. A
+repository the box makes inside the project (a nested one, staged as a submodule) is the project's, and git outside the
+box reads its config: check what a task added before you run git in it.
+The desktop session is hidden in a box too (the setting `box.session`): the runtime folder, the session bus, the compositor,
+the agents and every other socket file that listens when the box starts, with the variables that name them. So in a box an
+ssh push, a signed commit, a window and a keyring login fail; `box.show` gives one socket back (`ssh-agent`, `wayland` or a
+path), and `box.session = shown` all of them, each widening what code in the box can reach.
+A claude child, boxed or not, loads no settings file of the project (`.claude/settings.json`, `.claude/settings.local.json`):
+their hooks run outside J4n's gate and code in a box can write them. The setting `doer.project_settings` loads them again.
+Network use in a box is the setting `box.net`. A box needs `bwrap`; where none can run, the setting `box.unavailable` says whether the task
 is refused or runs unboxed with a notice.
+
+The places `sealed` and `worktree-sealed` (opt-in: a task names them, `--place sealed`) run behind the sealed box, the row
+`bwrap-sealed`, and are refused when it cannot run, whatever `box.unavailable` says. On top of the box: your home and `/run` are
+empty (the resolver's file is bound back), and only the project, its caches, the program's own folder and the doer's config folder
+in J4n's folder for the project are shown; no login of your home is bound, and the doer's settings, notes, rules, hooks, plugins,
+agents, commands, skills, output styles, local install and status line script there are empty (or as they were) and read-only, and
+each project's auto memory there is the box's own, empty; its `.claude.json` stays writable. The project's `.j4n` is
+read-only but for its `run/`; every variable that is not on the row's list is unset by name, the agent's own key variables kept (its
+row's `pass`: for claude the sign-in tokens and Bedrock's three AWS keys, when set, for its Bash's children too), and of `keys.pass`
+only what `box.pass` names. A program reached on `PATH` through a command shim under your home (a version manager's launcher that runs
+by the name it is called by) is refused, and so is a program whose folder holds your home or what the box hides: give the program's
+own file as the connector's `program` in your J4n folder. Claude signs in there by a token:
+`claude setup-token` in your own terminal, then `CLAUDE_CODE_OAUTH_TOKEN` exported in the shell that starts J4n (`j4n doctor`
+says so). Inside the wall J4n's own program runs first (`j4n boxinit`) and, with Landlock (a kernel with ABI 6 or newer, or the
+place is refused): a TCP connection reaches only the ports of `http_proxy` and `https_proxy`, 443 and 53; a TCP server in the box
+listens only on a free port the kernel picks, never on a port it names; an abstract socket made outside the box is not
+reached and no process outside it gets a signal; a file is written up to `box.fsize` (past it the write fails with `EFBIG`). A socket
+filter keeps every IPv4 and IPv6 stream plain TCP (MPTCP and SCTP, which the port rules do not cover, are refused), refuses socket
+families other than Unix, IPv4, IPv6 and netlink, and `io_uring`, and refuses 32-bit system calls. A port is not an address: a
+loopback listener on one of those ports is still reached, and a project's own test server on another port is not; UDP is not walled. From outside, J4n starts the box in a `systemd-run --user` scope with `box.mem` and
+`box.tasks` as its caps; with no `systemd-run` on J4n's `PATH`, the sealed places refuse. A child a pool keeps for the next turn lives
+on in its first scope.
 
 ## 4. Known attacks
 

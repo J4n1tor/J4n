@@ -2,7 +2,12 @@
 
 fn main() {
     undumpable();
-    std::process::exit(j4n::run(std::env::args().skip(1).collect()));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // the sealed box's helper: before any pack is read, as it runs inside the wall, where J4n's home is hidden
+    if args.first().is_some_and(|a| a == "boxinit") {
+        std::process::exit(j4n::boxinit::main(&args[1..]));
+    }
+    std::process::exit(j4n::run(args));
 }
 
 /// The keys J4n reads are in its memory and its environment. On Linux the process is made not dumpable before anything is read: it leaves

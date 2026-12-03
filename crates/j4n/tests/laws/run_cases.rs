@@ -691,7 +691,7 @@ fn claude_started_by_j4n_inside_a_host_gets_no_host_session_and_the_project_scop
     }
     assert!(child.contains("J4N_TEST_OPERATORS_OWN=kept") && child.contains("CLAUDE_CODE_ENABLE_TODO_TOOLS=1"), "{child}");
     let start = read(&log).lines().next().unwrap().to_string();
-    assert!(start.contains("--setting-sources project,local --strict-mcp-config --no-chrome --disallowedTools ListAgents,SendMessage,PushNotification,RemoteTrigger,DesignSync"), "{start}");
+    assert!(start.contains("--setting-sources  --strict-mcp-config --no-chrome --disallowedTools ListAgents,SendMessage,PushNotification,RemoteTrigger,DesignSync"), "{start}");
 }
 
 #[test]
@@ -1179,6 +1179,132 @@ fn a_task_in_a_box_says_which_wall_it_is_behind() {
     assert!(o.err.contains("behind bwrap") && o.err.contains("credentials and J4n's own folder are hidden"), "{}", o.err);
 }
 
+/// A stand-in `systemd-run` first on the `PATH` a sealed task's J4n is given: it writes the words it was given beside the test's folders
+/// and runs what follows its `--`, so no test makes a transient unit. Returns that `PATH` and the file of the words.
+fn stand_in_scope(d: &Dirs, rest: &str) -> (String, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = d.dir.join("scope-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let said = d.dir.join("scope-words.txt");
+    let body = format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n", said.display());
+    fs::write(bin.join("systemd-run"), body).unwrap();
+    fs::set_permissions(bin.join("systemd-run"), fs::Permissions::from_mode(0o755)).unwrap();
+    (format!("{}:{rest}", bin.display()), said)
+}
+
+/// Where the sealed box's helper can wall the network (Landlock ABI 6); elsewhere the sealed place refuses.
+fn landlock_works() -> bool {
+    j4n_connect::place::boxed::landlock_abi() >= j4n_connect::place::boxed::LANDLOCK_ABI
+}
+
+#[test]
+fn a_task_placed_sealed_runs_behind_the_sealed_box_and_the_log_names_the_place() {
+    if !bwrap_works() || !landlock_works() {
+        return;
+    }
+    let d = Dirs::new("sealed");
+    let (path, _) = stand_in_scope(&d, &std::env::var("PATH").unwrap_or_default());
+    let o = j4n(&d, &["run", "say ok", "--doer", "test", "--place", "sealed"], None, &[("PATH", path.as_str())]);
+    assert_eq!((o.rc, o.out.as_str()), (0, "ok\n"), "{}", o.err);
+    assert!(o.err.contains("behind bwrap-sealed") && o.err.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{}", o.err);
+    let events = log_events(&d);
+    let queued = of_kind(&events, "task.queued");
+    assert_eq!(queued[0]["data"]["spec"]["place"], "sealed", "{queued:?}");
+}
+
+/// The sign-in a sealed claude is told to use reaches it from J4n's own environment, through its row's `pass`, and a key of `keys.pass`
+/// does not: the launch is built by the connector, not by hand.
+#[test]
+fn a_sealed_claude_gets_its_sign_in_token_from_j4ns_environment_and_no_key_of_keys_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    if !bwrap_works() {
+        return;
+    }
+    let d = Dirs::new("sealed-token");
+    let program = d.dir.join("bin/claude");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    // what it was given, by the shell's own `export -p` (the box's PATH may hold no `env`), into the project, then it stops
+    let body = "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.0 (Claude Code)';; auth) echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}';; *) export -p > \"$PWD/seen-env.txt\"; exit 3;; esac\n";
+    fs::write(&program, body).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    if !landlock_works() {
+        return;
+    }
+    let (path, _) = stand_in_scope(&d, &std::env::var("PATH").unwrap_or_default());
+    let env = [("J4N_CLAUDE", program.to_str().unwrap()), ("CLAUDE_CODE_OAUTH_TOKEN", "made-up-oauth"), ("GH_TOKEN", gh), ("PATH", path.as_str())];
+    let o = j4n(&d, &["run", "say ok", "--doer", "claude", "--place", "sealed", "--wall", "20s"], None, &env);
+    let seen = fs::read_to_string(d.project().join("seen-env.txt")).unwrap_or_else(|e| panic!("the fake ran in the box: {e}\n{}", o.err));
+    assert!(seen.contains("CLAUDE_CODE_OAUTH_TOKEN") && seen.contains("made-up-oauth"), "its own sign-in reached it: {seen}");
+    assert!(!seen.contains("GH_TOKEN") && !seen.contains(gh), "no key of keys.pass: {seen}");
+    assert!(seen.contains("CLAUDE_CONFIG_DIR") && seen.contains("/doer"), "its config is the doer folder: {seen}");
+}
+
+/// A task in `worktree-sealed` works in its own lane behind the sealed box, and the project's check about its change runs there behind it.
+#[test]
+fn a_task_placed_worktree_sealed_works_in_its_lane_and_its_check_runs_behind_the_sealed_box() {
+    if !bwrap_works() {
+        return;
+    }
+    let d = Dirs::new("wt-sealed");
+    repo(&d, "test:\n\tpwd > checked-in.txt\n");
+    d.defaults_as_shipped();
+    setting(&d, "work.apply", "\"off\"");
+    // the system's programs as a machine has them: a test's own bin folder lies under the home, which the sealed box empties
+    if !landlock_works() {
+        return;
+    }
+    let (path, said) = stand_in_scope(&d, &format!("/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    let o = j4n(&d, &["run", "write a.txt two; say changed", "--doer", "test", "--place", "worktree-sealed", "--approval", "full"], None, &[("PATH", path.as_str())]);
+    assert_eq!((o.rc, o.out.as_str()), (0, "changed\n"), "{}", o.err);
+    // the check ran in the scope, from outside the wall, with the shipped caps, then the wall, then J4n's helper first inside it
+    // (the proxy's port is the dead one every run of these cases is given)
+    let words = fs::read_to_string(&said).unwrap_or_else(|e| panic!("the check was started through the scope: {e}\n{}", o.err));
+    assert!(words.starts_with("--user\n--scope\n--quiet\n--collect\n-p\nMemoryMax=2G\n-p\nTasksMax=512\n--\nbwrap\n"), "{words}");
+    assert!(words.contains(&format!("\n{}\nboxinit\n--ports\n9,53,443\n--fsize\n1073741824\n--\n", env!("CARGO_BIN_EXE_j4n"))), "{words}");
+    assert!(o.err.contains("behind bwrap-sealed"), "{}", o.err);
+    let kept = worktrees(&d);
+    assert_eq!(kept.len(), 1, "{}", o.err);
+    assert_eq!(fs::read_to_string(kept[0].join("a.txt")).unwrap(), "two", "the change is in the lane");
+    assert!(kept[0].join("checked-in.txt").exists() && !d.project().join("checked-in.txt").exists(), "the check ran in the lane: {}", o.err);
+    let events = log_events(&d);
+    let queued = of_kind(&events, "task.queued");
+    assert_eq!(queued[0]["data"]["spec"]["place"], "worktree-sealed", "{queued:?}");
+    let check = queued.iter().find(|e| e["data"]["spec"]["doer"] == "check").expect("a check was started");
+    let place = check["data"]["spec"]["place"].as_str().unwrap_or_default();
+    assert!(place.contains("sealed") || place.starts_with('@'), "the check stays behind the sealed box: {place}");
+}
+
+/// With no `systemd-run` on J4n's `PATH` (no user systemd), the sealed place refuses and says why; nothing runs unboxed.
+#[test]
+fn a_sealed_place_refuses_when_no_scope_can_be_made() {
+    if !bwrap_works() || !landlock_works() {
+        return;
+    }
+    let d = Dirs::new("sealed-no-scope");
+    let bin = d.dir.join("no-scope-bin");
+    fs::create_dir_all(&bin).unwrap();
+    // the wall and its probe's program, and no `systemd-run`
+    for tool in ["bwrap", "true"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|p| p.join(tool)).find(|p| p.is_file()).unwrap();
+        std::os::unix::fs::symlink(&found, bin.join(tool)).unwrap();
+    }
+    let o = j4n(&d, &["run", "say ok", "--doer", "test", "--place", "sealed"], None, &[("PATH", bin.to_str().unwrap())]);
+    assert_ne!(o.rc, 0, "{}", o.out);
+    assert!(o.err.contains("`systemd-run` is not on J4n's PATH") && o.err.contains("user systemd") && !o.err.contains("runs unboxed"), "{}", o.err);
+}
+
+#[test]
+fn a_sealed_place_whose_box_cannot_run_is_refused_whatever_box_unavailable_says() {
+    let d = Dirs::new("sealed-broken");
+    // the home layer's row of the same id, field by field: its probe fails
+    mine(&d, "boxes.toml", "api = 1\n[[box]]\nid = \"bwrap-sealed\"\nprobe = [\"false\"]\n");
+    setting(&d, "box.unavailable", "\"here\"");
+    let o = j4n(&d, &["run", "say ok", "--doer", "test", "--place", "sealed"], None, &[]);
+    assert_ne!(o.rc, 0, "{}", o.out);
+    assert!(o.err.contains("runs only behind the box `bwrap-sealed`") && o.err.contains("`false` exited 1") && !o.err.contains("runs unboxed"), "{}", o.err);
+}
+
 #[test]
 fn the_project_check_is_run_where_the_work_was_done_by_default_and_not_when_the_switch_is_off() {
     let d = Dirs::new("check");
@@ -1392,4 +1518,74 @@ fn look_prints_one_json_object_and_exits_1_with_an_error_object_when_the_look_ca
     assert!(!log_events(&d).iter().any(|e| e["kind"] == "chat.say" || e["kind"] == "task.queued"), "{:?}", log_events(&d).iter().map(|e| e["kind"].clone()).collect::<Vec<_>>());
     assert_eq!(j4n(&d, &["look"], None, &[]).rc, 2);
     assert!(j4n(&d, &["look", "--help"], None, &[]).out.contains("The read of the orchestrate mode"));
+}
+
+// ---- `box.all`: every task of the folder boxed (BOX-FIXES U6) ----
+
+/// The place each task of the Log was queued in, by its doer, in order.
+fn queued_places(d: &Dirs) -> Vec<(String, String)> {
+    of_kind(&log_events(d), "task.queued").iter().map(|e| (e["data"]["spec"]["doer"].as_str().unwrap_or_default().to_string(), e["data"]["spec"]["place"].as_str().unwrap_or_default().to_string())).collect()
+}
+
+/// With `box.all = sealed` in J4n's home, a reading task, a task that changes the folder from a worktree, and the project's check
+/// that `lane-check-applied` starts in `here` after the change is laid in are all placed behind the sealed box. Where the sealed box
+/// cannot run here, the tasks are still placed there (and refused): the check is not reached then.
+#[test]
+fn with_box_all_sealed_a_reading_task_a_worktree_task_and_the_check_after_it_land_behind_the_sealed_box() {
+    let d = Dirs::new("box-all-sealed");
+    repo(&d, "test:\n\tpwd > checked-in.txt\n");
+    d.defaults_as_shipped(); // check.after on, as it ships
+    setting(&d, "box.all", "\"sealed\"");
+    let (path, _) = stand_in_scope(&d, &format!("/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    let o = j4n(&d, &["run", "say looked", "--doer", "test", "--mode", "read"], None, &[("PATH", path.as_str())]);
+    assert_eq!(queued_places(&d)[0], ("test".to_string(), "sealed".to_string()), "{}", o.err);
+    if !bwrap_works() || !landlock_works() {
+        assert!(o.rc != 0 && !o.out.contains("looked"), "no sealed box here, so the task is refused, never run unboxed: {}", o.err);
+        return;
+    }
+    assert_eq!((o.rc, o.out.as_str()), (0, "looked\n"), "{}", o.err);
+    let o = j4n(&d, &["run", "write a.txt two; say changed", "--doer", "test", "--place", "worktree", "--approval", "full"], None, &[("PATH", path.as_str())]);
+    assert_eq!((o.rc, o.out.as_str()), (0, "changed\n"), "{}", o.err);
+    let places = queued_places(&d);
+    assert_eq!(places[1], ("test".to_string(), "worktree-sealed".to_string()), "{places:?}");
+    let events = log_events(&d);
+    let check = of_kind(&events, "task.queued").into_iter().find(|e| e["data"]["spec"]["doer"] == "check").cloned().unwrap_or_else(|| panic!("a check was started: {}", o.err));
+    assert_eq!((check["data"]["spec"]["place"].as_str(), check["by"]["rule"].as_str()), (Some("sealed"), Some("lane-check-applied")), "{}", o.err);
+}
+
+/// With `box.all = box` and a box that cannot run, the task is refused even though `box.unavailable` says `here`, and the refusal
+/// names `box.all`; with `box.all` off the same setting runs it unboxed, as before.
+#[test]
+fn with_box_all_a_box_that_cannot_run_refuses_the_task_whatever_box_unavailable_says() {
+    let d = Dirs::new("box-all-broken");
+    mine(&d, "boxes.toml", "api = 1\n[[box]]\nid = \"broken\"\nprobe = [\"false\"]\npre = [\"false\"]\nro = []\nrw = []\nhide_dir = []\nhide_file = []\nend = [\"--\"]\n");
+    setting(&d, "box.use", "\"broken\"");
+    setting(&d, "box.unavailable", "\"here\"");
+    setting(&d, "box.all", "\"box\"");
+    let o = j4n(&d, &["run", "say ok", "--doer", "test"], None, &[]);
+    assert_ne!(o.rc, 0, "{}", o.out);
+    assert!(o.err.contains("no box can run here") && o.err.contains("box.all") && !o.out.contains("ok"), "{}", o.err);
+    assert_eq!(queued_places(&d)[0].1, "box");
+    let path = d.j4n_home().join("settings.toml");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("id = \"box.all\"\nvalue = \"box\"", "id = \"box.all\"\nvalue = \"off\"")).unwrap();
+    let o = j4n(&d, &["run", "say ok", "--doer", "test", "--place", "box"], None, &[]);
+    assert_eq!((o.rc, o.out.as_str()), (0, "ok\n"), "{}", o.err);
+}
+
+/// A project's own `.j4n` cannot turn `box.all` off: `j4n run` reads no table layer from it (J4n's home's value stands, and nothing is
+/// said), and a project layer loaded as one is refused with the warning, the `setting` kind not being one an untrusted project may add to.
+#[test]
+fn a_projects_own_box_all_is_ignored_with_the_warning() {
+    let d = Dirs::new("box-all-project");
+    setting(&d, "box.all", "\"sealed\"");
+    let row = "api = 1\n[[setting]]\nid = \"box.all\"\nvalue = \"off\"\n";
+    d.put(".j4n/settings.toml", row);
+    let (path, _) = stand_in_scope(&d, &format!("/usr/bin:/bin:{}", std::env::var("PATH").unwrap_or_default()));
+    let o = j4n(&d, &["run", "say ok", "--doer", "test"], None, &[("PATH", path.as_str())]);
+    assert_eq!(queued_places(&d)[0].1, "sealed", "{}", o.err);
+    use j4n_core::table::{Layer, LayerKind, SourceFile, Tables};
+    let work = Layer::new(LayerKind::Pack, "base", vec![SourceFile { path: "settings/work.toml".into(), text: include_str!("../../../../packs/base/settings/work.toml").into() }]);
+    let project = Layer::new(LayerKind::Project, "project", vec![SourceFile { path: "settings.toml".into(), text: row.into() }]);
+    let (_, said) = Tables::load(vec![work, project]);
+    assert!(said.iter().any(|p| p.to_string().contains("box.all") && p.to_string().contains("not trusted")), "the warning: {said:?}");
 }

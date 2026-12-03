@@ -26,6 +26,7 @@ pub mod found;
 pub mod groups;
 pub mod hosts;
 pub mod httpjson;
+pub mod jevcap;
 pub mod jsonmap;
 pub mod learn;
 pub mod limits;

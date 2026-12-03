@@ -1028,7 +1028,21 @@ impl Engine {
     }
 
     /// The place a task of a doer with `Caps::walled` is put in instead of `here` or `worktree`: their box twins, when they are described.
+    /// With `box.all` on (`box` or `sealed`), every task of the folder goes to the boxed twin of its place, whatever its doer (the check
+    /// and a rule's task too): where that box is not described it fails for want of its place, never runs unboxed.
     fn walled_place(&self, spec: &TaskSpec) -> Option<&'static str> {
+        let all = self.settings.word("box.all", "off");
+        // a task of the operator's own runs nothing
+        if (all == "box" || all == "sealed") && spec.doer != HUMAN {
+            let sealed = all == "sealed";
+            return match spec.place.as_str() {
+                "here" | "box" if sealed => Some("sealed"),
+                "worktree" | "worktree-box" if sealed => Some("worktree-sealed"),
+                "here" => Some("box"),
+                "worktree" => Some("worktree-box"),
+                _ => None,
+            };
+        }
         let wall = match spec.place.as_str() {
             "here" => "box",
             "worktree" => "worktree-box",
@@ -1036,6 +1050,18 @@ impl Engine {
         };
         let walled = self.doers.get(&spec.doer).is_some_and(|d| catch_unwind(AssertUnwindSafe(|| d.caps())).unwrap_or_default().walled);
         (walled && self.places.contains_key(wall)).then_some(wall)
+    }
+
+    /// Why `box.all` refuses a task that works where another did (`@t3`, a rule's `@same`, a resume) or one taken back after a
+    /// restart: its folder is behind no box, or not the sealed one `sealed` asks for. A task from before the setting was on keeps its place.
+    fn box_all_bars(&self, spec: &TaskSpec) -> Option<String> {
+        let all = self.settings.word("box.all", "off");
+        if !(all == "box" || all == "sealed") || spec.doer == HUMAN {
+            return None;
+        }
+        let origin = self.origin_place(&spec.place);
+        let open = matches!(origin.as_str(), "here" | "worktree") || (all == "sealed" && matches!(origin.as_str(), "box" | "worktree-box"));
+        open.then(|| format!("box.all = {all}: `{}` works in the folder of `{origin}`, which is not behind the {all} box; start it in its own place", spec.place))
     }
 
     fn doer_actor(&self, id: &str) -> Actor {
@@ -1060,6 +1086,9 @@ impl Engine {
         // a doer that has no wall of its own runs behind the box when one is described: the OS holds it to the project, whatever its own rules say
         if let Some(wall) = self.walled_place(&spec) {
             spec.place = wall.into();
+        }
+        if let Some(why) = self.box_all_bars(&spec) {
+            return Err(refused("task", why));
         }
         if let Some(parent) = &spec.parent {
             match self.book.get(parent) {
@@ -1149,6 +1178,9 @@ impl Engine {
         let doer = self.doers.get(&spec.doer).cloned().ok_or_else(|| format!("no doer called `{}`", spec.doer))?;
         let caps = catch_unwind(AssertUnwindSafe(|| doer.caps())).unwrap_or_default();
         let session = row.session.clone().filter(|_| caps.resume).ok_or("it has no session its doer can carry on in")?;
+        if let Some(why) = self.box_all_bars(spec) {
+            return Err(why);
+        }
         let place = self.place_for(&spec.place)?;
         let site = match catch_unwind(AssertUnwindSafe(|| place.reopen(&Prepare { task: id, spec, root: &self.root }))) {
             Ok(Ok(site)) => site,
@@ -1274,6 +1306,18 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// The place a name stands for once `@t5` is followed to the task that owns the folder (the name itself when it is not
+    /// `@`): a task working where a boxed one did is behind that box, whatever its own place is called.
+    fn origin_place(&self, name: &str) -> String {
+        let mut place = name.to_string();
+        for _ in 0..8 {
+            let Some(task) = place.strip_prefix('@') else { break };
+            let Some(row) = self.book.get(task) else { break };
+            place = row.spec.place;
+        }
+        place
     }
 
     /// Start a run of the task's doer. A doer that cannot start stops the task.
@@ -1776,7 +1820,7 @@ impl Engine {
         let (words, pass) = (self.settings.word("tamper.about", TAMPER_ABOUT), self.settings.word("tamper.pass", TAMPER_PASS));
         let live = self.live.get_mut(id)?;
         if live.work
-            && let Some(t) = live.site.base.as_deref().and_then(|b| crate::tamper::look(&live.site.dir, b, &live.said))
+            && let Some(t) = live.site.base.as_deref().and_then(|b| crate::tamper::look(Some(&self.home), &live.site.dir, b, &live.said))
         {
             live.touched = Some(t);
         }
@@ -2730,6 +2774,11 @@ impl Engine {
                     let doer = doer.clone().or_else(|| row.as_ref().map(|r| r.spec.doer.clone())).ok_or_else(|| refused("rule", "it names no doer, and the event has no task to take one from"))?;
                     let mut spec = TaskSpec::new(text, &doer);
                     spec.thread = row.as_ref().and_then(|r| r.spec.thread.clone()).or_else(|| act.thread.clone()).filter(|_| !*detached);
+                    let boxed = row.as_ref().and_then(|r| match self.origin_place(&r.spec.place).as_str() {
+                        "box" | "worktree-box" => Some(("box", "worktree-box")),
+                        "sealed" | "worktree-sealed" => Some(("sealed", "worktree-sealed")),
+                        _ => None,
+                    });
                     if let Some(r) = row {
                         // what that task ran green after its last change: a check started for it does not run one of them again
                         // and the commit its work began at, against which the check finds the project's own script unchanged
@@ -2745,8 +2794,11 @@ impl Engine {
                         }
                         (spec.place, spec.tune) = (r.spec.place, r.spec.tune);
                     }
+                    // what a rule starts about a boxed task's change stays behind the box: its code came from the box
                     match place.as_deref() {
                         Some("@same") => spec.place = format!("@{}", about()?),
+                        Some("here") if boxed.is_some() => spec.place = boxed.map_or("box", |b| b.0).into(),
+                        Some("worktree") if boxed.is_some() => spec.place = boxed.map_or("worktree-box", |b| b.1).into(),
                         Some(p) => spec.place = p.to_string(),
                         None => {}
                     }

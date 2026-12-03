@@ -7,9 +7,9 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2
 used=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 [ "${used:-0}" -ge 90 ] && echo "b: / is ${used}% full — clear target/debug/incremental first" >&2
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/cap.sh" || exit 2
-cap_probe 5G 1G
+cap_probe 5G 1G || exit 2
 swap_wait b
-take_slot b "$HOME"
+take_slot b "$HOME" || exit 2
 if [ "${#CAP[@]}" -gt 0 ]; then
   pass=(-E CARGO_PROFILE_DEV_DEBUG -E CARGO_BUILD_JOBS)
   for v in https_proxy HTTPS_PROXY; do [ -n "${!v:-}" ] && pass+=(-E "$v"); done

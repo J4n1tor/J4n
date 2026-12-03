@@ -60,11 +60,13 @@ pub struct KitSet {
     pub model: String,
     pub red: Redactor,
     pub egress: Egress,
+    /// The day's cap on Jev's spend (`kit.jev_usd`), shared by every host of this J4n; none, and no cap is held (tests).
+    pub jev_cap: Option<Arc<crate::jevcap::JevCap>>,
 }
 
 impl Default for KitSet {
     fn default() -> KitSet {
-        KitSet { home: std::path::PathBuf::new(), uv: "uv".into(), grants: Vec::new(), off: Vec::new(), judge: false, keep: 0.15, model: "light".into(), red: Redactor::new(), egress: Arc::new(|_| Err("nothing checks where this call goes".into())) }
+        KitSet { home: std::path::PathBuf::new(), uv: "uv".into(), grants: Vec::new(), off: Vec::new(), judge: false, keep: 0.15, model: "light".into(), red: Redactor::new(), egress: Arc::new(|_| Err("nothing checks where this call goes".into())), jev_cap: None }
     }
 }
 
@@ -283,18 +285,43 @@ impl Host {
         (self.set.egress)(&jev.zone_word())?;
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<Option<Result<Json, String>>>> = Mutex::new(vec![None; calls.len()]);
+        // each request holds its worst price against the day's cap before it is sent, so a batch running together cannot pass it
+        let (charged, capped) = (Mutex::new(0.0_f64), AtomicUsize::new(0));
+        let first_why: Mutex<Option<String>> = Mutex::new(None);
         std::thread::scope(|s| {
             for _ in 0..AT_ONCE.min(calls.len()) {
                 s.spawn(|| {
                     loop {
                         let n = next.fetch_add(1, Ordering::SeqCst);
                         let Some(c) = calls.get(n) else { break };
-                        let r = jev.batch(&c["state"], &c["questions"]);
+                        let r = match &self.set.jev_cap {
+                            None => jev.batch(&c["state"], &c["questions"]),
+                            // what fails before it is sent holds nothing
+                            Some(_) if jev.unsendable().is_some() => jev.batch(&c["state"], &c["questions"]),
+                            Some(cap) => match cap.reserve(cap.worst(&json!({ "state": c["state"], "questions": c["questions"] }))) {
+                                Err(why) => {
+                                    capped.fetch_add(1, Ordering::SeqCst);
+                                    first_why.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| why.clone());
+                                    Err(why)
+                                }
+                                Ok(hold) => {
+                                    let r = jev.batch(&c["state"], &c["questions"]);
+                                    // a request that went out and failed (no reply in time, a reply that is not JSON) may have been billed: it keeps what it held
+                                    let real = r.as_ref().map_or(hold.usd, |reply| cap.real_of(&paid_of(reply), &hold));
+                                    *charged.lock().unwrap_or_else(|e| e.into_inner()) += cap.settle(hold, Some(real));
+                                    r
+                                }
+                            },
+                        };
                         done.lock().unwrap_or_else(|e| e.into_inner())[n] = Some(r);
                     }
                 });
             }
         });
+        let capped = capped.into_inner();
+        if let (Some(cap), Some(why)) = (&self.set.jev_cap, first_why.into_inner().unwrap_or_default()) {
+            cap.tell(capped, calls.len(), &why);
+        }
         let (mut usd, mut known, mut bad) = (0.0, true, 0);
         let (mut tin, mut tout) = (0, 0);
         let replies: Vec<Json> = done
@@ -319,6 +346,13 @@ impl Host {
             .collect();
         let items: usize = calls.iter().map(|c| c["questions"].as_object().map_or(0, serde_json::Map::len)).sum();
         *row = json!({ "call": "jev_many", "requests": calls.len(), "items": items, "failed": bad, "tokens_in": tin, "tokens_out": tout, "usd": known.then_some(usd) });
+        if self.set.jev_cap.is_some() {
+            // what was counted against the cap, so a J4n started later today fills its total to the same sum
+            row["charged"] = json!(charged.into_inner().unwrap_or_default());
+            if capped > 0 {
+                row["capped"] = json!(capped);
+            }
+        }
         Ok(Json::Array(replies))
     }
 

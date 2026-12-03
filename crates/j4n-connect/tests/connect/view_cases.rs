@@ -249,7 +249,7 @@ fn mount(src: &str, at: &str, writable: bool) -> Mount {
 }
 
 fn spec() -> Spec {
-    Spec { dir: PathBuf::from("/work/p"), also: vec![PathBuf::from("/work/p/.git")], read_only: false, login: vec!["~/.claude".into()], home: PathBuf::from("/home/me"), j4n_home: PathBuf::from("/home/me/.j4n"), net: true, reads: Vec::new() }
+    Spec { dir: PathBuf::from("/work/p"), also: vec![PathBuf::from("/work/p/.git")], read_only: false, login: vec!["~/.claude".into()], home: PathBuf::from("/home/me"), j4n_home: PathBuf::from("/home/me/.j4n"), net: true, reads: Vec::new(), uid: 1000, session: Default::default(), ..Spec::default() }
 }
 
 fn exists(p: &Path) -> bool {
@@ -261,7 +261,7 @@ fn claude() -> Launch {
 }
 
 fn run(row: &BoxRow, spec: &Spec, views: &[Mount]) -> Result<Vec<String>, String> {
-    argv_with(row, spec, &Fs { exists: &exists, is_dir: &|_| true }, claude(), views).map(|l| l.argv)
+    argv_with(row, spec, &Fs { exists: &exists, is_dir: &|_| true, real: &|p| p.to_path_buf(), list: &|_| Vec::new(), link: &|_| false }, claude(), views).map(|l| l.argv)
 }
 
 #[test]
@@ -269,14 +269,15 @@ fn the_views_come_last_after_every_bind_that_could_cover_them_and_before_the_pro
     let views = [mount("/home/me/.j4n/views/t1-a/0", "/work/p/.env", true), mount("/home/me/.j4n/views/t1-a/1", "/work/p/k.pem", false)];
     let got = run(&shipped(), &spec(), &views).unwrap();
     let want: Vec<String> = [
-        "bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/home/me/.ssh", "--tmpfs", "/home/me/.j4n", "--bind", "/home/me/.claude", "/home/me/.claude", "--bind", "/work/p", "/work/p", "--bind", "/work/p/.git", "/work/p/.git", "--chdir", "/work/p",
+        "bwrap", "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--setenv", "J4N_BOXED", "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/home/me/.ssh", "--tmpfs", "/home/me/.j4n",
+        "--unsetenv", "WAYLAND_DISPLAY", "--unsetenv", "DISPLAY", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "HYPRLAND_INSTANCE_SIGNATURE", "--unsetenv", "SSH_AUTH_SOCK", "--unsetenv", "XDG_RUNTIME_DIR", "--bind", "/home/me/.claude", "/home/me/.claude", "--bind", "/work/p", "/work/p", "--bind", "/work/p/.git", "/work/p/.git", "--chdir", "/work/p",
         "--bind", "/home/me/.j4n/views/t1-a/0", "/work/p/.env", "--ro-bind", "/home/me/.j4n/views/t1-a/1", "/work/p/k.pem", "--", "claude",
     ].iter().map(ToString::to_string).collect();
     assert_eq!(got, want);
     let cut = run(&shipped(), &Spec { net: false, ..spec() }, &views).unwrap();
     let at = |w: &str| cut.iter().position(|a| a == w).unwrap();
     assert!(cut.iter().rposition(|a| a == "/work/p/k.pem").unwrap() < at("--unshare-net") && at("--unshare-net") < at("--"), "{cut:?}");
-    assert_eq!(run(&shipped(), &spec(), &[]).unwrap(), boxed::argv(&shipped(), &spec(), &Fs { exists: &exists, is_dir: &|_| true }, claude()).unwrap().argv, "with no view the line is the one of before");
+    assert_eq!(run(&shipped(), &spec(), &[]).unwrap(), boxed::argv(&shipped(), &spec(), &Fs { exists: &exists, is_dir: &|_| true, real: &|p| p.to_path_buf(), list: &|_| Vec::new(), link: &|_| false }, claude()).unwrap().argv, "with no view the line is the one of before");
 }
 
 #[test]
@@ -436,4 +437,27 @@ fn the_real_wall_takes_a_write_into_the_view_and_the_values_are_back_at_the_end(
     assert_eq!(w.read(".env"), ENV, "nothing reaches the real file before the end");
     p.settle(&site);
     assert_eq!(w.read(".env"), format!("{ENV}NEW_FLAG=1\n"));
+}
+
+/// Two tasks behind one guarded wall mount their own views of the project's secret files, copies that go at each one's settle: their
+/// walls differ by the task, so a live child of one is not reused for the other. With no secret file there are no views, and the walls
+/// are the same.
+#[test]
+fn the_wall_of_a_task_with_views_of_secret_files_is_its_own_and_one_with_none_is_shared() {
+    let red = Redactor::new();
+    let wall = |secret: bool| {
+        let (w, h) = (Scratch::new("v1369-p"), Scratch::new("v1369-h"));
+        w.put("notes.txt", "nothing to hide\n");
+        if secret {
+            w.put(".env", ENV);
+        }
+        let p = place(&w, &h, fake(true), Some(&red), &[]);
+        let spec = TaskSpec::new("go", "d");
+        ["t1", "t2"].map(|task| p.prepare(&Prepare { task, spec: &spec, root: w.path() }).unwrap().wall)
+    };
+    let [a, b] = wall(true);
+    assert!(a.contains("views:t1") && b.contains("views:t2"), "{a} / {b}");
+    let [a, b] = wall(false);
+    assert_eq!(a, b);
+    assert!(!a.contains("views:"), "{a}");
 }

@@ -57,7 +57,7 @@ fn the_base_pack_describes_a_wall_seven_checks_the_rules_that_run_them_and_the_s
     let (tables, problems) = Tables::load(vec![base()]);
     assert!(problems.is_empty(), "{problems:?}");
     let (walls, found) = boxed::rows(&tables);
-    assert!(found.is_empty() && walls.iter().map(|w| w.id.as_str()).collect::<Vec<_>>() == ["bwrap"], "{found:?}");
+    assert!(found.is_empty() && walls.iter().map(|w| w.id.as_str()).collect::<Vec<_>>() == ["bwrap", "bwrap-sealed"], "{found:?}");
     let (check, found) = Check::load(&tables);
     assert!(found.is_empty(), "{found:?}");
     let dir = std::env::temp_dir().join(format!("j4n-pack-check-{}", std::process::id()));

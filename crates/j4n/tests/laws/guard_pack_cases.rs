@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 fn open(d: &Dirs) -> World {
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 
@@ -173,7 +173,7 @@ fn run_model(tag: &str, mode: &str, guard: bool, tools: &[(&str, &str)]) -> (Vec
         fs::write(here.join(rel), text).unwrap();
     }
     let o = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let world = wire::open(setup, &o, false, "main").unwrap_or_else(|e| panic!("{e}"));
     assert!(world.notices.is_empty(), "{:?}", world.notices);
     let j4n_core::front::Said::Started { task } = world.front.say("main", "look at the plums note") else { panic!("no task") };

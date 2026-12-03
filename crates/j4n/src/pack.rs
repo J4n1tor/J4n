@@ -127,9 +127,10 @@ pub const CONNECT: [(&str, &str); 15] = [
 ];
 
 /// The files of the pack `jev`: the deciders and models that answer questions, behind the egress Gate.
-pub const JEV: [(&str, &str); 2] = [
+pub const JEV: [(&str, &str); 3] = [
     ("connectors/jev.toml", include_str!("../../../packs/jev/connectors/jev.toml")),
     ("models/openrouter.toml", include_str!("../../../packs/jev/models/openrouter.toml")),
+    ("models/jev.toml", include_str!("../../../packs/jev/models/jev.toml")),
 ];
 
 /// The files of the pack `terminal`: tmux panes as the tools of a model.

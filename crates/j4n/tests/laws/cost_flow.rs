@@ -13,7 +13,7 @@ fn open(d: &Dirs) -> World {
 
 fn open_capped(d: &Dirs, usd: Option<f64>) -> World {
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Deny), wall: None, usd, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

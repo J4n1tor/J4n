@@ -11,7 +11,7 @@ pub mod frames;
 pub mod session;
 
 use crate::manifest::{Connector, Family};
-use crate::pool::{Pool, Reuse, signature};
+use crate::pool::{Pool, Reuse, signature, walled};
 use crate::proc;
 use crate::template::{self, Vars};
 use frames::Translator;
@@ -122,7 +122,7 @@ impl Doer for Pi {
         let dir = cx.site.dir.clone();
         let resume = cx.resume.as_ref().filter(|r| r.doer == id).map(|r| r.id.clone());
         let argv = self.argv(&cx, None, &self.c.start).map_err(&refuse)?;
-        let want = signature(&argv, &dir, &self.env);
+        let want = signature(&walled(&argv, &cx.site.wall), &dir, &self.env);
         self.pool.reap(Instant::now());
         let read_only = if cx.spec.tune.mode == Mode::Read { ReadOnly::Explicit } else { ReadOnly::No };
         let mut live: Option<Arc<Session>> = None;
@@ -155,13 +155,13 @@ impl Doer for Pi {
             }
             None => {
                 let full = self.argv(&cx, resume.as_deref(), &self.c.start).map_err(&refuse)?;
-                let launch = cx.wrap(Launch { login: self.c.login.clone(), ..Launch::new(full, dir.clone(), self.env.clone()) });
+                let launch = cx.wrap(Launch { login: self.c.login_paths(), ..Launch::new(full, dir.clone(), self.env.clone()) });
                 let s = Session::spawn(&id, self.family, &launch, want).map_err(|e| refuse(format!("could not start `{}`: {e}", self.c.program())))?;
                 self.pool.insert(s.clone());
                 s.begin(cx.out.clone(), cx.task.clone(), site, read_only);
                 let (driver, out): (Arc<Session>, Emit) = (s.clone(), cx.out.clone());
                 let (resumed, doer) = (resume.clone(), id.clone());
-                let fallback = (!self.c.oneshot.is_empty()).then(|| self.argv(&cx, None, &self.c.oneshot)).and_then(Result::ok).map(|argv| (cx.wrap(Launch { login: self.c.login.clone(), ..Launch::new(argv, dir.clone(), self.env.clone()) }), self.c.program().to_string()));
+                let fallback = (!self.c.oneshot.is_empty()).then(|| self.argv(&cx, None, &self.c.oneshot)).and_then(Result::ok).map(|argv| (cx.wrap(Launch { login: self.c.login_paths(), ..Launch::new(argv, dir.clone(), self.env.clone()) }), self.c.program().to_string()));
                 std::thread::spawn(move || match driver.handshake() {
                     Ok(sid) => {
                         if resumed.as_deref().is_some_and(|r| r != sid) {

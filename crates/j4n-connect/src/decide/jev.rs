@@ -114,6 +114,15 @@ impl Decider {
         Ok(reply)
     }
 
+    /// Why a `batch` would fail before anything is sent (a wire that takes one question, no key), or nothing: any other failure of
+    /// `batch` comes after a request went out, and may have been billed.
+    pub fn unsendable(&self) -> Option<String> {
+        if self.cfg.wire != Wire::Systemone {
+            return Some("this decider takes one yes/no question at a time".into());
+        }
+        self.key_now().is_empty().then(|| "there is no key for it".into())
+    }
+
     /// The zone its provider is in, for the egress Gate.
     pub fn zone_word(&self) -> String {
         zone_of(&self.cfg.base, self.cfg.zone.as_deref())

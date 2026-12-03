@@ -582,7 +582,11 @@ fn stop_on_the_card_stops_the_task_that_cools_and_starts_the_line() {
 /// A chat pinned to a login that is shut waits; another login is open, so the card offers to go on as it now. `1` takes it: the task moves.
 #[test]
 fn a_pinned_chat_that_cools_is_offered_the_open_login_and_moves_on_its_pick() {
-    let l = lane(vec![("", vec![]), ("claude-1", vec![shut(T0 + H)]), ("claude-2", vec![works("claude-2"), works("claude-2")])], &["claude-1", "claude-2"], &["claude-1", "claude-2"]);
+    // the moved run is still at work when the held line reaches it: a run that ends at once on a quiet machine would be over before the line
+    // is steered into it (the scripted run then refuses with "the run is over")
+    let mut moved = works("claude-2");
+    moved.insert(1, Beat::Pause(1500));
+    let l = lane(vec![("", vec![]), ("claude-1", vec![shut(T0 + H)]), ("claude-2", vec![moved, works("claude-2")])], &["claude-1", "claude-2"], &["claude-1", "claude-2"]);
     l.was_shut("", T0 + 2 * H);
     l.was_shut("claude-1", T0 + H);
     assert!(matches!(l.f.say(":switch claude account=claude-1"), Said::Command(_)));
@@ -605,7 +609,10 @@ fn a_pinned_chat_that_cools_is_offered_the_open_login_and_moves_on_its_pick() {
 /// typed then is not taken by it, and nothing is stopped.
 #[test]
 fn a_card_whose_task_moved_on_is_dropped_and_takes_no_number() {
-    let l = lane(vec![("", vec![shut(T0 + 2 * H)]), ("claude-1", vec![works("claude-1"), works("claude-1")])], &["claude-1"], &[]);
+    // the moved run is still at work when the card is dropped: one that ended first would make the note say "ended", not "went on"
+    let mut moved = works("claude-1");
+    moved.insert(1, Beat::Pause(1500));
+    let l = lane(vec![("", vec![shut(T0 + 2 * H)]), ("claude-1", vec![moved, works("claude-1")])], &["claude-1"], &[]);
     let id = l.start("add a --verbose flag to main.rs");
     l.cooled(&id);
     let Said::Asking { ask } = l.f.say("and a --quiet flag") else { panic!("{}", l.notes()) };

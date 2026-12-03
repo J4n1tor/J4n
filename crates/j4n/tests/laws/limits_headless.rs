@@ -66,7 +66,7 @@ fn a_chat_that_cools_takes_its_lines_its_account_commands_and_the_restart() {
     fs::write(&program, CLAUDE).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let opts = Opts { doer: Some("claude".into()), model: Some("haiku".into()), approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let world = crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: program.display().to_string() }, &opts, true, "main"));
+    let world = crate::support::opened(|| wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: Some(program.display().to_string()) }, &opts, true, "main"));
     let Said::Started { task } = world.front.say("main", "Reply with the single word ok.") else { panic!("no task") };
     world.front.tasks().book().wait(&task, |r| matches!(r.state, State::Cooling { .. }), crate::support::PATIENCE).expect("it waits out the limit");
     let line = world.front.say("main", "and then say done");

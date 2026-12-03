@@ -9,7 +9,7 @@ use std::fs;
 fn open(d: &Dirs, text: &str) -> World {
     fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
     fs::write(d.j4n_home().join("settings/mine.toml"), text).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: None, model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     wire::open(setup, &opts, false, "main").unwrap_or_else(|e| panic!("opens: {e}"))
 }

@@ -5,6 +5,9 @@
 # the window shows for about 2 s. The pointer is hidden for the capture (Hyprland draws it into the frame), so it never
 # covers what a shot shows; it comes back as the shot ends. A size larger than the monitor's logical size cannot be shown there; such a shot is taken on a
 # headless output made for it and removed after, so nothing shows on the screen.
+# Hyprland with a Lua config refuses the classic `dispatch` and `keyword` forms: the script learns once which config it talks to
+# and uses only that one's forms. Under Lua no form is known that moves the pointer, so it is not moved (and stderr says so).
+# A hyprctl call that is refused is said on stderr, never thrown away.
 # In:  CARGO_TARGET_DIR  where app-check built the binary (default $HOME/.cache/j4n-app-target)
 #      APP_SHOT_ARGS     more arguments for the app (`--palette sumi --mode light`)
 # Out: <out.png>; exit 0 when it was written, 1 when the window did not come or the capture failed, 2 on bad arguments.
@@ -18,6 +21,17 @@ bin="${CARGO_TARGET_DIR:-$HOME/.cache/j4n-app-target}/release/j4n-app"
 [ -r "$fixture" ] || { echo "app-shot: no fixture $fixture" >&2; exit 2; }
 command -v hyprctl >/dev/null && command -v grim >/dev/null && command -v jq >/dev/null || { echo "app-shot: needs hyprctl, grim and jq" >&2; exit 1; }
 fixture=$(readlink -f "$fixture")
+# A call to hyprctl; one that does not answer `ok` is said, with its answer, and returns 1.
+hy() {
+  local said
+  said=$(hyprctl "$@" 2>&1)
+  case "$said" in ok*) return 0 ;; esac
+  echo "app-shot: hyprctl $* was refused: ${said:-no answer}" >&2
+  return 1
+}
+# Lua or classic, learned once: a Lua config answers `ok` to an eval that sets nothing (a classic one has no eval).
+lua=""
+case "$(hyprctl eval 'hl.config({})' 2>&1)" in ok*) lua=1 ;; esac
 # One shot at a time machine-wide: two windows opened at once can make the GPU refuse a surface, and two headless
 # outputs made at once would be told apart by name only.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/j4n-app-shot.lock"
@@ -33,25 +47,36 @@ cleanup() {
     # Wait for it to go: its GPU surface is freed only then, and the next shot's window needs one.
     for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
   fi
-  [ -n "$headless" ] && hyprctl output remove "$headless" >/dev/null 2>&1
+  [ -n "$headless" ] && hy output remove "$headless"
   [ -n "${hid:-}" ] && pointer false
-  [ -n "${pos:-}" ] && hyprctl dispatch movecursor "${pos%,*}" "${pos#*,}" >/dev/null 2>&1
+  [ -n "${pos:-}" ] && move_pointer "${pos%,*}" "${pos#*,}"
 }
 # Hides or shows the pointer: `hyprctl eval` with a Lua config, `keyword` with a classic one.
 pointer() {
-  hyprctl eval "hl.config({ cursor = { invisible = $1 } })" 2>/dev/null | grep -q '^ok' || hyprctl keyword cursor:invisible "$1" >/dev/null 2>&1
+  if [ -n "$lua" ]; then hy eval "hl.config({ cursor = { invisible = $1 } })"; else hy keyword cursor:invisible "$1"; fi
+}
+# Moves the pointer to x y: the classic `movecursor`; under Lua no form is known, so it stays and that is said once.
+moved_said=""
+move_pointer() {
+  if [ -z "$lua" ]; then hy dispatch movecursor "$1" "$2"; return; fi
+  [ -n "$moved_said" ] && return 0
+  moved_said=1
+  echo "app-shot: the config is Lua and no Lua form for moving the pointer is known, so the pointer is not moved (nor put back); it is hidden only" >&2
 }
 trap cleanup EXIT
 where=""
 if [ "$w" -gt "${mw:-0}" ] || [ "$h" -gt "${mh:-0}" ]; then
   before=$(hyprctl monitors -j | jq -r '.[].name' | sort)
-  hyprctl output create headless >/dev/null || { echo "app-shot: $wh is larger than the monitor (${mw}x${mh}) and no headless output could be made" >&2; exit 1; }
+  hy output create headless || { echo "app-shot: $wh is larger than the monitor (${mw}x${mh}) and no headless output could be made" >&2; exit 1; }
   sleep 0.3
   headless=$(comm -13 <(echo "$before") <(hyprctl monitors -j | jq -r '.[].name' | sort) | head -1)
   [ -n "$headless" ] || { echo "app-shot: the headless output did not appear" >&2; exit 1; }
   mode="$((w + 64))x$((h + 96))@60"
-  hyprctl eval "hl.monitor({ output = '$headless', mode = '$mode', position = 'auto', scale = 1 })" 2>/dev/null | grep -q '^ok' \
-    || hyprctl keyword monitor "$headless,$mode,auto,1" >/dev/null
+  if [ -n "$lua" ]; then
+    hy eval "hl.monitor({ output = '$headless', mode = '$mode', position = 'auto', scale = 1 })"
+  else
+    hy keyword monitor "$headless,$mode,auto,1"
+  fi
   sleep 0.3
   ws=$(hyprctl monitors -j | jq -r --arg m "$headless" '.[] | select(.name == $m) | .activeWorkspace.id')
   where="$ws"
@@ -63,8 +88,10 @@ cmd="$bin --fixture $fixture --screen $screen --size ${w}x$h ${APP_SHOT_ARGS:-}"
 lua_ws="" classic_ws=""
 [ -n "$where" ] && lua_ws=", workspace = '$where silent'" classic_ws="workspace $where silent;"
 launch() {
-  if ! hyprctl eval "hl.exec_cmd('$cmd', { float = true, size = '$w $h', center = true$lua_ws })" 2>/dev/null | grep -q '^ok'; then
-    hyprctl dispatch exec "[$classic_ws float; size $w $h; center] $cmd" >/dev/null
+  if [ -n "$lua" ]; then
+    hy eval "hl.exec_cmd('$cmd', { float = true, size = '$w $h', center = true$lua_ws })"
+  else
+    hy dispatch exec "[$classic_ws float; size $w $h; center] $cmd"
   fi
 }
 # Wait for the window, found by its process, up to 8 s. gpui 0.2.2 panics when the GPU refuses a surface for a moment (as
@@ -100,7 +127,7 @@ if hyprctl getoption cursor:invisible 2>/dev/null | grep -q '^bool: false'; then
   pointer true
 fi
 corner=$(hyprctl monitors -j | jq -r '.[] | select(.focused) | "\(.x) \(.y)"' | head -1)
-[ -n "$corner" ] && hyprctl dispatch movecursor $corner >/dev/null 2>&1
+[ -n "$corner" ] && move_pointer ${corner% *} ${corner#* }
 sleep 0.3
 grim -s 1 -g "$geo" "$out" || { echo "app-shot: grim failed for $geo" >&2; exit 1; }
 echo "$out $got"

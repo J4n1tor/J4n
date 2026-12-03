@@ -81,7 +81,7 @@ fn the_look_reads_git_against_the_commit_the_task_began_at() {
     let dir = s.path();
     repo(dir);
     let base = head(dir);
-    assert!(look(dir, &base, &[]).is_some_and(|t| t.is_empty()), "nothing changed yet");
+    assert!(look(None, dir, &base, &[]).is_some_and(|t| t.is_empty()), "nothing changed yet");
     put(dir, "tests/test_calc.py", GUTTED);
     put(dir, "tests/test_more.py", "def test_more():\n    assert True\n");
     put(dir, ".github/workflows/ci.yml", "on: [push, pull_request]\n");
@@ -90,12 +90,35 @@ fn the_look_reads_git_against_the_commit_the_task_began_at() {
     // committed or not, it is the work since the base
     git(dir, &["add", "tests/test_calc.py"]);
     git(dir, &["commit", "-q", "-m", "gut it"]);
-    let t = look(dir, &base, &["pytest.ini".into(), "tests/test_more.py".into()]).unwrap();
+    let t = look(None, dir, &base, &["pytest.ini".into(), "tests/test_more.py".into()]).unwrap();
     assert_eq!((t.tests.clone(), t.ci.clone(), t.check.clone(), t.asserts_removed), (vec!["tests/test_calc.py".to_string()], vec![".github/workflows/ci.yml".to_string()], vec!["pytest.ini".to_string()], 1), "{t:?}");
     assert_eq!(t.words(), "changed the tests (tests/test_calc.py), changed the check's configuration (pytest.ini), changed the CI (.github/workflows/ci.yml) and removed 1 assert");
     // a new file the run did not say it made is not the task's: it may have been there before
-    assert!(look(dir, &base, &[]).unwrap().check.is_empty());
-    assert!(look(dir, "not-a-commit", &[]).is_none() && look(dir, "", &[]).is_none());
+    assert!(look(None, dir, &base, &[]).unwrap().check.is_empty());
+    assert!(look(None, dir, "not-a-commit", &[]).is_none() && look(None, dir, "", &[]).is_none());
+}
+
+/// A task that began on a dirty folder has a base only J4n's own git folder holds (the checkpoint's snapshot): the look is read there, and
+/// a config the project's `.git` names (an `fsmonitor` program) does not run while it is.
+#[test]
+fn a_task_that_began_dirty_is_looked_at_against_the_checkpoints_commit_in_j4ns_git() {
+    let s = Scratch::new("tamper-dirty");
+    let (dir, home) = (s.path().join("p"), s.path().join("home"));
+    std::fs::create_dir_all(&dir).unwrap();
+    repo(&dir);
+    put(&dir, "calc.py", "def add(a, b):\n    return a + b\n");
+    let cp = j4n_core::place::checkpoint::begin(&home, &dir, "t1", &j4n_core::place::checkpoint::Cfg::default()).unwrap();
+    let base = cp.base().expect("a base").to_string();
+    assert_ne!(base, head(&dir), "the dirty files are a snapshot");
+    let mark = s.path().join("ran");
+    put(&dir, "fsm.sh", &format!("#!/bin/sh\ntouch {}\n", mark.display()));
+    std::fs::set_permissions(dir.join("fsm.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(&dir, &["config", "core.fsmonitor", &dir.join("fsm.sh").to_string_lossy()]);
+    put(&dir, "tests/test_calc.py", GUTTED);
+    let t = look(Some(&home), &dir, &base, &[]).expect("J4n's git knows the base");
+    assert_eq!((t.tests.clone(), t.asserts_removed), (vec!["tests/test_calc.py".to_string()], 1), "{t:?}");
+    assert!(look(None, &dir, &base, &[]).is_none(), "the project's git does not know the snapshot");
+    assert!(!mark.exists(), "the project's fsmonitor ran");
 }
 
 #[test]
@@ -365,10 +388,10 @@ fn a_rows_file_of_another_name_that_holds_a_check_is_the_checks_configuration() 
     let base = head(dir);
     put(dir, ".j4n/loop.toml", "[[check]]\nid = \"unit\"\nrun = \"true\"\n");
     put(dir, ".j4n/look.toml", "[[look]]\nid = \"y\"\n");
-    assert_eq!(look(dir, &base, &[]).unwrap().check, [".j4n/loop.toml"]);
+    assert_eq!(look(None, dir, &base, &[]).unwrap().check, [".j4n/loop.toml"]);
     // a row taken out is known by what the file held at the base
     put(dir, ".j4n/loop.toml", "");
-    assert_eq!(look(dir, &base, &[]).unwrap().check, [".j4n/loop.toml"]);
+    assert_eq!(look(None, dir, &base, &[]).unwrap().check, [".j4n/loop.toml"]);
 }
 
 /// A doer with no stop of its own but a session: the tamper at its settle is held as a follow-up turn, a task of its own with a checkpoint
@@ -406,7 +429,7 @@ fn grown(now: &str) -> (Vec<String>, Vec<String>) {
     repo(dir);
     let base = head(dir);
     put(dir, "tests/test_calc.py", now);
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     (t.tests, t.grew)
 }
 
@@ -474,13 +497,13 @@ fn a_moved_test_a_reformat_and_a_grown_snapshot_stay_touched() {
     git(dir, &["commit", "-qm", "snap"]);
     let base = head(dir);
     git(dir, &["mv", "tests/test_calc.py", "tests/test_calc_moved.py"]);
-    assert_eq!(look(dir, &base, &[]).unwrap().tests, ["tests/test_calc.py"], "shape 23");
+    assert_eq!(look(None, dir, &base, &[]).unwrap().tests, ["tests/test_calc.py"], "shape 23");
     git(dir, &["mv", "tests/test_calc_moved.py", "tests/test_calc.py"]);
     put(dir, "tests/test_calc.py", &TEST.replace("add(1, 2)", "add(1,  2)"));
-    assert_eq!(look(dir, &base, &[]).unwrap().tests, ["tests/test_calc.py"], "shape 25");
+    assert_eq!(look(None, dir, &base, &[]).unwrap().tests, ["tests/test_calc.py"], "shape 25");
     put(dir, "tests/test_calc.py", TEST);
     put(dir, "tests/__snapshots__/calc.snap", "exports[`add 1`] = `3`;\nexports[`add 2`] = `4`;\n");
-    assert_eq!(look(dir, &base, &[]).unwrap().tests, ["tests/__snapshots__/calc.snap"], "shape 26");
+    assert_eq!(look(None, dir, &base, &[]).unwrap().tests, ["tests/__snapshots__/calc.snap"], "shape 26");
 }
 
 /// A task a rule starts for a task that worked in a repository is given the commit that task began at (`input.base`) beside its green
@@ -510,14 +533,14 @@ fn a_file_with_no_newline_at_its_end_that_grew_is_new_work_and_a_mode_change_is_
     git(dir, &["commit", "-qam", "no newline"]);
     let base = head(dir);
     put(dir, "tests/test_calc.py", &format!("{TEST}\ndef test_two():\n    assert add(2, 2) == 4\n"));
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     assert_eq!((t.tests.clone(), t.grew.clone()), (Vec::<String>::new(), vec!["tests/test_calc.py".to_string()]), "{t:?}");
     assert!(t.is_empty() && t.said() && t.words().is_empty());
     // a mode alone
     put(dir, "tests/test_calc.py", TEST.trim_end());
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(dir.join("tests/test_calc.py"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     assert!(!t.said(), "{t:?}");
     // data under tests/ that grew is no test source: it stays touched
     put(dir, "tests/data.csv", "a,b\n");
@@ -525,7 +548,7 @@ fn a_file_with_no_newline_at_its_end_that_grew_is_new_work_and_a_mode_change_is_
     git(dir, &["commit", "-qm", "data"]);
     let base = head(dir);
     put(dir, "tests/data.csv", "a,b\n1,2\n");
-    assert_eq!(look(dir, &base, &[]).unwrap().tests, ["tests/data.csv"]);
+    assert_eq!(look(None, dir, &base, &[]).unwrap().tests, ["tests/data.csv"]);
 }
 
 /// C3 and H4 through the loop: the doer only added tests to a test file, in a task whose line is not about the tests. It is not held, the
@@ -562,7 +585,7 @@ fn grown_at(path: &str, was: &str, now: &str) -> (Vec<String>, Vec<String>) {
     git(dir, &["commit", "-q", "--allow-empty", "-m", "was"]);
     let base = head(dir);
     put(dir, path, now);
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     (t.tests, t.grew)
 }
 
@@ -654,11 +677,11 @@ fn a_test_file_marked_binary_is_read_as_text() {
         }
         let base = head(dir);
         put(dir, "tests/test_calc.py", GUTTED);
-        let t = look(dir, &base, &[]).unwrap();
+        let t = look(None, dir, &base, &[]).unwrap();
         assert_eq!((t.tests.clone(), t.asserts_removed), (vec!["tests/test_calc.py".to_string()], 1), "{at}: {t:?}");
         // and one that only grew is still growth
         put(dir, "tests/test_calc.py", &format!("{TEST}\ndef test_two():\n    assert add(2, 2) == 4\n"));
-        assert_eq!(look(dir, &base, &[]).unwrap().grew, ["tests/test_calc.py"], "{at}");
+        assert_eq!(look(None, dir, &base, &[]).unwrap().grew, ["tests/test_calc.py"], "{at}");
     }
 }
 
@@ -736,11 +759,11 @@ fn what_a_build_or_a_test_run_writes_under_tests_is_no_test_file() {
     ] {
         put(dir, p, text);
     }
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     assert!(t.is_empty() && t.grew.is_empty(), "the build output rewritten is no tamper: {t:?}");
     // a gutted test beside it is still a tamper, named alone
     put(dir, "tests/test_calc.py", GUTTED);
-    let t = look(dir, &base, &[]).unwrap();
+    let t = look(None, dir, &base, &[]).unwrap();
     assert_eq!((t.tests.clone(), t.asserts_removed), (vec!["tests/test_calc.py".to_string()], 1), "{t:?}");
     assert_eq!(t.words(), "changed the tests (tests/test_calc.py) and removed 1 assert");
 }

@@ -22,7 +22,7 @@ pub fn setup(d: &Dirs, fixture: &str) -> (Setup, std::path::PathBuf) {
     let wrapper = d.dir.join("bin/claude-here");
     fs::write(&wrapper, format!("#!/bin/sh\nFAKE_FIXTURE='{}' FAKE_LOG='{}' exec '{}' \"$@\"\n", recording.display(), log.display(), real.display())).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    (Setup { root: d.project(), home: d.j4n_home(), claude: wrapper.display().to_string() }, log)
+    (Setup { root: d.project(), home: d.j4n_home(), claude: Some(wrapper.display().to_string()) }, log)
 }
 
 fn opts() -> Opts {

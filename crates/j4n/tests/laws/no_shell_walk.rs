@@ -462,7 +462,7 @@ const SETUP_KEY: Canary = Canary { name: "the key typed on Setup", value: r#"Jc4
 /// The world of the walk's project, as `j4n` starts it in a terminal: no pin (`doer` none, a line's doer is elected), or `--doer test`.
 fn open_walk(d: &Dirs, doer: Option<&str>) -> World {
     let opts = Opts { doer: doer.map(String::from), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: d.dir.join("bin/no-claude").display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(d.dir.join("bin/no-claude").display().to_string()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

@@ -10,6 +10,7 @@
 //! project's folder, or says what stops it.
 
 pub mod checkpoint;
+pub mod gitsafe;
 
 /// How the note of a site that is behind a wall begins (the box): what the tools of a model, the config of a program and the loop look for to know it.
 pub const BEHIND: &str = "behind ";
@@ -39,14 +40,17 @@ pub struct Site {
     pub hold: Option<String>,
     /// Absolute paths the program may read that a wall would hide (a step's `reads`): a box binds them read-only.
     pub reads: Vec<PathBuf>,
-    /// The git commit the task's tracked files began at in `dir` (a worktree's base, the checkpoint's commit in the project's folder): what the
-    /// tamper look diffs against (`tamper::look`). `None` where there is no git, or no checkpoint was made.
+    /// The wall a program of the task runs behind, in words that differ when the wall does (a box's row, whether it is read-only); empty
+    /// when it runs unwalled. A live child started behind one wall is not reused behind another, and a task through `Via` keeps it.
+    pub wall: String,
+    /// The git commit the task's tracked files began at in `dir` (a worktree's base, the checkpoint's commit, which J4n's own git folder holds
+    /// when the folder was dirty): what the tamper look diffs against (`tamper::look`). `None` where there is no git, or no checkpoint was made.
     pub base: Option<String>,
 }
 
 impl Site {
     pub fn new(task: &str, dir: &Path) -> Site {
-        Site { task: task.to_string(), dir: dir.to_path_buf(), notes: Vec::new(), read_only: false, also: Vec::new(), hold: None, reads: Vec::new(), base: None }
+        Site { task: task.to_string(), dir: dir.to_path_buf(), notes: Vec::new(), read_only: false, also: Vec::new(), hold: None, reads: Vec::new(), wall: String::new(), base: None }
     }
 }
 

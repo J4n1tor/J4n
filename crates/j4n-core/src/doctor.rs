@@ -277,7 +277,7 @@ const BASIC_OFF: [(&str, &str); 13] = [
 
 /// What is off when the operator has said nothing, and why: `(what, the reason it is off, how to
 /// turn it on)`. A test keeps this list the same as the packs that are not in `ON` and the settings whose default is off.
-const OFF: [(&str, &str, &str); 29] = [
+const OFF: [(&str, &str, &str); 31] = [
     ("pack qc", "marks on code, `qc.on`; not measured yet", "Settings › Packs › qc: ⏎"),
     ("pack shape", "notes under your line, `shape.on`; it has not been shown that they help", "Settings › Packs › shape: ⏎"),
     ("pack bench", "runs cases that spend money; yours to start", "Settings › Packs › bench: ⏎"),
@@ -294,6 +294,8 @@ const OFF: [(&str, &str, &str); 29] = [
     ("watch.upstream", "asks the internet, quietly and on a timer, whether the tools J4n uses have a new release; off until you want it", "Settings › All › watch.upstream"),
     ("watch.canary", "would run a new release once where its source has a `canary` row, and no source J4n ships has one", "Settings › All › watch.canary"),
     ("web.local", "a fetch may not reach your machine or network", "Settings › All › web.local"),
+    ("box.all", "puts every task of the folder in the box, whatever its doer; a task that needs the host then fails, so it is yours to turn on for a folder you do not trust", "Settings › All › box.all"),
+    ("doer.project_settings", "a project's own claude settings run hooks outside the Gate, and code in a box can write them", "Settings › All › doer.project_settings"),
     ("wire.on", "nothing listens for the desktop app until it has its first screen; `j4n serve` needs it", "Settings › All › wire.on"),
     ("brief.recall", "off until a measured run shows fewer turns and no drop in pass", "Settings › All › brief.recall"),
     ("brief.plain_answer", "off until an A/B run shows no drop in pass", "Settings › All › brief.plain_answer"),

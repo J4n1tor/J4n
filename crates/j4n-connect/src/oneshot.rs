@@ -122,7 +122,7 @@ impl OneShot {
             (!r.command.is_empty()).then(|| {
                 let mut argv = vec![self.c.program().to_string()];
                 argv.extend(r.command.iter().cloned());
-                cx.wrap(Launch { login: self.c.login.clone(), ..Launch::new(argv, cx.site.dir.clone(), env.clone()) })
+                cx.wrap(Launch { login: self.c.login_paths(), ..Launch::new(argv, cx.site.dir.clone(), env.clone()) })
             })
         });
         gauge.ask_with(launches.collect(), cx.site.dir.clone());
@@ -247,7 +247,7 @@ impl Doer for OneShot {
             let scratch = permit::opencode_scratch(tmp.as_deref());
             env.insert(g.env.clone(), permit::opencode_walled(g, self.c.permit_full, cx.spec.tune.mode == Mode::Read || cx.site.read_only, &cx.site.dir, &cx.site.also, &scratch, cx.site.notes.iter().any(|n| n.starts_with(crate::place::boxed::BEHIND))));
         }
-        let launch = cx.wrap(Launch { login: self.c.login.clone(), ..Launch::new(argv.clone(), cx.site.dir.clone(), env.clone()) });
+        let launch = cx.wrap(Launch { login: self.c.login_paths(), ..Launch::new(argv.clone(), cx.site.dir.clone(), env.clone()) });
         let stdin = match (&self.c.stdin, self.c.dialect) {
             (Some(t), _) => template::fill_with(t, &vars, &|x| x.to_string()).ok(),
             (None, Dialect::JsonLast) => Some(match serde_json::from_str::<Json>(&text) {

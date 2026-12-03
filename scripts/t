@@ -3,7 +3,8 @@
 # A run that writes into HOME fails (docs/TESTING.md). Runs from the repository root, so
 # paths in the arguments are relative to it, and the exit status is cargo's unless HOME was written (then 1) or no
 # run directory could be made (then 2).
-# In:  J4N_T_ROOT  the directory the run directory is made in (default $HOME/.cache; not /tmp, which is often a small tmpfs)
+# In:  J4N_T_ROOT  the directory the run directory is made in (default $XDG_CACHE_HOME when set, else $HOME/.cache; not /tmp,
+#                  which is often a small tmpfs). The build slot stays in $HOME/.cache whatever this is (scripts/cap.sh)
 #      J4N_BLESS   passed on to the run when set
 #      CARGO_INCREMENTAL  passed on; 0 (no incremental cache) when unset
 #      J4N_SWEEP   passed on to the run when set: the folder the screen sweep writes its pages in (with J4N_SWEEP_ONLY)
@@ -17,7 +18,7 @@
 set -uo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 2
 REAL_HOME="$HOME"
-T_ROOT="${J4N_T_ROOT:-$REAL_HOME/.cache}"
+T_ROOT="${J4N_T_ROOT:-${XDG_CACHE_HOME:-$REAL_HOME/.cache}}"
 mkdir -p "$T_ROOT" && RUN="$(mktemp -d "$T_ROOT/j4n-t.XXXXXX")" || {
   echo "t: cannot create a run directory in $T_ROOT" >&2
   exit 2
@@ -70,7 +71,7 @@ fi
 # stopped inside its own scope rather than filling swap, where the desktop's OOM daemon would end whatever holds the
 # most swap (often the terminal the run was started from).
 . scripts/cap.sh || exit 2   # the cwd is the repository root (above)
-cap_probe 5G 1G
+cap_probe 5G 1G || exit 2
 capped=off
 if [ "${#CAP[@]}" -gt 0 ]; then
   capped=on
@@ -104,6 +105,13 @@ kache_bin=""
 if [ "${J4N_T_KACHE:-1}" != 0 ] && kache_bin="$(command -v kache 2>/dev/null)" && [ -n "$kache_bin" ]; then
   kache_dir="${KACHE_CACHE_DIR:-$REAL_HOME/.cache/kache}"
   kache_conf="${KACHE_CONFIG:-${XDG_CONFIG_HOME:-$REAL_HOME/.config}/kache/config.toml}"
+fi
+# a cache folder that cannot be written (a box shows the home read-only) turns kache off: it would fail every compile
+if [ -n "$kache_bin" ] && ! { [ -w "$kache_dir" ] || { [ ! -e "$kache_dir" ] && [ -w "${kache_dir%/*}" ]; }; }; then
+  echo "t: kache's folder $kache_dir cannot be written, building without kache" >&2
+  kache_bin=""
+fi
+if [ -n "$kache_bin" ]; then
   ENVV+=(RUSTC_WRAPPER="$PWD/scripts/kache-rustc" J4N_T_KACHE_BIN="$kache_bin"
     KACHE_CACHE_DIR="$kache_dir" KACHE_LOCAL_ONLY=1 KACHE_CONFIG="$kache_conf")
 fi
@@ -111,7 +119,7 @@ fi
 [ -n "${J4N_BLESS:-}" ] && ENVV+=(J4N_BLESS="$J4N_BLESS")
 [ -n "${J4N_SWEEP:-}" ] && ENVV+=(J4N_SWEEP="$J4N_SWEEP" J4N_SWEEP_ONLY="${J4N_SWEEP_ONLY:-}")   # the sweep writes its pages there (tests/laws/sweep.rs)
 swap_wait t
-take_slot t "$REAL_HOME"   # one place per machine, whatever J4N_T_ROOT a run uses
+take_slot t "$REAL_HOME" || exit 2   # one place per machine, whatever J4N_T_ROOT a run uses
 # kache's daemon: started by the first compile, it would stay in that run's scope with that run's environment, whose
 # folders the run then deletes. Started here, in a small scope of its own with the real home, it serves every run and
 # stops after the idle time the kache config sets (daemon_idle_timeout_secs). A daemon already running answers at once.

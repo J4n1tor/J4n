@@ -6,6 +6,7 @@
 //! - [`sock`]: the project's data socket, for a client of another process, and `j4n serve`.
 
 pub mod author;
+pub mod boxinit;
 pub mod cli;
 pub mod doctor;
 pub mod guard;

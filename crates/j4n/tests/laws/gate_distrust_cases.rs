@@ -40,7 +40,7 @@ fn run_line(tag: &str, gate: Option<(&str, &str)>) -> (String, World, Dirs) {
         fs::write(here.join(rel), text).unwrap();
     }
     let o = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let world = wire::open(setup, &o, false, "main").unwrap_or_else(|e| panic!("{e}"));
     let j4n_core::front::Said::Started { task } = world.front.say("main", "print it") else { panic!("no task") };
     world.front.tasks().book().wait(&task, |r| r.state.is_terminal(), crate::support::PATIENCE).expect("ends");

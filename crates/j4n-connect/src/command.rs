@@ -134,7 +134,7 @@ impl Tools for CommandTools {
         };
         let shown = argv.join(" ");
         let mut launch = Launch::new(argv, site.dir.clone(), c.env.clone());
-        launch.login = c.login.clone();
+        launch.login = c.login_paths();
         launch.no_net = c.net == Some(false);
         plain(wrap(launch), &shown, SECS)
     }

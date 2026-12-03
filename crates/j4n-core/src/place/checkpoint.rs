@@ -7,21 +7,24 @@
 //! Where it lives: `<home>/checkpoints/<project key>/<task>/`, outside the project, so a task in a box cannot reach it.
 //!
 //! * `manifest.json`  the folder as it was: every file's size and mtime, the git commit that holds the tracked files
-//!   (`git stash create`, kept alive under `refs/j4n/checkpoints/<task>`), and which files were copied
+//!   (a snapshot of the tracked files made in J4n's own git folder, kept alive there under `refs/j4n/checkpoints/<task>`;
+//!   the project commit it is made on is kept alive in the project under `refs/j4n/kept/checkpoints/<task>`), and which
+//!   files were copied
 //! * `files/<path>`   a copy of each untracked or ignored file within the caps (every file, outside a git repository)
 //! * `footprint.json` what the task changed: created, modified, deleted, and what cannot be put back
 //!
-//! The folder's git state is never touched: `git stash create` writes objects and nothing else, and a restore goes through
+//! The folder's git state is never touched, and no config of the project's runs: every git call goes through J4n's own git folder
+//! ([`gitsafe::Shadow`]), the snapshot is made on a copy of the index there, and a restore goes through
 //! `git restore --source=<commit> --worktree`, which leaves the index alone. A file counts as changed when its size or its
 //! modification time did; a rewrite of the same size within the file system's time grain is not seen.
 
+use super::gitsafe::{self, Index, Real, Shadow};
 use crate::state::project_key;
 use crate::task::id_number;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 /// The checkpoints this process holds open: a prune never drops one, however old, as its task writes its footprint there.
@@ -131,22 +134,6 @@ pub fn store(home: &Path, root: &Path) -> PathBuf {
     home.join("checkpoints").join(project_key(root))
 }
 
-fn git_raw(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = crate::host::keyless(&mut Command::new("git"))
-        .arg("-C")
-        .arg(root)
-        .args(["-c", "user.name=j4n", "-c", "user.email=j4n@localhost", "-c", "commit.gpgsign=false"])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
-fn git_out(root: &Path, args: &[&str]) -> Option<String> {
-    git_raw(root, args).map(|b| String::from_utf8_lossy(&b).trim().to_string())
-}
-
 /// Whether the folder stands in a git repository that has a commit: what a worktree is cut from. Read from the files alone, no program is run (a page asks it
 /// as it is drawn): the nearest `.git` up the tree, its `HEAD`, and the branch it names among the refs. A `.git` file (a worktree, a submodule) counts as one.
 pub fn has_commit(root: &Path) -> bool {
@@ -164,13 +151,24 @@ pub fn has_commit(root: &Path) -> bool {
 
 /// A first commit, empty, in a folder that has none (`git init` first where it is no repository): what the needs card's answer does. It adds no file, so a
 /// worktree cut from it holds only what is committed after.
+/// The commit is made with plumbing on the project's git folder ([`Real`]), so no hook and no filter of the project's runs.
 pub fn first_commit(root: &Path) -> Result<(), String> {
-    if git_out(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") && git_raw(root, &["init", "-q"]).is_none() {
+    if gitsafe::find(root).is_none() && gitsafe::init(root).is_err() {
         return Err(format!("`git init` failed in {}", root.display()));
     }
-    git_raw(root, &["commit", "-q", "--allow-empty", "-m", "first commit (made by j4n: a chat's worktree is cut from a commit)"])
-        .map(drop)
-        .ok_or_else(|| format!("the first commit failed in {}", root.display()))
+    let fail = |_| format!("the first commit failed in {}", root.display());
+    let real = Real::of(&gitsafe::find(root).ok_or_else(|| format!("`git init` failed in {}", root.display()))?);
+    let head = real.commit("HEAD");
+    let tree = match &head {
+        Some(h) => format!("{h}^{{tree}}"),
+        None => gitsafe::text(real.feed(&["mktree"], b"").map_err(fail)?),
+    };
+    let mut args = vec!["commit-tree", tree.as_str(), "-m", "first commit (made by j4n: a chat's worktree is cut from a commit)"];
+    if let Some(h) = &head {
+        args.extend(["-p", h.as_str()]);
+    }
+    let sha = gitsafe::text(real.run(&args).map_err(fail)?);
+    real.run(&["update-ref", "HEAD", &sha]).map(drop).map_err(fail)
 }
 
 fn mtime_ns(md: &fs::Metadata) -> u64 {
@@ -221,13 +219,14 @@ fn walk(root: &Path, dir: &Path, cfg: &Cfg, exclude: &Path, out: &mut Found) {
 /// project's: nested repositories and worktrees (a folder with a `.git`, listed or found under an ignored folder), the folders
 /// of `cfg.skip` and the build and cache folders. `None` outside a work tree (or when git cannot answer), which sends the caller
 /// to [`walk`].
-fn git_files(root: &Path, cfg: &Cfg, exclude: &Path) -> Option<Found> {
-    if git_out(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
-        return None;
-    }
-    let listed = git_raw(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+/// `home` is J4n's own: left out of the listing, and where its git folder for the project is.
+fn git_files(root: &Path, cfg: &Cfg, home: &Path) -> Option<Found> {
+    let exclude = home;
+    let shadow = Shadow::open(home, root).ok()?;
+    let view = shadow.view(Index::Copy, false).ok()?;
+    let listed = view.run(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).ok()?;
     // an ignored folder comes back as one entry, which is walked here so that what is in it can be told from build output
-    let ignored = git_raw(root, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
+    let ignored = view.run(root, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]).ok()?;
     let mut out = Found::default();
     for (p, is_ignored) in listed.split(|c| *c == 0).map(|p| (p, false)).chain(ignored.split(|c| *c == 0).map(|p| (p, true))) {
         if p.is_empty() {
@@ -316,18 +315,17 @@ fn left_out_lines(folders: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> 
 
 /// The commit that holds the tracked files now, and which files are tracked. `(None, ∅)` outside a repository or in one
 /// with no commit yet.
-fn git_state(root: &Path, task: &str) -> (Option<String>, BTreeSet<String>) {
-    if git_out(root, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
-        return (None, BTreeSet::new());
-    }
-    // `stash create` makes a commit of the tracked files as they stand (and prints nothing when they are clean); it changes
-    // neither the tree nor the index, and does not touch the stash list.
-    let sha = git_out(root, &["stash", "create"]).filter(|s| !s.is_empty()).or_else(|| git_out(root, &["rev-parse", "HEAD"]));
-    let Some(sha) = sha else { return (None, BTreeSet::new()) };
-    let _ = git_out(root, &["update-ref", &format!("refs/j4n/checkpoints/{task}"), &sha]);
-    let tracked = git_raw(root, &["ls-files", "-z"])
+fn git_state(home: &Path, root: &Path, task: &str) -> (Option<String>, BTreeSet<String>) {
+    let Some((shadow, head)) = Shadow::open(home, root).ok().and_then(|s| s.real().commit("HEAD").map(|h| (s, h))) else { return (None, BTreeSet::new()) };
+    let Ok(view) = shadow.view(Index::Copy, false) else { return (None, BTreeSet::new()) };
+    let tracked = view
+        .run(root, &["ls-files", "-z"])
         .map(|b| b.split(|c| *c == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).to_string()).collect())
         .unwrap_or_default();
+    // the tracked files as they stand, as a commit in J4n's own git folder (HEAD itself when they are clean): made on a copy of the
+    // index, so the project's index, tree and stash list are not touched
+    let sha = view.snapshot(false, &head, "j4n checkpoint").unwrap_or_else(|_| head.clone());
+    let _ = shadow.keep(&format!("refs/j4n/checkpoints/{task}"), &sha, &head);
     (Some(sha), tracked)
 }
 
@@ -352,7 +350,7 @@ pub fn begin_with(home: &Path, root: &Path, task: &str, cfg: &Cfg, also: &[Strin
     fs::create_dir_all(dir.join("files")).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     open_set().insert(dir.clone());
     let held = Held(dir.clone());
-    let (git_ref, tracked) = git_state(root, task);
+    let (git_ref, tracked) = git_state(home, root, task);
     let mut copied = BTreeSet::new();
     let mut total = 0u64;
     let (mut over_file, mut over_total) = (0usize, 0usize);
@@ -546,6 +544,8 @@ pub fn rewind(home: &Path, root: &Path, task: Option<&str>, force: bool) -> Resu
     let footprint: Footprint = serde_json::from_slice(&read("footprint.json").map_err(|_| format!("`{task}` never settled, so it has nothing to undo"))?)
         .map_err(|e| format!("the footprint of `{task}` is unreadable: {e}"))?;
     let mut report = RewindReport { task: task.clone(), ..Default::default() };
+    let shadow = manifest.git_ref.as_ref().and_then(|_| Shadow::open(home, root).ok());
+    let view = shadow.as_ref().and_then(|s| s.view(Index::Copy, false).ok());
     let changed_since = |path: &str| -> bool {
         match (fs::symlink_metadata(root.join(path)), footprint.after.get(path)) {
             (Ok(md), Some(then)) => then.size != md.len() || then.mtime_ns != mtime_ns(&md),
@@ -574,7 +574,7 @@ pub fn rewind(home: &Path, root: &Path, task: Option<&str>, force: bool) -> Resu
             continue;
         }
         let git_ok = manifest.git_ref.as_deref().filter(|_| manifest.tracked.contains(path)).is_some_and(|sha| {
-            git_raw(root, &["restore", &format!("--source={sha}"), "--worktree", "--", path]).is_some()
+            view.as_ref().is_some_and(|v| v.run(root, &["restore", &format!("--source={sha}"), "--worktree", "--", path]).is_ok())
         });
         if git_ok || (manifest.copied.contains(path) && copy_back(&dir, root, path).is_ok()) {
             report.restored.push(path.clone());
@@ -643,7 +643,12 @@ fn checkpoints_of(home: &Path, root: &Path) -> Vec<(u64, String)> {
 
 fn drop_checkpoint(home: &Path, root: &Path, name: &str) {
     let _ = fs::remove_dir_all(store(home, root).join(name));
-    let _ = git_out(root, &["update-ref", "-d", &format!("refs/j4n/checkpoints/{name}")]);
+    if let Ok(shadow) = Shadow::open(home, root) {
+        let name = format!("refs/j4n/checkpoints/{name}");
+        let _ = shadow.set(&name, None);
+        // a checkpoint of an older J4n kept its ref in the project's own git folder
+        let _ = shadow.real().run(&["update-ref", "-d", &name]);
+    }
 }
 
 /// Keep the newest `cfg.keep` checkpoints of the project (never `current`, nor one this process holds open), then, while the

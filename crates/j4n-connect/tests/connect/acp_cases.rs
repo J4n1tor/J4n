@@ -134,6 +134,30 @@ fn a_session_goes_on_in_the_same_child_and_an_abort_cancels_the_turn_and_keeps_t
 }
 
 #[test]
+fn a_live_child_started_unboxed_is_not_reused_for_a_turn_of_its_session_behind_the_box() {
+    let bin = Scratch::new("bin");
+    script(&bin, "acp-agent", AGENT);
+    let (list, said, tables) = connectors(&bin, MANIFEST);
+    assert!(said.is_empty(), "{said:?}");
+    let (doers, said) = list.doers(&|_, r| Err(format!("no secret `{r}`")));
+    assert!(said.is_empty(), "{said:?}");
+    let b = Bench::tuned(bin, doers, &tables, crate::claude_cases::marked_box);
+    let first = b.run("acpagent", "hello");
+    let turn = |goal: &str| {
+        let mut spec = TaskSpec::new(goal, "acpagent");
+        spec.resume = first.session.clone();
+        spec.place = "box".into();
+        b.end(&b.tasks.spawn(spec, Actor::Operator).unwrap())
+    };
+    assert_eq!(turn("hello again").answer.as_deref(), Some("Hello world"), "{}", b.dump());
+    let log = sent(&b);
+    assert_eq!(log.iter().filter(|l| l.starts_with("start")).count(), 2, "a new child behind the box: {log:?}");
+    assert!(log.iter().any(|l| l.contains("\"method\":\"session/load\"") && l.contains("\"sessionId\":\"sess-1\"")), "it loads the conversation: {log:?}");
+    turn("and again");
+    assert_eq!(sent(&b).iter().filter(|l| l.starts_with("start")).count(), 2, "behind the same wall the child is shared: {:?}", sent(&b));
+}
+
+#[test]
 fn a_session_whose_child_is_gone_is_loaded_in_a_new_one() {
     let b = bench();
     let mut spec = TaskSpec::new("hello", "acpagent");

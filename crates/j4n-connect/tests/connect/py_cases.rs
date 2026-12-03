@@ -299,3 +299,73 @@ fn a_cell_that_only_computes_with_j4n_is_a_read_and_one_that_fetches_is_not() {
     assert!(gated(&t, "import j4n\nj4n.host('fetch', url='x')", ReadOnly::Explicit).is_some());
     assert!(gated(&t, "import j4n\nj4n._channel('fetch', {})", ReadOnly::Explicit).is_some());
 }
+
+/// A kit cell that writes a file inside the project is not asked for in a boxed task, so `--approval deny` (which says no
+/// to every question) does not stop it: the wall is the place. The case records the rule that allows it, as GATE.md's table names it; that
+/// half needs no box, and the cell's own gate behind the box runs where bwrap does.
+#[test]
+fn a_cell_writing_inside_the_project_in_a_box_task_is_allowed_with_no_question_and_says_which_rule() {
+    let code = "open('w.txt', 'w').write('x')";
+    let project = Scratch::new("py1366-p");
+    let mut a = j4n_core::gate::Action::shell(j4n_core::change::Actor::Doer("d".into()), &format!("python3 -c '{code}'")).task("t1");
+    (a.site, a.inside) = (Some(project.path().display().to_string()), Some(true));
+    let verdict = gate().check(&a);
+    assert_eq!((verdict.word(), verdict.by()), ("allow", j4n_core::gate::check::DEFAULT), "the rule that allows it");
+    if !bwrap_works() {
+        eprintln!("the half behind the box is skipped: bwrap does not run here");
+        return;
+    }
+    let (w, h) = (Scratch::new("py1366-w"), Scratch::new("py1366-h"));
+    let place = boxed_place(&w, &h);
+    let mut spec = TaskSpec::new("go", "d");
+    spec.tune.mode = Mode::Write;
+    let site = place.prepare(&Prepare { task: "t1", spec: &spec, root: w.path() }).expect("a site behind the wall, or the box's own refusal");
+    let t = PyTools::new().with_gate(gate());
+    assert!(t.gate(&call(json!({ "code": code })), "t1", &site, ReadOnly::No).is_none(), "no question, so nothing for `--approval deny` to say no to");
+}
+
+/// A cell's literal write outside the project is asked about, where the task works and behind the box; one that writes inside or only
+/// reads above it is not.
+#[test]
+fn a_relative_write_after_an_earlier_cells_chdir_is_asked_until_the_kernel_is_new() {
+    let dir = Scratch::new("py-chdir");
+    let (t, s) = (PyTools::new().with_gate(gate()), site(&dir, "t1"));
+    let asked = |code: &str| t.gate(&call(json!({ "code": code })), "t1", &s, ReadOnly::No).map(|g| g.risk);
+    let write = "open('w.txt', 'w').write('x')";
+    assert_eq!(asked(write), None, "a fresh kernel writes in the project");
+    let moved = cell(&t, &s, "import os\nos.chdir('..')");
+    assert!(!moved.error, "{}", moved.text);
+    // the kernel keeps its folder: the next cell's relative write may be outside the project
+    assert!(asked(write).is_some_and(|r| (1..100).contains(&r)));
+    assert_eq!(asked("print(open('w.txt').read())"), None, "a read is not a write");
+    assert_eq!(asked(&format!("open('{}/w.txt', 'w').write('x')", dir.path().display())), None, "an absolute path inside is judged as it is");
+    // a restarted kernel starts in the project again
+    let fresh = t.run(&call(json!({ "code": "x = 1", "restart": true })), &s, &|l| l);
+    assert!(!fresh.error, "{}", fresh.text);
+    assert_eq!(asked(write), None);
+}
+
+#[test]
+fn a_cell_writing_a_literal_path_outside_the_project_is_asked_about_here_and_in_a_box() {
+    let t = PyTools::new().with_gate(gate());
+    let asked = |s: &Site, code: &str| t.gate(&call(json!({ "code": code })), "t1", s, ReadOnly::No).map(|g| g.risk);
+    let check = |s: &Site| {
+        assert!(asked(s, "open('../x', 'w').write('x')").is_some_and(|r| (1..100).contains(&r)), "a write above the project is asked");
+        assert!(asked(s, "open('/home/user/.bashrc', 'a').write('x')").is_some(), "a write in the home folder is asked");
+        assert!(asked(s, "open('~/.bashrc', 'a').write('x')").is_some(), "a write by a path that starts with ~ is asked");
+        assert_eq!(asked(s, "open('w.txt', 'w').write('x')"), None);
+        assert_eq!(asked(s, "print(open('../x').read())"), None);
+    };
+    let here = Scratch::new("py1375-p");
+    check(&site(&here, "t1"));
+    if !bwrap_works() {
+        eprintln!("the half behind the box is skipped: bwrap does not run here");
+        return;
+    }
+    let (w, h) = (Scratch::new("py1375-w"), Scratch::new("py1375-h"));
+    let place = boxed_place(&w, &h);
+    let mut spec = TaskSpec::new("go", "d");
+    spec.tune.mode = Mode::Write;
+    let boxed = place.prepare(&Prepare { task: "t1", spec: &spec, root: w.path() }).expect("a site behind the wall, or the box's own refusal");
+    check(&boxed);
+}

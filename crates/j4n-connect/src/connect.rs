@@ -476,7 +476,7 @@ pub fn concerns(draft: &str, program: &str, chosen: (&str, &str)) -> (Vec<String
                     bad.push(format!("`{what}` begins with `{first}`, and the program that was looked at is `{program}`: a command line made here runs that program and no other"));
                 }
             }
-            if let Some(l) = c.login.iter().find(|l| !login_ok(l)) {
+            if let Some(l) = c.login.iter().map(|l| &l.path).find(|l| !login_ok(l)) {
                 bad.push(format!("`login` names `{l}`: only a hidden file or folder directly in the home that holds the program's own login (`~/.gemini`) is opened for writing, never one that holds credentials or startup files"));
             }
             if let Some(k) = c.env.keys().find(|k| env_denied(k)) {

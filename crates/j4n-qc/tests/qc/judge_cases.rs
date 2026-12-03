@@ -2,7 +2,8 @@
 //! a call, a failed call an error and never a clean part, and the state cut in the order the spec gives.
 
 use crate::{ready, seeds};
-use j4n_qc::change::{Change, git};
+use crate::git;
+use j4n_qc::change::Change;
 use j4n_qc::judge::{self, Jev, Rubric};
 use j4n_qc::part::{self, Goal};
 use j4n_qc::pattern::Ready;
@@ -165,7 +166,7 @@ fn a_part_is_sixty_changed_lines_of_one_file_and_a_bigger_hunk_is_cut_into_windo
     let d2 = repo_with(&[("m.rs", (1..=100).map(|i| format!("line {i}\n")).collect())]);
     let edited: String = (1..=100).map(|i| if i <= 12 || (61..=72).contains(&i) { format!("changed {i}\n") } else { format!("line {i}\n") }).collect();
     std::fs::write(d2.join("m.rs"), edited).unwrap();
-    let c2 = Change::of_task(&d2, None, &["m.rs".to_string()]);
+    let c2 = Change::of_task(None, &d2, None, &["m.rs".to_string()]);
     assert_eq!(c2.files[0].hunks.len(), 2);
     assert_eq!(part::cut(&c2).len(), 1);
 }
@@ -179,7 +180,7 @@ fn big_state(width: usize) -> (Json, usize) {
     let d = repo_with(&refs);
     let edited: String = (1..=200).map(|i| if (85..115).contains(&i) { line(i, "new") } else { line(i, "old") }).collect();
     std::fs::write(d.join("src/a.rs"), edited).unwrap();
-    let c = Change::of_task(&d, None, &["src/a.rs".to_string()]);
+    let c = Change::of_task(None, &d, None, &["src/a.rs".to_string()]);
     let p = part::cut(&c).remove(0);
     let s = part::state(&c, &p, &Goal::default(), &[]);
     let n = s.to_string().len();
@@ -232,12 +233,12 @@ fn the_parts_are_cut_at_sixty_exactly_and_the_callers_leave_out_the_part_itself(
     let d = repo_with(&[("m.rs", old.clone())]);
     let edit = |a: std::ops::RangeInclusive<usize>| -> String { (1..=100).map(|i| if a.contains(&i) { format!("changed {i}\n") } else { format!("line {i}\n") }).collect() };
     std::fs::write(d.join("m.rs"), edit(1..=30)).unwrap();
-    let c = Change::of_task(&d, None, &["m.rs".to_string()]);
+    let c = Change::of_task(None, &d, None, &["m.rs".to_string()]);
     assert_eq!(c.files[0].hunks[0].changed(), 60);
     assert_eq!(part::cut(&c).iter().map(|p| p.added.len()).collect::<Vec<_>>(), [30], "60 changed lines are not cut");
     assert!(part::cut(&c)[0].diff.starts_with("@@"), "and the part is the hunk as git wrote it");
     std::fs::write(d.join("m.rs"), (1..=100).map(|i| if i <= 15 || (61..=75).contains(&i) { format!("changed {i}\n") } else { format!("line {i}\n") }).collect::<String>()).unwrap();
-    let c = Change::of_task(&d, None, &["m.rs".to_string()]);
+    let c = Change::of_task(None, &d, None, &["m.rs".to_string()]);
     assert_eq!((c.files[0].hunks.len(), part::cut(&c).len()), (2, 1), "30 and 30 changed lines are one part");
     // the callers of what a part defines are elsewhere
     let d = repo_with(&[("src/a.rs", "pub fn compute_total() -> u32 { 1 }\n".into()), ("src/b.rs", "fn user() { compute_total(); }\n".into())]);

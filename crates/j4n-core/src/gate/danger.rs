@@ -19,7 +19,7 @@
 //! | `handed` | gives a credentials file's name to a program that is not seen into, or as the value of a `NAME=` in front of one (`ENV_FILE=.env.production ./deploy.sh`, `ssh -i ~/.ssh/id_rsa`): no read that J4n can see, so an ask with the reason, never a block |
 //! | `own` | names J4n's rules or trust (`.j4n/gates`, `.j4n/projects`, `gates.toml`, `j4n trust`) |
 //! | `foreign` | names another project's state: its transcripts (`~/.claude/projects/<folder>`, the folder itself, a glob), its `.j4n` (Log, memory, folds), J4n's per-project folders of it (`~/.j4n/{projects,checkpoints,worktrees}/<key>`); the doer's own are not (`gate/foreign.rs`) |
-//! | `git-internals` | writes under `.git/` (a redirect, `tee`, `cp`, `sed -i`, …) |
+//! | `git-internals` | writes under `.git/` (a redirect, `tee`, `cp`, `sed -i`, a literal `open(…, 'w')` of Python on the line, …) |
 //! | `push` | pushes: `git push`, `git send-pack` (forced or not) |
 //! | `unknown` | cannot be read (see above) |
 //! | `elevate` | `sudo`, `doas`, `su`, `pkexec` |
@@ -123,7 +123,8 @@ pub struct Reach {
 }
 
 /// Where a task may change things: its project folder, its own temporary folder and the folders the operator granted J4n. All absolute but a
-/// grant that starts with `~`. A line is `outside` when a command in it names a write or a delete target that none of them holds.
+/// grant that starts with `~`. A line is `outside` when a command in it names a write or a delete target that none of them holds; Python on the line
+/// names one by a literal `open(…)` to write (`pyedit::written`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
     pub site: Option<String>,
@@ -1668,6 +1669,15 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
             _ if interpreter(p) && p.starts_with("python") => match python_code(t, u.args, cmd) {
                 Some(code) => {
                     code_names(&code, f);
+                    // a file the code opens to write by a literal path is a write target as a shell line's is, at every approval level; one that
+                    // keeps a backslash (`\N{…}`, a raw string) is not read as a plain path, and code whose writes cannot be said is not read at
+                    // all, so both are asked about; after a `chdir` a relative path may be anywhere
+                    let w = super::pyedit::written(&code);
+                    f.outside |= w.unread.is_some() && f.site.is_some();
+                    for target in w.paths {
+                        dest(f, &target);
+                        f.outside |= f.leaves(&target) || target.contains('\\') || (w.moved && f.site.is_some() && !target.starts_with('/'));
+                    }
                     f.reach.code.push(code);
                     true
                 }
@@ -1724,14 +1734,29 @@ fn project_check(w: &Word, site: Option<&str>) -> bool {
     !std::path::Path::new(&full).exists() || super::real_under(site, &full)
 }
 
+/// The one-letter flags of `python` that take no value and leave the code as it is given.
+const PY_FLAGS: &str = "uBEIsSOqbdPRvx";
+
 /// The code of `python -c CODE`, or of `python -` / `python` given one quoted here-document: what the shell hands over as written.
 fn python_code(t: &[&str], args: &[Word], cmd: &Cmd) -> Option<String> {
     if args.iter().any(|a| a.dynamic) {
         return None;
     }
-    let k = t.iter().take_while(|x| has_word("-u -B -E -I -s -S -O -OO -q", x)).count();
+    // the flags that change nothing of what the code is, alone or joined (`-IS`), and `-X`/`-W` with their value (`-X utf8`, `-Wignore`);
+    // `-c` may end a joined run of them (`-Ic`), and the code may be joined to it (`-c"…"`)
+    let mut k = 0;
+    while let Some(r) = t.get(k).and_then(|x| x.strip_prefix('-')).filter(|r| !r.is_empty() && !r.starts_with('-')) {
+        let rest = &r[r.find(|c: char| !PY_FLAGS.contains(c)).unwrap_or(r.len())..];
+        k += match rest {
+            "" => 1,
+            "c" => return args.get(k + 1).map(|c| c.text.clone()),
+            _ if rest.starts_with('c') => return Some(rest[1..].to_string()),
+            "X" | "W" => 2,
+            _ if rest.starts_with(['X', 'W']) => 1,
+            _ => break,
+        };
+    }
     match t.get(k) {
-        Some(&"-c") => args.get(k + 1).map(|c| c.text.clone()),
         Some(&"-") | None if cmd.docs.len() == 1 && cmd.plain_docs == [true] => cmd.docs.first().cloned(),
         _ => None,
     }

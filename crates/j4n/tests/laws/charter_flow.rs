@@ -15,7 +15,7 @@ fn open(d: &Dirs, interactive: bool, approval: Approval) -> World {
     fs::create_dir_all(d.home().join(".j4n/settings")).unwrap();
     fs::write(d.home().join(".j4n/settings/crew.toml"), "api = 1\n[[enable]]\nid = \"crew\"\n[[setting]]\nid = \"crew.on\"\nvalue = true\n").unwrap();
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(approval), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, interactive, "main"))
 }
 

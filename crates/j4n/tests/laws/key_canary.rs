@@ -229,7 +229,7 @@ fn fake_agent(d: &Dirs, seen: &Path, transcript: &Path) -> PathBuf {
 
 fn open(d: &Dirs, claude: &Path) -> World {
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: claude.display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(claude.display().to_string()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

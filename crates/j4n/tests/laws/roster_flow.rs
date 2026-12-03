@@ -16,7 +16,7 @@ fn the_roster_lists_the_connectors_with_their_roles_and_the_library_the_models_a
     fs::create_dir_all(here.join("models")).unwrap();
     fs::write(here.join("models/m.toml"), "api = 1\n[[model]]\nid = \"gpt-oss-20b\"\ndoc = \"The small open model.\"\nconnector = \"own\"\nname = \"openai/gpt-oss-20b\"\ndefault = true\ncontext = 131072\n").unwrap();
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let world = wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() }, &opts, true, "main").unwrap();
+    let world = wire::open(Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) }, &opts, true, "main").unwrap();
     let mut op = Operator::sit(&world);
     op.type_line(":roster");
     let row = |s: &str, id: &str, rest: &[&str]| s.lines().any(|l| l.contains(id) && rest.iter().all(|r| l.contains(r)) && !crate::screen_drive::is_you(l));

@@ -48,6 +48,12 @@ fn has_word(list: &str, w: &str) -> bool {
 /// The tokens of `code`, or `None` when it cannot be read: a string that does not close, a URL in a string, a character that is not ASCII, an f-string
 /// whose braces do not close.
 pub(super) fn scan(code: &str, out: &mut Vec<T>) -> Option<()> {
+    scan_with(code, out, false)
+}
+
+/// [`scan`], but a web address in a string is read as text when `urls` is set: the reader of a cell's writes looks only at the paths it opens,
+/// and a cell that fetches a page and saves it is read, not refused.
+pub(super) fn scan_with(code: &str, out: &mut Vec<T>, urls: bool) -> Option<()> {
     if code.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r')) {
         return None;
     }
@@ -70,12 +76,12 @@ pub(super) fn scan(code: &str, out: &mut Vec<T>) -> Option<()> {
             let word: String = c[start..i].iter().collect();
             let quote = c.get(i).copied().filter(|q| *q == '\'' || *q == '"');
             if quote.is_some() && word.len() <= 2 && word.chars().all(|p| "rbfuRBFU".contains(p)) {
-                i = string(&c, i, word.contains(['f', 'F']), out)?;
+                i = string(&c, i, &word, out, urls)?;
             } else {
                 out.push(T::Word(word));
             }
         } else if ch == '\'' || ch == '"' {
-            i = string(&c, i, false, out)?;
+            i = string(&c, i, "", out, urls)?;
         } else if ch.is_ascii_digit() {
             while i < c.len() && (c[i].is_ascii_alphanumeric() || c[i] == '.' || c[i] == '_') {
                 i += 1;
@@ -96,8 +102,10 @@ pub(super) fn scan(code: &str, out: &mut Vec<T>) -> Option<()> {
     Some(())
 }
 
-/// The string that opens at `c[i]`: where it ends. Its body is a token; for an f-string the expressions in it are tokens too, before it.
-fn string(c: &[char], i: usize, f: bool, out: &mut Vec<T>) -> Option<usize> {
+/// The string that opens at `c[i]` with the letters `prefix` before it: where it ends. Its body is a token, as Python reads it (its escapes
+/// decoded: `'.gi\x74'` is `.git`); for an f-string the expressions in it are tokens too, before it.
+fn string(c: &[char], i: usize, prefix: &str, out: &mut Vec<T>, urls: bool) -> Option<usize> {
+    let f = prefix.contains(['f', 'F']);
     let q = c[i];
     let triple = c.get(i + 1) == Some(&q) && c.get(i + 2) == Some(&q);
     let mut j = i + if triple { 3 } else { 1 };
@@ -105,6 +113,8 @@ fn string(c: &[char], i: usize, f: bool, out: &mut Vec<T>) -> Option<usize> {
     loop {
         let ch = *c.get(j)?;
         if ch == '\\' {
+            body.push(ch);
+            body.push(*c.get(j + 1)?);
             j += 2;
             continue;
         }
@@ -118,7 +128,8 @@ fn string(c: &[char], i: usize, f: bool, out: &mut Vec<T>) -> Option<usize> {
         body.push(ch);
         j += 1;
     }
-    if body.contains("://") {
+    let text = if prefix.contains(['r', 'R']) { body.clone() } else { unescape(&body, prefix.contains(['b', 'B'])) };
+    if !urls && (body.contains("://") || text.contains("://")) {
         return None;
     }
     if f {
@@ -138,7 +149,7 @@ fn string(c: &[char], i: usize, f: bool, out: &mut Vec<T>) -> Option<usize> {
                 '}' if depth > 0 => {
                     depth -= 1;
                     if depth == 0 {
-                        scan(&expr, out)?;
+                        scan_with(&expr, out, urls)?;
                         out.push(T::End);
                         expr.clear();
                     } else {
@@ -155,8 +166,61 @@ fn string(c: &[char], i: usize, f: bool, out: &mut Vec<T>) -> Option<usize> {
             return None;
         }
     }
-    out.push(T::Str(body));
+    out.push(T::Str(text));
     Some(j)
+}
+
+/// The text of a string's body with its escapes as Python decodes them: `\xNN`, octal `\NNN`, `\uNNNN` and `\UNNNNNNNN` (not in bytes), the
+/// one-letter ones, a line continued. `\N{…}`, an escape Python does not know and one that is not well formed stay as written, backslash and all,
+/// so a path that holds one is not read as a plain one.
+fn unescape(body: &str, bytes: bool) -> String {
+    let c: Vec<char> = body.chars().collect();
+    let mut out = String::with_capacity(body.len());
+    let mut k = 0;
+    while k < c.len() {
+        if c[k] != '\\' || k + 1 >= c.len() {
+            out.push(c[k]);
+            k += 1;
+            continue;
+        }
+        let e = c[k + 1];
+        let number = |from: usize, n: usize, radix: u32| {
+            let digits: String = c.get(from..from + n)?.iter().collect();
+            u32::from_str_radix(&digits, radix).ok().and_then(char::from_u32)
+        };
+        let (one, len) = match e {
+            '\n' => (None, 2),
+            '\\' | '\'' | '"' => (Some(e), 2),
+            'a' => (Some('\u{7}'), 2),
+            'b' => (Some('\u{8}'), 2),
+            'f' => (Some('\u{c}'), 2),
+            'n' => (Some('\n'), 2),
+            'r' => (Some('\r'), 2),
+            't' => (Some('\t'), 2),
+            'v' => (Some('\u{b}'), 2),
+            '0'..='7' => {
+                let n = c[k + 1..].iter().take(3).take_while(|d| d.is_digit(8)).count();
+                (number(k + 1, n, 8).map(|x| if bytes { char::from(x as u32 as u8) } else { x }), n + 1)
+            }
+            'x' => (number(k + 2, 2, 16), 4),
+            'u' if !bytes => (number(k + 2, 4, 16), 6),
+            'U' if !bytes => (number(k + 2, 8, 16), 10),
+            _ => (None, 0),
+        };
+        match (one, len) {
+            (Some(x), n) => {
+                out.push(x);
+                k += n;
+            }
+            (None, 2) => k += 2,
+            _ => {
+                out.push('\\');
+                out.push(e);
+                k += 2;
+            }
+        }
+    }
+    out
 }
 
 /// The arguments of the call whose `(` is `toks[open]`: the tokens of each, split at the commas of the call's own level. `None` when it does not close.
@@ -190,7 +254,7 @@ fn read_mode(a: &[T]) -> bool {
 }
 
 /// `name=value`: its name and the tokens of the value (not `a == b`).
-fn keyword(a: &[T]) -> Option<(&str, &[T])> {
+pub(super) fn keyword(a: &[T]) -> Option<(&str, &[T])> {
     match a {
         [T::Word(n), T::Punct('='), rest @ ..] if rest.first() != Some(&T::Punct('=')) => Some((n.as_str(), rest)),
         _ => None,
@@ -198,7 +262,7 @@ fn keyword(a: &[T]) -> Option<(&str, &[T])> {
 }
 
 /// A string that is a mode that creates, truncates or appends: up to three of the letters of a mode, one of them `w`, `a`, `x` or `+`.
-fn writes_mode(s: &str) -> bool {
+pub(super) fn writes_mode(s: &str) -> bool {
     s.len() <= 3 && !s.is_empty() && s.chars().all(|c| "rwaxbtU+".contains(c)) && s.contains(['w', 'a', 'x', '+'])
 }
 

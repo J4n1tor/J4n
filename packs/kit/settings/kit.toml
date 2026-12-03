@@ -50,3 +50,11 @@ doc = "The parts of the kit that are turned off, as names with spaces between: l
 ty = "str"
 default = ""
 live = false
+
+[[setting]]
+id = "kit.jev_usd"
+doc = "The most the kit's calls to Jev may spend in a UTC day, in dollars: a guard against a runaway, not a budget. Each request holds its worst price before it is sent and settles to what it cost; a request that would pass the cap is refused with the reason and the Log gets an alert, while the others of its call still run. A price Jev does not say is counted at its model row's price, never 0. 0 is no cap. The total is kept by each running J4n and filled at its first call from this project's Log, so two projects, or two J4n programs on one project, each have the whole cap. Set it in J4n's home or its folder for one project; a project's own `.j4n` cannot set it. Read at the start."
+ty = "num"
+default = 20
+live = false
+min = 0

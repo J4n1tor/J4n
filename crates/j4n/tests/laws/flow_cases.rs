@@ -33,7 +33,7 @@ fn open_with(d: &Dirs, gateway: &Mock, more: &str) -> World {
     fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
     let mine = format!("api = 1\n[[connector]]\nid = \"own\"\nurl = \"{}/v1\"\nkey = \"file:{}\"\nmodels = [\"vendor/m\"]\n", gateway.url(), key.display());
     fs::write(d.j4n_home().join("connectors/mine.toml"), mine).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("own".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     wire::open(setup, &opts, true, "main").unwrap_or_else(|e| panic!("opens: {e}"))
 }

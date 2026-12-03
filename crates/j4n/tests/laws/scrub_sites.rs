@@ -17,16 +17,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 /// `(file, the program as written, why it is no program that runs an agent)`.
-const ALLOWED: [(&str, &str, &str); 9] = [
-    ("crates/j4n-connect/src/place/worktree.rs", "\"git\"", "git of the lane: no agent, no session"),
-    ("crates/j4n-core/src/place/checkpoint.rs", "\"git\"", "git of the checkpoint: no agent, no session"),
-    ("crates/j4n-core/src/tamper.rs", "\"git\"", "git diff of the tamper look: no agent, no session"),
-    ("crates/j4n-qc/src/change.rs", "\"git\"", "git diff of the change: no agent"),
-    ("crates/j4n-shape/src/state.rs", "\"git\"", "git ls-files: no agent"),
+const ALLOWED: [(&str, &str, &str); 6] = [
+    ("crates/j4n-core/src/place/gitsafe.rs", "\"git\"", "J4n's own git (the checkpoint, the lanes, the tamper look, qc's and the shaper's reads): no agent, no session"),
     ("crates/j4n/src/author.rs", "\"git\"", "git of the author's own check: no agent"),
     ("crates/j4n-forge/src/play.rs", "\"kill\"", "the forge's fake agent kills itself on a cue"),
     ("crates/j4n-connect/src/place/view.rs", "cmd", "the probe of the box's wall (`bwrap … cat`): a fixed script, no agent"),
     ("crates/j4n-connect/src/place/boxed.rs", "cmd", "the probe of the box (`bwrap … true`): a fixed program, no agent"),
+    ("crates/j4n/src/boxinit.rs", "plan.program[0]", "the sealed box's helper runs, inside the wall and in its own place, the program the core started scrubbed: its environment is the one the wall gave (the operator's keys already unset there, the doer's own sign-in kept), passed on as it came"),
 ];
 
 /// The program of a `Command::new(…)` as written, from the line that has it.

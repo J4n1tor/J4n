@@ -72,7 +72,7 @@ fn transport(row: &Connector, env: &BTreeMap<String, String>, key: &str, net: &N
     argv.extend(env.iter().map(|(k, v)| format!("{k}={v}")));
     argv.push(row.program().to_string());
     argv.extend(row.start.iter().cloned());
-    let launch = Launch { login: row.login.clone(), ..Launch::new(argv, cwd.to_path_buf(), BTreeMap::new()) };
+    let launch = Launch { login: row.login_paths(), ..Launch::new(argv, cwd.to_path_buf(), BTreeMap::new()) };
     Ok(Box::new(Stdio::start(&wrap(launch))?))
 }
 

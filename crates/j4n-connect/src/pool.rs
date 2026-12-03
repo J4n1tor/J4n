@@ -43,6 +43,12 @@ pub struct Pool<S: Pooled> {
     idle: Duration,
 }
 
+/// The arguments a child is signed by, with the wall it runs behind (`Site.wall`): a live child is reused only behind the
+/// wall it was started behind.
+pub fn walled(argv: &[String], wall: &str) -> Vec<String> {
+    argv.iter().cloned().chain((!wall.is_empty()).then(|| format!("wall:{wall}"))).collect()
+}
+
 /// How a child is launched, in one string: the arguments without the session they resume (that is the question, not the
 /// settings), the folder, and the environment's names and a hash of its values (a token is never kept).
 pub fn signature(argv: &[String], cwd: &Path, env: &BTreeMap<String, String>) -> String {

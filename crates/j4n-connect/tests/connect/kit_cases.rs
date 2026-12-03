@@ -340,3 +340,197 @@ fn fetch_goes_through_the_web_tools_gate_and_taints_the_run() {
     assert!(out.error && out.text.contains("nothing was sent"), "{}", out.text);
     assert_eq!(open.seen.lock().unwrap().len(), 1);
 }
+
+// ---- the day's cap on Jev's spend (`kit.jev_usd`, BOX-FIXES U6) ----
+
+use j4n_connect::jevcap::{JevCap, Price};
+use std::sync::Mutex;
+
+const DOLLAR_A_MTOK: Price = Price { p_in: 1.0, p_out: 1.0 };
+
+/// One request of a `jev_many` call, all the same size, so each holds the same worst price.
+fn one_request() -> Value {
+    json!({ "state": { "passages": { "p0": "a passage" } }, "questions": { "p0": { "type": "noul", "instructions": "Is it about X?" } } })
+}
+
+fn worst() -> f64 {
+    JevCap::new(1.0, Some(DOLLAR_A_MTOK), &[]).worst(&one_request())
+}
+
+/// A Jev that answers every question with p 0.5 and says the reply cost `usd` (none: no price, only tokens), after `wait`.
+fn priced(usd: Option<f64>, wait: Duration) -> Mock {
+    Mock::start(move |seen, _| {
+        std::thread::sleep(wait);
+        let qs = seen.json()["questions"].as_object().cloned().unwrap_or_default();
+        let answers: serde_json::Map<String, Value> = qs.keys().map(|q| (q.clone(), json!({ "type": "noul", "noul": 0.5 }))).collect();
+        let usage = match usd {
+            Some(u) => json!({ "input_tokens": 1000, "output_tokens": 0, "cost_usd": u }),
+            None => json!({ "input_tokens": 1000, "output_tokens": 0 }),
+        };
+        Say::Json(200, json!({ "model": "jev-latest", "answers": answers, "usage": usage }))
+    })
+}
+
+type Alerts = Arc<Mutex<Vec<Value>>>;
+
+fn capped_host(mock: &Mock, cap: JevCap) -> (Host, Arc<JevCap>, Alerts) {
+    let alerts: Alerts = Arc::default();
+    let a = alerts.clone();
+    let cap = Arc::new(cap.with_alert(Some(Arc::new(move |v| a.lock().unwrap().push(v)))));
+    (Host::new(KitSet { jev_cap: Some(cap.clone()), ..set(true, &Redactor::new()) }).with_jev(Some(decider(mock))), cap, alerts)
+}
+
+fn many(n: usize) -> Value {
+    json!({ "calls": vec![one_request(); n] })
+}
+
+/// The answers of a `jev_many` reply that came back, and the errors of those that did not.
+fn split(reply: &Value) -> (usize, Vec<String>) {
+    let items = reply["value"].as_array().cloned().unwrap_or_default();
+    let errors: Vec<String> = items.iter().filter_map(|i| i["error"].as_str().map(String::from)).collect();
+    (items.len() - errors.len(), errors)
+}
+
+#[test]
+fn a_jev_priced_so_two_calls_reach_the_cap_refuses_the_third_with_the_reason_and_an_alert() {
+    let w = worst();
+    let mock = priced(Some(w), Duration::ZERO);
+    let (host, cap, alerts) = capped_host(&mock, JevCap::new(2.5 * w, Some(DOLLAR_A_MTOK), &[]));
+    for _ in 0..2 {
+        let (reply, row) = host.serve("jev_many", &many(1));
+        assert_eq!(split(&reply), (1, Vec::new()), "{reply}");
+        assert!((row["charged"].as_f64().unwrap() - w).abs() < 1e-12, "the row says what was counted: {row}");
+    }
+    let (reply, row) = host.serve("jev_many", &many(1));
+    let (ran, errors) = split(&reply);
+    assert_eq!(ran, 0, "{reply}");
+    assert!(errors[0].contains("kit.jev_usd") && errors[0].contains("nothing was sent"), "{errors:?}");
+    assert_eq!((row["capped"].as_u64(), row["charged"].as_f64()), (Some(1), Some(0.0)), "{row}");
+    assert_eq!(mock.seen().len(), 2, "the third request never left");
+    let told = alerts.lock().unwrap().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((told[0]["kind"].as_str(), told[0]["refused"].as_u64()), (Some("jev_cap"), Some(1)));
+    assert!(told[0]["text"].as_str().unwrap().contains("kit.jev_usd"));
+    assert!((cap.spent() - 2.0 * w).abs() < 1e-12);
+}
+
+#[test]
+fn one_call_of_five_requests_against_a_cap_that_holds_two_runs_two_and_refuses_three() {
+    let w = worst();
+    // the replies take a while, so no request settles before the others of the batch have reserved
+    let mock = priced(Some(w), Duration::from_millis(400));
+    let (host, _, alerts) = capped_host(&mock, JevCap::new(2.5 * w, Some(DOLLAR_A_MTOK), &[]));
+    let (reply, row) = host.serve("jev_many", &many(5));
+    let (ran, errors) = split(&reply);
+    assert_eq!((ran, errors.len()), (2, 3), "{reply}");
+    assert!(errors.iter().all(|e| e.contains("kit.jev_usd")), "{errors:?}");
+    assert_eq!((mock.seen().len(), row["capped"].as_u64(), row["failed"].as_u64()), (2, Some(3), Some(3)), "{row}");
+    let told = alerts.lock().unwrap().clone();
+    assert_eq!((told.len(), told[0]["refused"].as_u64(), told[0]["of"].as_u64()), (1, Some(3), Some(5)), "one alert for the call: {told:?}");
+}
+
+#[test]
+fn a_price_jev_does_not_say_is_counted_never_as_nothing() {
+    // tokens and no dollars: the Jev row's price; no Jev row: the dearest decider row's; no row at all: the floor
+    let mock = priced(None, Duration::ZERO);
+    let (host, cap, _) = capped_host(&mock, JevCap::new(100.0, Some(Price { p_in: 2.0, p_out: 2.0 }), &[]));
+    let (_, row) = host.serve("jev_many", &many(1));
+    assert!(row["usd"].is_null(), "the row still says Jev named no price: {row}");
+    assert!((cap.spent() - 1000.0 * 2.0 / 1e6).abs() < 1e-12, "{}", cap.spent());
+    assert_eq!(JevCap::new(1.0, None, &[Price { p_in: 0.5, p_out: 0.5 }, Price { p_in: 3.0, p_out: 1.0 }]).price(), Price { p_in: 3.0, p_out: 1.0 });
+    let floor = JevCap::new(1.0, None, &[]);
+    assert!(floor.price().p_in > 0.0 && floor.worst(&one_request()) > 0.0);
+    // a reply that says neither tokens nor dollars keeps what it held
+    let bare = Mock::start(|_, _| Say::Json(200, json!({ "answers": { "p0": { "type": "noul", "noul": 0.5 } } })));
+    let (host, cap, _) = capped_host(&bare, JevCap::new(100.0, None, &[]));
+    host.serve("jev_many", &many(1));
+    assert!((cap.spent() - cap.worst(&one_request())).abs() < 1e-12 && cap.spent() > 0.0, "{}", cap.spent());
+}
+
+#[test]
+fn a_cap_of_zero_is_no_cap() {
+    let mock = priced(Some(1000.0), Duration::ZERO);
+    let (host, cap, alerts) = capped_host(&mock, JevCap::new(0.0, Some(DOLLAR_A_MTOK), &[]));
+    for _ in 0..3 {
+        let (reply, _) = host.serve("jev_many", &many(2));
+        assert_eq!(split(&reply), (2, Vec::new()), "{reply}");
+    }
+    assert_eq!((mock.seen().len(), alerts.lock().unwrap().len()), (6, 0));
+    assert!((cap.spent() - 6000.0).abs() < 1e-9, "the total is kept all the same");
+}
+
+/// The day's total is read once, from the Log's `py.cell` rows of today (UTC): `charged`, else `usd`, else tokens at the price, and only
+/// Jev's rows; a new day starts at 0.
+#[test]
+fn the_days_total_is_filled_from_todays_cells_and_starts_again_the_next_day() {
+    const DAY: u64 = 86_400_000;
+    let now = Arc::new(std::sync::atomic::AtomicU64::new(20_000 * DAY + 3_600_000));
+    let ev = |at: u64, host: Value| -> j4n_core::log::Ev { serde_json::from_value(json!({ "seq": 1, "at_ms": at, "kind": "py.cell", "by": "core", "data": { "host": host } })).unwrap() };
+    let today = 20_000 * DAY + 60_000;
+    let events = vec![
+        ev(today, json!([{ "call": "jev_many", "charged": 0.25, "usd": 0.1 }])),
+        ev(today, json!([{ "call": "jev_many", "usd": 0.5 }, { "call": "model", "usd": 9.0 }])),
+        ev(today, json!([{ "call": "jev_many", "tokens_in": 1_000_000, "tokens_out": 0 }])),
+        ev(today - DAY, json!([{ "call": "jev_many", "usd": 7.0 }])),
+    ];
+    let reads = Arc::new(AtomicUsize::new(0));
+    let r = reads.clone();
+    let n = now.clone();
+    let cap = JevCap::new(3.0, Some(DOLLAR_A_MTOK), &[]).with_clock(Arc::new(move || n.load(Ordering::SeqCst))).with_log(Box::new(move |since| {
+        r.fetch_add(1, Ordering::SeqCst);
+        events.into_iter().filter(|e| e.at_ms >= since).collect()
+    }));
+    assert!((cap.spent() - 1.75).abs() < 1e-12, "0.25 + 0.5 + 1.0: {}", cap.spent());
+    assert!(cap.reserve(1.5).is_err(), "1.75 + 1.5 passes 3");
+    let hold = cap.reserve(1.0).expect("1.75 + 1 does not");
+    cap.settle(hold, Some(0.5));
+    assert!((cap.spent() - 2.25).abs() < 1e-12);
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "the Log is read once");
+    now.fetch_add(DAY, Ordering::SeqCst);
+    assert_eq!(cap.spent(), 0.0, "a new UTC day");
+    assert!(cap.reserve(2.9).is_ok());
+}
+
+/// A request that went out and failed (here a 200 with no `answers`; a time-out is the same) may have been billed, so it keeps what it
+/// held: requests that end like that again and again still reach the cap (the U6 review).
+#[test]
+fn a_request_that_was_sent_and_failed_keeps_what_it_held_so_failing_requests_still_reach_the_cap() {
+    let w = worst();
+    let mock = Mock::start(|_, _| Say::Json(200, json!({ "usage": { "input_tokens": 0, "output_tokens": 0 } })));
+    let (host, cap, alerts) = capped_host(&mock, JevCap::new(2.5 * w, Some(DOLLAR_A_MTOK), &[]));
+    for _ in 0..2 {
+        let (reply, row) = host.serve("jev_many", &many(1));
+        assert_eq!(split(&reply).0, 0, "{reply}");
+        assert!((row["charged"].as_f64().unwrap() - w).abs() < 1e-12, "the failed request is counted at what it held: {row}");
+    }
+    let (reply, row) = host.serve("jev_many", &many(1));
+    assert!(split(&reply).1[0].contains("kit.jev_usd"), "{reply}");
+    assert_eq!(row["capped"].as_u64(), Some(1), "{row}");
+    assert_eq!((mock.seen().len(), alerts.lock().unwrap().len()), (2, 1));
+    assert!((cap.spent() - 2.0 * w).abs() < 1e-12, "{}", cap.spent());
+}
+
+/// The day's total is read from the Log under the day's lock, so no request of the first call after a start reserves against 0: eight
+/// requests let go at once against a Log that says the cap is spent are all refused, round after round (the U6 review). The lock
+/// order is proved by reading; this case catches the old order only when the threads happen to interleave in its narrow window.
+#[test]
+fn requests_let_go_together_at_the_first_call_never_reserve_before_the_days_total_is_read() {
+    for _ in 0..300 {
+        let ev: j4n_core::log::Ev = serde_json::from_value(json!({ "seq": 1, "at_ms": 0, "kind": "py.cell", "by": "core", "data": { "host": [{ "call": "jev_many", "charged": 1.0 }] } })).unwrap();
+        let cap = Arc::new(JevCap::new(1.0, Some(DOLLAR_A_MTOK), &[]).with_clock(Arc::new(|| 3_600_000)).with_log(Box::new(move |_| vec![ev])));
+        let go = Arc::new(std::sync::Barrier::new(8));
+        let ok: usize = (0..8)
+            .map(|_| {
+                let (cap, go) = (cap.clone(), go.clone());
+                std::thread::spawn(move || {
+                    go.wait();
+                    cap.reserve(0.01).is_ok()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| usize::from(t.join().unwrap()))
+            .sum();
+        assert_eq!(ok, 0, "the Log says the cap is spent today");
+    }
+}

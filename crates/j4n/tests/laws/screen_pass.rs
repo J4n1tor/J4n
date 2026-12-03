@@ -16,7 +16,7 @@ fn open(d: &Dirs) -> World {
     fs::write(&p, "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.0 (Claude Code)';; auth) echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}';; esac\n").unwrap();
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Ask), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: p.display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(p.display().to_string()) };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 

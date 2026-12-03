@@ -105,7 +105,9 @@ pub fn run(setup: &Setup) -> i32 {
     layers.extend([user, here]);
     let (tables, _) = Tables::load(layers);
     let (mut connectors, _) = Connectors::load(&tables);
-    connectors.set_program("claude", &setup.claude);
+    if let Some(program) = &setup.claude {
+        connectors.set_program("claude", program);
+    }
     let keys = j4n_core::keys::Keys::new(&setup.home);
     connectors.keep_keys(keys.dir(), &j4n_core::keys::provider_refs(&tables));
     let settings = j4n_core::setting::Settings::load(&tables).0;
@@ -129,8 +131,21 @@ pub fn run(setup: &Setup) -> i32 {
     found.ends = j4n_core::runs::Runs::saved(&setup.root.join(".j4n/folds")).unwrap_or_default();
     let report = j4n_core::doctor::report(&found);
     print!("{}", report.text());
+    let sealed = j4n_connect::place::boxed::rows(&tables).0.iter().any(|r| r.id == j4n_connect::place::boxed::SEALED);
+    if let Some(note) = sealed_signin(sealed, &|n| std::env::var_os(n).is_some_and(|v| !v.is_empty())) {
+        println!("{note}");
+    }
     doers.iter().for_each(|d| d.shutdown());
     report.code()
+}
+
+/// How claude in the sealed box signs in, while nothing it can read there is set: the sealed box shows no login of the home, so claude
+/// says "Not logged in" until a token is in the environment J4n starts in. J4n never signs in itself; the way is the operator's.
+pub fn sealed_signin(sealed: bool, set: &dyn Fn(&str) -> bool) -> Option<String> {
+    let signed = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].iter().any(|n| set(n));
+    (sealed && !signed).then(|| {
+        "box     sealed         claude in the places `sealed` and `worktree-sealed` sees no sign-in of your home and says \"Not logged in\" — run `claude setup-token` in your own terminal, then `export CLAUDE_CODE_OAUTH_TOKEN=<token>` in the shell that starts J4n (an account's sign-in folder is not shown in the sealed box)".to_string()
+    })
 }
 
 /// What a feature that is on lacks: each need whose feature is on and whose part holds no model, with what the tiers found among the doers that are ready

@@ -110,7 +110,7 @@ fn the_pack_passes_its_own_check_with_the_cases_it_ships() {
 
 fn opened(d: &Dirs) -> j4n::wire::World {
     use j4n::cli::{Approval, Opts};
-    let setup = j4n::wire::Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = j4n::wire::Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     crate::support::opened(|| j4n::wire::open(setup.clone(), &opts, true, "main"))
 }

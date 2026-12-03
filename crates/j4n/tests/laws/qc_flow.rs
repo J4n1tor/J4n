@@ -126,7 +126,7 @@ fn rig_with(tag: &str, settings: &[(&str, &str)], jev: bool, check: Option<&str>
 }
 
 fn open(d: &Dirs) -> World {
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }

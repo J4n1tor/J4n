@@ -115,7 +115,7 @@ fn open(d: &Dirs, doer: &str, shape: bool) -> World {
 }
 
 fn open_with(d: &Dirs, doer: &str, shape: bool, approval: Approval) -> World {
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some(doer.into()), model: None, approval: Some(approval), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape, anywhere: false };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
@@ -628,7 +628,7 @@ fn claude_rig_with(tag: &str, rows: &[(&str, &str)], jev: bool, fake: Fake) -> (
     fs::create_dir_all(program.parent().unwrap()).unwrap();
     fs::write(&program, CLAUDE.replace("@LOG@", &log.display().to_string()).replace("@AUTH@", &fake.signed_in.to_string()).replace("@DELAY@", &fake.delay.to_string())).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: program.display().to_string() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some(program.display().to_string()) };
     let opts = Opts { doer: Some(fake.doer.into()), model: None, approval: Some(Approval::Deny), wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     let w = crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"));
     (Rig { d, w, gateway, says }, log)

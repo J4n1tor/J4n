@@ -26,10 +26,10 @@ use crate::model::{Call, Tool};
 use crate::place::boxed::BEHIND;
 use crate::pool::{Pool, Pooled, Reuse, signature};
 use crate::proc;
-use j4n_core::gate::{Action, Gate, ReadOnly, Verb, Verdict, pyread};
+use j4n_core::gate::{Action, Gate, ReadOnly, Verb, Verdict, pyedit, pyread};
 use j4n_core::place::{Launch, Site};
 use serde_json::{Value as Json, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ChildStdin;
@@ -304,6 +304,9 @@ fn calls_line(rows: &[Json]) -> String {
     rows.iter().take(12).map(one).chain((more > 0).then(|| format!("+{more} more"))).collect::<Vec<_>>().join(" · ")
 }
 
+/// The risk of a cell that writes by a relative path after an earlier cell's `chdir`: that of a write outside the project (`outside-asks`).
+const MOVED_RISK: u8 = 55;
+
 /// The cell as the shell line the Gate reads.
 fn line(code: &str) -> String {
     format!("python3 -c '{}'", code.replace('\'', "'\\''"))
@@ -315,6 +318,9 @@ pub struct PyTools {
     pool: Arc<Pool<Kernel>>,
     /// What a task is told with its next cell: its kernel is not the one it had.
     lost: Arc<Mutex<HashMap<String, String>>>,
+    /// The tasks whose live kernel ran a cell that names `chdir`: the kernel keeps its folder from cell to cell, so a later cell's relative
+    /// write may be outside the project, and it asks.
+    moved: Arc<Mutex<HashSet<String>>>,
     reaper: Arc<Once>,
     idle: Duration,
     /// Serves the host calls of cells; none, and a cell's call is answered "not set up".
@@ -335,7 +341,7 @@ impl Default for PyTools {
 
 impl PyTools {
     pub fn new() -> PyTools {
-        PyTools { gate: None, pool: Arc::new(Pool::new(KERNELS, IDLE)), lost: Arc::default(), reaper: Arc::new(Once::new()), idle: IDLE, host: None, fetched: Mutex::new(None), ro: Mutex::default(), needed: Mutex::default() }
+        PyTools { gate: None, pool: Arc::new(Pool::new(KERNELS, IDLE)), lost: Arc::default(), moved: Arc::default(), reaper: Arc::new(Once::new()), idle: IDLE, host: None, fetched: Mutex::new(None), ro: Mutex::default(), needed: Mutex::default() }
     }
 
     pub fn with_gate(mut self, gate: Gate) -> PyTools {
@@ -351,7 +357,7 @@ impl PyTools {
 
     /// The tool as one doer has it: the same kernels, the same Gate, and the host that holds what this doer's cells may call.
     pub fn view(&self, host: Arc<Host>) -> PyTools {
-        PyTools { gate: self.gate.clone(), pool: self.pool.clone(), lost: self.lost.clone(), reaper: self.reaper.clone(), idle: self.idle, host: Some(host), fetched: Mutex::new(None), ro: Mutex::default(), needed: Mutex::default() }
+        PyTools { gate: self.gate.clone(), pool: self.pool.clone(), lost: self.lost.clone(), moved: self.moved.clone(), reaper: self.reaper.clone(), idle: self.idle, host: Some(host), fetched: Mutex::new(None), ro: Mutex::default(), needed: Mutex::default() }
     }
 
     /// The parts of the kit that are turned off (`kit.off`).
@@ -470,6 +476,13 @@ impl PyTools {
             Err(why) => return ToolOut { text: why, error: true, ..ToolOut::default() },
         };
         let risk = if pyread::reads(code) { "read" } else { "exec" };
+        // a new kernel starts in the project; one that is told `chdir` stays where it is sent for the cells after
+        if kernel.next.load(Ordering::SeqCst) <= 1 {
+            lock(&self.moved).remove(task);
+        }
+        if pyedit::written(code).moved {
+            lock(&self.moved).insert(task.to_string());
+        }
         let t = Instant::now();
         let mut notes: Vec<String> = notice.into_iter().collect();
         let read_only = lock(&self.ro).get(task).copied().unwrap_or(if site.read_only { ReadOnly::Explicit } else { ReadOnly::No });
@@ -550,7 +563,10 @@ impl Tools for PyTools {
         a.inside = Some(true);
         let question = format!("run a Python cell{}: {}", if reads { " (it only reads)" } else { "" }, clip(code.trim(), HEAD));
         let check = |a: &Action| self.gate.as_ref().map_or_else(|| Verdict::Ask { risk: 40, why: "no rules are loaded".into(), by: "no gate".into() }, |g| g.check(a));
+        // the Gate reads the cell alone; a relative path it writes after an earlier cell's `chdir` is not known to be inside
+        let moved = lock(&self.moved).contains(task) && pyedit::written(code).paths.iter().any(|p| !p.starts_with(['/', '~']));
         let cell = match check(&a) {
+            Verdict::Allow { .. } if moved => Some(Gated { action: a, question: format!("{question} (an earlier cell changed the kernel's folder, so a relative path it writes may be outside the project)"), risk: MOVED_RISK }),
             Verdict::Allow { .. } => None,
             Verdict::Ask { risk, .. } => Some(Gated { action: a, question, risk }),
             Verdict::Block { .. } => return Some(Gated { action: a, question, risk: 100 }),

@@ -13,7 +13,7 @@
 //! way anywhere (a loop, `as`, a tuple, `+=`, a parameter, an import, `global`, `del`) is not, wherever it is used. With [`MODULES`] the only
 //! modules, the builtin `open` is the only door to a file.
 
-use super::pyprobe::{T, args, scan};
+use super::pyprobe::{T, args, keyword, scan, scan_with, writes_mode};
 use std::collections::BTreeMap;
 
 /// What the code is, for `approval.inside`.
@@ -38,10 +38,11 @@ pub const MODULES: &str = "re json textwrap difflib string collections itertools
 
 /// What `code` does to files, run in the project folder `site`.
 pub fn read(code: &str, site: Option<&str>) -> Edit {
-    let mut toks = Vec::new();
-    if scan(code, &mut toks).is_none() {
+    let mut raw = Vec::new();
+    if scan(code, &mut raw).is_none() {
         return Edit::Asks("its code cannot be read (a string that does not close, a web address, a character that is not ASCII outside a string)".into());
     }
+    let toks = logical(&raw);
     let mut unsure: Option<String> = None;
     let mut doubt = |why: String| {
         unsure.get_or_insert(why);
@@ -75,7 +76,14 @@ pub fn read(code: &str, site: Option<&str>) -> Edit {
         return Edit::Asks("its code binds `open` or `print` to something else".into());
     }
     for (k, t) in toks.iter().enumerate() {
-        if *t != T::Word("open".into()) || toks.get(k + 1) != Some(&T::Punct('(')) {
+        if *t != T::Word("open".into()) {
+            continue;
+        }
+        // `(open)(…)`, `o = open`: a call this reader does not read
+        if toks.get(k + 1) != Some(&T::Punct('(')) {
+            if !keyword_name(&toks, k) {
+                doubt("it reaches `open` other than by calling it".into());
+            }
             continue;
         }
         if k > 0 && toks[k - 1] == T::Punct('.') {
@@ -83,11 +91,11 @@ pub fn read(code: &str, site: Option<&str>) -> Edit {
             continue;
         }
         let Some(list) = args(&toks, k + 1) else { return Edit::Asks("its code cannot be read (a call that does not close)".into()) };
-        let paths: Option<Vec<String>> = match list.first() {
-            Some([T::Str(s)]) => Some(vec![s.clone()]),
-            Some([T::Word(n)]) => binds.get(n).cloned().flatten(),
+        let paths: Option<Vec<String>> = target(&list).and_then(|a| match (literal(a), bare(a)) {
+            (Some(s), _) => Some(vec![s]),
+            (None, [T::Word(n)]) => binds.get(n).cloned().flatten(),
             _ => None,
-        };
+        });
         let Some(paths) = paths else {
             doubt("it opens a path built while it runs".into());
             continue;
@@ -109,6 +117,141 @@ pub fn read(code: &str, site: Option<&str>) -> Edit {
         return Edit::Asks(format!("its code names `{}`, outside the project", s.chars().take(80).collect::<String>()));
     }
     unsure.map_or(Edit::Inside, Edit::Unsure)
+}
+
+/// What a cell writes, as [`written`] reads it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Writes {
+    /// The literal paths it opens to write.
+    pub paths: Vec<String>,
+    /// Why what it writes cannot be said: it reaches `open` other than by a call this reader reads, a call is given a starred argument, or the
+    /// code that names `open` cannot be read. The caller asks.
+    pub unread: Option<String>,
+    /// It names `chdir` (or `fchdir`): a relative path it writes may be anywhere.
+    pub moved: bool,
+}
+
+/// The literal paths the code opens to write (`open(p, 'w')`, a mode with `w`, `a`, `x` or `+`; `p` a string, as the first argument or `file=`, or a
+/// name bound only to strings), for the Gate's `outside` at every approval level. A literal is one as Python reads it: its escapes decoded, the
+/// strings written side by side joined, parentheses around it dropped, a call over several lines one call. A path that keeps a backslash (`\N{…}`, a
+/// raw string) is the caller's to ask about. A mode that is not a literal (a name bound in an earlier cell, a value) may write: only a mode that is
+/// absent, a literal with none of `w`, `a`, `x`, `+` (`'rb'`, `'r:gz'`), or a name bound only to such literals does not. `<x>.open(…)` (`io.open`, `codecs.open`, `os.open`) is read as
+/// `open(…)` is. Fail closed: `open` reached in any other way (`(open)(…)`, `o = open`, an import of it) or a starred argument is
+/// [`Writes::unread`], and so is code that names `open` (or holds a character that is not ASCII outside a string) and cannot be scanned. Narrow: a
+/// program, `pathlib` and the other calls of `os` are not looked at; a path built while the code runs, or bound in an earlier cell of the kernel,
+/// gives nothing. A cell that binds `open` itself still has its calls read: one that may be the builtin is.
+pub fn written(code: &str) -> Writes {
+    let mut w = Writes { moved: names_word(code, "chdir") || names_word(code, "fchdir"), ..Writes::default() };
+    let mut raw = Vec::new();
+    if scan_with(code, &mut raw, true).is_none() {
+        if names_word(code, "open") || !code.is_ascii() {
+            w.unread = Some("its code names `open` and cannot be read".into());
+        }
+        return w;
+    }
+    let toks = logical(&raw);
+    let toks = spelled(&toks, &bindings(&statements(&toks)));
+    let binds = bindings(&statements(&toks));
+    let mut unread = |why: &str| {
+        w.unread.get_or_insert_with(|| why.to_string());
+    };
+    for (k, t) in toks.iter().enumerate() {
+        if *t != T::Word("open".into()) {
+            continue;
+        }
+        if toks.get(k + 1) != Some(&T::Punct('(')) {
+            if !keyword_name(&toks, k) {
+                unread("it reaches `open` other than by calling it");
+            }
+            continue;
+        }
+        let Some(list) = args(&toks, k + 1) else {
+            unread("a call of `open` does not close");
+            continue;
+        };
+        if list.iter().any(|a| a.first() == Some(&T::Punct('*'))) {
+            unread("`open` is given a starred argument");
+            continue;
+        }
+        let positional: Vec<&[T]> = list.iter().copied().filter(|a| keyword(a).is_none()).collect();
+        let writes = match positional.get(1).copied().or_else(|| named(&list, "mode")) {
+            None => false,
+            Some(m) => match (literal(m), bare(m)) {
+                (Some(s), _) => may_write(&s),
+                (None, [T::Word(n)]) => binds.get(n).cloned().flatten().is_none_or(|v| v.iter().any(|s| may_write(s))),
+                _ => true,
+            },
+        };
+        if !writes {
+            continue;
+        }
+        let Some(a) = target(&list) else { continue };
+        match (literal(a), bare(a)) {
+            (Some(s), _) => w.paths.push(s),
+            (None, [T::Word(n)]) => w.paths.extend(binds.get(n).cloned().flatten().unwrap_or_default()),
+            _ => {}
+        }
+    }
+    w
+}
+
+/// A literal mode that may write: any that holds `w`, `a`, `x` or `+`, as the builtin's and `<x>.open`'s do (`tarfile.open(p, 'w:gz')`).
+fn may_write(mode: &str) -> bool {
+    writes_mode(mode) || mode.contains(['w', 'a', 'x', '+'])
+}
+
+/// Is the word at `toks[k]` the name of a keyword argument (`f(open=True)`), not the builtin?
+fn keyword_name(toks: &[T], k: usize) -> bool {
+    k > 0 && matches!(toks[k - 1], T::Punct('(' | ',')) && toks.get(k + 1) == Some(&T::Punct('=')) && toks.get(k + 2) != Some(&T::Punct('='))
+}
+
+/// Does `code` hold the word `w`, not as a part of a longer name? Read on the text, so code the scan cannot read is read too.
+fn names_word(code: &str, w: &str) -> bool {
+    let ident = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    code.match_indices(w).any(|(i, _)| !ident(code[..i].chars().next_back()) && !ident(code[i + w.len()..].chars().next()))
+}
+
+/// The tokens as Python joins its lines: an end of line inside brackets, and one after a `\`, does not end the statement (`open(\n'../x',\n'w')`
+/// is one call).
+fn logical(toks: &[T]) -> Vec<T> {
+    let (mut out, mut depth) = (Vec::with_capacity(toks.len()), 0usize);
+    for (k, t) in toks.iter().enumerate() {
+        match t {
+            T::Punct('(' | '[' | '{') => depth += 1,
+            T::Punct(')' | ']' | '}') => depth = depth.saturating_sub(1),
+            T::End if depth > 0 => continue,
+            T::Punct('\\') if toks.get(k + 1) == Some(&T::End) => continue,
+            T::End if k > 0 && toks[k - 1] == T::Punct('\\') => continue,
+            _ => {}
+        }
+        out.push(t.clone());
+    }
+    out
+}
+
+/// The value of the keyword argument `name=` of a call's arguments.
+fn named<'a>(list: &[&'a [T]], name: &str) -> Option<&'a [T]> {
+    list.iter().find_map(|a| keyword(a).filter(|(n, _)| *n == name).map(|(_, v)| v))
+}
+
+/// The path argument of `open(…)`: the first positional one, or `file=`.
+fn target<'a>(list: &[&'a [T]]) -> Option<&'a [T]> {
+    list.iter().copied().find(|a| keyword(a).is_none()).or_else(|| named(list, "file"))
+}
+
+/// An argument without the parentheses that wrap all of it: `(('a'))` is `'a'`.
+fn bare(mut a: &[T]) -> &[T] {
+    while a.first() == Some(&T::Punct('(')) && matching(a).is_some_and(|close| close + 1 == a.len()) {
+        a = &a[1..a.len() - 1];
+    }
+    a
+}
+
+/// The one string an argument is, as Python reads it: strings written side by side are one (`'..' '/x'`), parentheses around it are dropped.
+fn literal(a: &[T]) -> Option<String> {
+    let a = bare(a);
+    (!a.is_empty()).then_some(())?;
+    a.iter().map(|t| if let T::Str(s) = t { Some(s.as_str()) } else { None }).collect()
 }
 
 /// The folders at the root of a system: a string that starts with one of them names a place outside the project, unless the project is below it.
@@ -134,7 +277,7 @@ fn path(p: &str, site: Option<&str>) -> Result<(), Edit> {
     if p.is_empty() {
         return Err(Edit::Unsure("it opens an empty path".into()));
     }
-    if p.starts_with('~') || p.contains(['$', '\0']) {
+    if p.starts_with('~') || p.contains(['$', '\0', '\\']) {
         return out("outside the project");
     }
     let Some(site) = site.map(|s| s.trim_end_matches('/')).filter(|s| s.starts_with('/') && s.len() > 1) else { return out("and the line has no project folder") };
@@ -219,14 +362,18 @@ fn bindings(statements: &[&[T]]) -> BTreeMap<String, Option<Vec<String>>> {
             continue;
         }
         if let Some(eq) = assignment(st) {
-            match st {
-                [T::Word(n), T::Punct('='), T::Str(s)] => {
+            let one = match st {
+                [T::Word(n), T::Punct('='), rest @ ..] => literal(rest).map(|s| (n, s)),
+                _ => None,
+            };
+            match one {
+                Some((n, s)) => {
                     let entry = binds.entry(n.clone()).or_insert_with(|| Some(Vec::new()));
                     if let Some(list) = entry {
-                        list.push(s.clone());
+                        list.push(s);
                     }
                 }
-                _ => st[..eq].iter().for_each(|t| {
+                None => st[..eq].iter().for_each(|t| {
                     if let T::Word(w) = t {
                         dynamic(&mut binds, w);
                     }

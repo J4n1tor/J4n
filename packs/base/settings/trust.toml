@@ -29,10 +29,18 @@ max = 600
 # What a doer started in a project can reach outside it.
 [[setting]]
 id = "doer.scope"
-doc = "What a CLI doer (claude) is started with besides the project: `project` (the default) gives it the project's own settings and the Gate, and leaves out the operator's user settings and enabled plugins, their MCP servers (the account's connectors included), the Claude in Chrome browser, and the tools that reach other sessions or the account (`ListAgents`, `SendMessage`, `PushNotification`, `RemoteTrigger`, `DesignSync`); `user` starts it as the tool loads itself. The project's `.mcp.json` is not passed (a project nobody trusted could name a program to run): servers are connectors, pinned and put to the Gate. Read at the start; a session begun before the change is carried on in a new child."
+doc = "What a CLI doer (claude) is started with besides the project: `project` (the default) gives it the Gate and no settings file (the project's own come back with `doer.project_settings`), and leaves out the operator's user settings and enabled plugins, their MCP servers (the account's connectors included), the Claude in Chrome browser, and the tools that reach other sessions or the account (`ListAgents`, `SendMessage`, `PushNotification`, `RemoteTrigger`, `DesignSync`); `user` starts it with the operator's own settings only (`--setting-sources user`), and as the tool loads itself when `doer.project_settings` is on. The project's `.mcp.json` is not passed (a project nobody trusted could name a program to run): servers are connectors, pinned and put to the Gate. Read at the start; a session begun before the change is carried on in a new child."
 ty = "str"
 default = "project"
 words = ["project", "user"]
+live = false
+
+# Whether claude loads a project's own settings files.
+[[setting]]
+id = "doer.project_settings"
+doc = "Off, the default: a claude child loads no settings file of the project (`.claude/settings.json`, `.claude/settings.local.json`), whose hooks run at every tool call outside J4n's Gate and can answer J4n's own question for it; code in a box can write them. J4n gives the project's notes to the child itself. On: the child loads them again, the project's and the local one (`--setting-sources project,local` under `doer.scope = project`, every source under `user`), with their hooks, skills and permission rules. It widens what a project's files may run. A project's own `.j4n` cannot set it. Read at the start."
+ty = "bool"
+default = false
 live = false
 
 # Which agent programs work on an API key that J4n keeps, in place of their own sign-in.

@@ -21,7 +21,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn open(d: &Dirs) -> World {
-    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project(), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
@@ -383,7 +383,7 @@ fn the_doer_commits_only_in_a_folder_that_is_the_top_of_its_own_repository() {
     let start = repo(&d);
     d.put("inner/ROADMAP.md", THREE);
     d.put("inner/x.txt", "x");
-    let setup = Setup { root: d.project().join("inner"), home: d.j4n_home(), claude: "claude".into() };
+    let setup = Setup { root: d.project().join("inner"), home: d.j4n_home(), claude: Some("claude".into()) };
     let opts = Opts { doer: Some("test".into()), model: None, approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
     fs::write(d.j4n_home().join("settings/parts.toml"), "api = 1\n[[setting]]\nid = \"parts.mode\"\nvalue = \"auto\"\n").unwrap();
     let w = wire::open(setup, &opts, true, "main").unwrap();
