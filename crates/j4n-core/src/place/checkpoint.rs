@@ -545,7 +545,9 @@ pub fn rewind(home: &Path, root: &Path, task: Option<&str>, force: bool) -> Resu
         .map_err(|e| format!("the footprint of `{task}` is unreadable: {e}"))?;
     let mut report = RewindReport { task: task.clone(), ..Default::default() };
     let shadow = manifest.git_ref.as_ref().and_then(|_| Shadow::open(home, root).ok());
-    let view = shadow.as_ref().and_then(|s| s.view(Index::Copy, false).ok());
+    // the view's index is the checkpoint's own tree, with no file stats: git then writes every path it restores and never takes a file
+    // as already restored by its size and time
+    let view = shadow.as_ref().and_then(|s| s.view(Index::Copy, false).ok()).filter(|v| manifest.git_ref.as_deref().is_some_and(|sha| v.run(root, &["read-tree", sha]).is_ok()));
     let changed_since = |path: &str| -> bool {
         match (fs::symlink_metadata(root.join(path)), footprint.after.get(path)) {
             (Ok(md), Some(then)) => then.size != md.len() || then.mtime_ns != mtime_ns(&md),

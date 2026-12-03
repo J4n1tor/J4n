@@ -10,7 +10,7 @@ use crate::theme::{Theme, ThemeExt, Tokens};
 use std::collections::HashSet;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    AnyElement, App, Div, ElementId, Font, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, StyledText, TextRun, WeakEntity, div, font, px, relative,
 };
 
@@ -241,6 +241,7 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
             .text_color(t.text_muted)
             .child(SharedString::from(text.clone()))
             .into_any_element(),
+        Block::Verdict { no, said, line, why } => verdict(t, *no, said, line, why).into_any_element(),
         Block::Table { head, rows } => table(t, head, rows).into_any_element(),
         Block::Code { text } => div()
             .max_w(px(PROSE_MAX))
@@ -258,6 +259,30 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
     }
 }
 
+/// A verdict on the turn, one line: `✗ blocked git push` in `error` (`✓ you allowed …` in `ok`), the line in mono, and the
+/// reason under it, past the glyph.
+fn verdict(t: &Tokens, no: bool, said: &str, line: &str, why: &str) -> Div {
+    let colour = if no { t.error } else { t.ok };
+    div()
+        .max_w(px(PROSE_MAX))
+        .flex()
+        .flex_col()
+        .gap(px(sp::S2))
+        .text_size(px(ty::ROW))
+        .line_height(relative(ty::PROSE_LINE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(sp::S8))
+                .whitespace_nowrap()
+                .child(div().flex_none().w(px(GLYPH_W)).font_family(MONO_FONT).text_color(colour).child(if no { "✗" } else { "✓" }))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(colour).child(SharedString::from(said.to_string())))
+                .child(div().min_w(px(0.0)).overflow_hidden().text_ellipsis().font_family(MONO_FONT).text_color(t.text).child(SharedString::from(line.to_string()))),
+        )
+        .when(!why.is_empty(), |d| d.child(div().pl(px(GLYPH_W + sp::S8)).text_color(t.text_muted).child(SharedString::from(why.to_string()))))
+}
+
 /// The glyph a streaming reply ends with: a bar in the UI face, so it sits after the last word on its line.
 const TAIL: &str = "|";
 
@@ -266,23 +291,34 @@ const TAIL: &str = "|";
 enum Run {
     Plain,
     Code,
+    Bold,
+    Italic,
     /// The streaming bar after the last word.
     Tail,
 }
 
-/// Prose's text and its runs: `inline code` between paired backticks (the ticks dropped); unpaired backticks leave the text as
-/// it is. `tail` adds the streaming bar as the last glyph.
+/// Prose's text and its runs: `inline code` between paired backticks, `**bold**` and `*italic*` outside code (the marks
+/// dropped). An unpaired mark is left as it is, and so is a `*` with a space on its inner side (a list's bullet, `2 * 3`).
+/// `tail` adds the streaming bar as the last glyph.
 fn prose_runs(text: &str, tail: bool) -> (String, Vec<(usize, Run)>) {
-    let (mut plain, mut runs) = (String::with_capacity(text.len() + 1), Vec::new());
+    let mut parts: Vec<(&str, Run)> = Vec::new();
     if text.matches('`').count() % 2 == 1 || !text.contains('`') {
-        plain.push_str(text);
-        runs.push((text.len(), Run::Plain));
+        emphasis(text, &mut parts);
     } else {
         for (n, part) in text.split('`').enumerate() {
-            if !part.is_empty() {
-                plain.push_str(part);
-                runs.push((part.len(), if n % 2 == 1 { Run::Code } else { Run::Plain }));
+            if n % 2 == 1 {
+                parts.push((part, Run::Code));
+            } else {
+                emphasis(part, &mut parts);
             }
+        }
+    }
+    let (mut plain, mut runs) = (String::with_capacity(text.len() + 1), Vec::new());
+    for (part, run) in parts.into_iter().filter(|(p, _)| !p.is_empty()) {
+        plain.push_str(part);
+        match runs.last_mut() {
+            Some((len, last)) if *last == run => *len += part.len(),
+            _ => runs.push((part.len(), run)),
         }
     }
     if tail {
@@ -292,14 +328,52 @@ fn prose_runs(text: &str, tail: bool) -> (String, Vec<(usize, Run)>) {
     (plain, runs)
 }
 
-/// Prose with `inline code` in the mono family on `sunken`, and the streaming bar in `tail`'s colour when given.
+/// `text` split at its `**bold**` and `*italic*` spans, onto `out`.
+fn emphasis<'a>(mut text: &'a str, out: &mut Vec<(&'a str, Run)>) {
+    // a span's words touch its marks on the inside: `**a b**`, never `** a**`
+    let span = |rest: &'a str, mark: &str| -> Option<(&'a str, usize)> {
+        let inner = rest.strip_prefix(mark)?;
+        let end = inner.find(mark)?;
+        let words = &inner[..end];
+        let touches = !words.is_empty() && !words.starts_with(char::is_whitespace) && !words.ends_with(char::is_whitespace);
+        // `*a**` is no italic: its closing mark is part of a bold one
+        let single_ok = mark.len() == 2 || !inner[end..].starts_with("**");
+        (touches && single_ok).then_some((words, mark.len() * 2 + end))
+    };
+    while let Some(at) = text.find('*') {
+        let rest = &text[at..];
+        let found = span(rest, "**").map(|(w, n)| (w, n, Run::Bold)).or_else(|| if rest.starts_with("**") { None } else { span(rest, "*").map(|(w, n)| (w, n, Run::Italic)) });
+        match found {
+            Some((words, taken, run)) => {
+                out.push((&text[..at], Run::Plain));
+                out.push((words, run));
+                text = &text[at + taken..];
+            }
+            None => {
+                // the mark stays as text: a run of stars is passed over whole
+                let stars = rest.len() - rest.trim_start_matches('*').len();
+                out.push((&text[..at + stars], Run::Plain));
+                text = &text[at + stars..];
+            }
+        }
+    }
+    out.push((text, Run::Plain));
+}
+
+/// Prose with `inline code` in the mono family on `sunken`, bold in the semibold face, italic in the italic style (upright
+/// where the face has none), and the streaming bar in `tail`'s colour when given.
 fn prose(t: &Tokens, text: &str, tail: Option<Hsla>) -> StyledText {
     let (plain, runs) = prose_runs(text, tail.is_some());
     let runs = runs
         .into_iter()
         .map(|(len, kind)| TextRun {
             len,
-            font: font(if kind == Run::Code { MONO_FONT } else { UI_FONT }),
+            font: match kind {
+                Run::Code => font(MONO_FONT),
+                Run::Bold => Font { weight: FontWeight::SEMIBOLD, ..font(UI_FONT) },
+                Run::Italic => font(UI_FONT).italic(),
+                Run::Plain | Run::Tail => font(UI_FONT),
+            },
             color: if kind == Run::Tail { tail.unwrap_or(t.running) } else { t.text },
             background_color: (kind == Run::Code).then_some(t.sunken),
             underline: None,
@@ -491,5 +565,24 @@ mod tests {
         assert_eq!(runs.iter().map(|r| r.1).collect::<Vec<_>>(), [Run::Plain, Run::Code, Run::Plain, Run::Tail]);
         let (text, runs) = prose_runs("settled", false);
         assert_eq!((text.as_str(), runs), ("settled", vec![(7, Run::Plain)]), "no tail once the words stop");
+    }
+
+    /// A reply's markdown emphasis is drawn, its marks dropped; a star that marks nothing stays, and code keeps its stars.
+    #[test]
+    fn bold_and_italic_are_drawn_and_their_marks_dropped() {
+        let kinds = |text: &str| {
+            let (plain, runs) = prose_runs(text, false);
+            let mut at = 0;
+            let parts: Vec<(String, Run)> = runs.iter().map(|(len, run)| {
+                at += len;
+                (plain[at - len..at].to_string(), *run)
+            }).collect();
+            parts
+        };
+        let p = |s: &str, r: Run| (s.to_string(), r);
+        assert_eq!(kinds("- **Flag:** todo.py --version prints it"), [p("- ", Run::Plain), p("Flag:", Run::Bold), p(" todo.py --version prints it", Run::Plain)]);
+        assert_eq!(kinds("an *old* name and `a*b*c`"), [p("an ", Run::Plain), p("old", Run::Italic), p(" name and ", Run::Plain), p("a*b*c", Run::Code)]);
+        assert_eq!(kinds("* a bullet, 2 * 3 * 4, and **open"), [p("* a bullet, 2 * 3 * 4, and **open", Run::Plain)]);
+        assert_eq!(kinds("**two** and **three**"), [p("two", Run::Bold), p(" and ", Run::Plain), p("three", Run::Bold)]);
     }
 }

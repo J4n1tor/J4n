@@ -84,6 +84,9 @@ pub enum Block {
     /// J4n's own words on the turn, read as they come and never folded: a command's answer, a refusal, the read of the line
     /// (`chat.note`, a core row with no icon).
     Note { text: String },
+    /// A no of the Gate, or an approval you answered: what was said, about which line, and why. Said on the turn where it
+    /// happened, never folded into the steps.
+    Verdict { no: bool, said: String, line: String, why: String },
     Table { head: Vec<String>, rows: Vec<Vec<String>> },
     Code { text: String },
 }
@@ -281,6 +284,26 @@ fn word<'a>(row: &'a Row, key: &str) -> &'a str {
     row.data.as_ref().and_then(|d| d.get(key)).and_then(|v| v.as_str()).unwrap_or("")
 }
 
+/// A row said on the turn as a verdict: the Gate's block (a core note whose data has `verdict: block`), or a question the
+/// operator answered (data `via: human`; its icon is the answer, its text the question). The Gate's allows and the answers
+/// of rules and models fold with the steps.
+fn verdict(row: &Row) -> Option<Block> {
+    let first = row.cells.first()?;
+    if kind(row) == "note" && word(row, "verdict") == "block" {
+        return Some(Block::Verdict { no: true, said: "blocked".into(), line: word(row, "target").to_string(), why: word(row, "why").to_string() });
+    }
+    if kind(row) != "step" || word(row, "via") != "human" {
+        return None;
+    }
+    let answer = row.cells.get(1).map(|c| c.text.trim()).unwrap_or_default();
+    let said = match first.icon.as_str() {
+        "yes" => "you allowed".to_string(),
+        "no" => "you refused".to_string(),
+        _ => format!("you answered {answer}"),
+    };
+    Some(Block::Verdict { no: first.icon == "no", said, line: first.text.clone(), why: String::new() })
+}
+
 /// Turn rows open a turn; a lane under it names the agent, model and state. The agent's own words (a doer's or a model's row
 /// with no icon) are the prose; tool calls (a row with an icon: `edit`, `think`, `ask` …), J4n's notes and mail fold into the
 /// step count, their lines kept for the `▸ n steps` chip. A row goes to the turn of its parent (turn › lane › step), not to the
@@ -304,6 +327,11 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         }
         let Some(at) = row.parent.as_deref().and_then(|p| owner.get(p).copied()).or(turns.len().checked_sub(1)) else { continue };
         let turn = &mut turns[at];
+        if let Some(verdict) = verdict(row) {
+            turn.blocks.push(verdict);
+            owner.insert(row.key.as_str(), at);
+            continue;
+        }
         match kind(row) {
             "lane" => {
                 // New, §Data "Chat turn": `effort` and `place` on the lane; the core sends doer, model, state and cost. The
@@ -384,6 +412,32 @@ mod tests {
         assert_eq!(t.steps, vec!["ls".to_string(), "gate ✓".to_string()]);
         assert_eq!(t.chips, vec!["▸ 2 steps".to_string()]);
         assert!(matches!(&t.blocks[..], [Block::Text { text }] if text == "Two files."));
+    }
+
+    /// The Gate's block and an approval you answered are said on the turn, in their place among the words; the Gate's allow
+    /// and a question a rule answered fold into the steps.
+    #[test]
+    fn a_block_and_your_answer_are_rows_of_the_turn() {
+        let rows = vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "add a flag and push"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": "done"}})),
+            row(serde_json::json!({"key": "q1", "cells": [{"text": "shell: git add -A && git commit -m flag", "icon": "yes"}, {"text": "yes"}], "parent": "l", "by": "doer", "data": {"kind": "step", "via": "human"}})),
+            row(serde_json::json!({"key": "q2", "cells": [{"text": "shell: git push", "icon": "no"}, {"text": "no"}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            row(serde_json::json!({"key": "v1", "cells": [{"text": "allow shell ls", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note", "verdict": "allow", "target": "ls"}})),
+            row(serde_json::json!({"key": "v2", "cells": [{"text": "block shell git push", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note", "verdict": "block", "verb": "shell", "target": "git push", "why": "push-is-yours: pushing is yours"}})),
+            row(serde_json::json!({"key": "w", "cells": [{"text": "The push was refused."}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+        ];
+        let t = &fold(&rows)[0];
+        assert!(
+            matches!(&t.blocks[..], [
+                Block::Verdict { no: false, said: a, line: l1, .. },
+                Block::Verdict { no: true, said: b, line: l2, why },
+                Block::Text { .. },
+            ] if a == "you allowed" && l1.starts_with("shell: git add") && b == "blocked" && l2 == "git push" && why == "push-is-yours: pushing is yours"),
+            "{:?}",
+            t.blocks
+        );
+        assert_eq!(t.chips, vec!["▸ 2 steps".to_string()], "the Gate's allow and the question it answered fold");
     }
 
     /// A line typed while a task works opens a turn of its own; the task's later rows (parented to its lane) stay with the

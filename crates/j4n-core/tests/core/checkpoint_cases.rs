@@ -110,6 +110,43 @@ fn a_task_in_a_repository_is_undone_for_tracked_untracked_and_ignored_files_alik
 }
 
 #[test]
+fn an_edit_of_the_same_size_in_the_second_of_the_commit_is_put_back() {
+    // git compares an index entry with its file by whole seconds: `one` and `two`, written in the second the index was, look the same
+    // to it unless it reads the content, and a rewind a second later must still write `one` back
+    let w = world(true);
+    let past = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().subsec_millis();
+    std::thread::sleep(std::time::Duration::from_millis(u64::from(1010 - past(std::time::SystemTime::now()))));
+    w.put("a.txt", "one\n");
+    w.commit_all();
+    let cp = w.begin("t1");
+    w.put("a.txt", "two\n");
+    assert_eq!(cp.end().unwrap().modified, ["a.txt"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let report = w.rewind(None, false);
+    assert_eq!(report.restored, ["a.txt"], "{report:?}");
+    assert_eq!(w.read("a.txt").as_deref(), Some("one\n"), "the edit is undone, not only counted");
+}
+
+#[test]
+fn an_edit_of_the_same_size_before_the_task_in_the_second_of_the_commit_is_what_a_rewind_gives_back() {
+    // the checkpoint's commit of the tracked files is made on a copy of the index: the copy must let git see `uno` as an edit of
+    // `one`, though the two have one size and one second
+    let w = world(true);
+    let past = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap().subsec_millis();
+    std::thread::sleep(std::time::Duration::from_millis(u64::from(1010 - past(std::time::SystemTime::now()))));
+    w.put("a.txt", "one\n");
+    w.commit_all();
+    w.put("a.txt", "uno\n");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let cp = w.begin("t1");
+    tick();
+    w.put("a.txt", "two, by the task\n");
+    assert_eq!(cp.end().unwrap().modified, ["a.txt"]);
+    w.rewind(None, false);
+    assert_eq!(w.read("a.txt").as_deref(), Some("uno\n"), "the operator's edit is back, not the commit's");
+}
+
+#[test]
 fn a_folder_that_is_not_a_repository_is_checkpointed_by_copy() {
     let w = world(false);
     w.put("words.txt", "one\ntwo\n");

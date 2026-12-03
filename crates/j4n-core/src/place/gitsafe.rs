@@ -82,10 +82,17 @@ fn text_small(path: &Path) -> Option<String> {
 }
 
 /// Copy `from` to `to` (by a rename), no more than `cap` bytes, `from` a plain file.
+/// The copy keeps the source's modification time: git takes an index entry whose file changed in the second the index was written as
+/// racy and reads that file's content, and it knows the second only from the index file's own time. A copy dated now made git trust the
+/// file's stat instead, so an edit of the same size in that second (`one` to `two`) went unseen by an `add` or a `restore`.
 fn copy_small(from: &Path, to: &Path, cap: u64) -> std::io::Result<()> {
     let mut src = small(from, cap)?;
+    let when = src.get_ref().metadata()?.modified()?;
     let tmp = to.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-    std::io::copy(&mut src, &mut fs::File::create(&tmp)?)?;
+    let mut out = fs::File::create(&tmp)?;
+    std::io::copy(&mut src, &mut out)?;
+    out.set_modified(when)?;
+    drop(out);
     fs::rename(&tmp, to)
 }
 

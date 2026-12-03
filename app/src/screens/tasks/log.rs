@@ -221,15 +221,26 @@ fn kind_colour(t: &Tokens, kind: &str) -> Hsla {
     }
 }
 
+/// The line of an event with no words: its data as one line of JSON. The Gate's verdict says what it came to first,
+/// `block shell · push-is-yours: pushing is yours · git push`, so a long line of the doer's is cut, not the verdict.
+fn data_line(kind: &str, data: Option<&serde_json::Value>) -> String {
+    let Some(d) = data else { return String::new() };
+    let word = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+    if kind == "gate.verdict" && !word("verdict").is_empty() {
+        return [format!("{} {}", word("verdict"), word("verb")).trim().to_string(), word("why").to_string(), word("target").to_string()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
+    d.to_string()
+}
+
 /// One event: the line, and under it the raw data when the row is open.
 fn row(t: &Tokens, e: &LogRow, open: bool, selected: bool, now: u64, view: WeakEntity<LogView>) -> AnyElement {
     let seq = e.seq;
-    // An event with no words shows its data in one line instead.
-    let text = if !e.text.is_empty() {
-        e.text.clone()
-    } else {
-        e.data.as_ref().map(|d| d.to_string()).unwrap_or_default()
-    };
+    let text = if !e.text.is_empty() { e.text.clone() } else { data_line(&e.kind, e.data.as_ref()) };
+    let block = e.kind == "gate.verdict" && e.data.as_ref().and_then(|d| d.get("verdict")).and_then(|v| v.as_str()) == Some("block");
     let line = div()
         .flex()
         .items_center()
@@ -239,7 +250,7 @@ fn row(t: &Tokens, e: &LogRow, open: bool, selected: bool, now: u64, view: WeakE
         .child(div().w(px(SEQ_W)).flex_none().text_color(t.text_faint).child(SharedString::from(seq.to_string())))
         .child(div().w(px(AGE_W)).flex_none().text_color(t.text_faint).child(SharedString::from(age(now.saturating_sub(e.at_ms)))))
         .child(div().w(px(KIND_W)).flex_none().truncate().text_color(kind_colour(t, &e.kind)).child(SharedString::from(e.kind.clone())))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if e.text.is_empty() { t.text_faint } else { t.text }).child(SharedString::from(text)));
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if block { t.error } else if e.text.is_empty() { t.text_faint } else { t.text }).child(SharedString::from(text)));
     let mut el = div()
         .id(("log-row", seq as usize))
         .w_full()
@@ -385,6 +396,16 @@ impl Render for LogView {
 
 #[cfg(test)]
 mod tests {
+    /// A verdict row reads verdict, verb and why before the doer's line, however long the line; another event keeps its JSON.
+    #[test]
+    fn a_verdict_row_says_its_verdict_before_its_target() {
+        let d = json!({ "target": format!("python -m unittest 2>&1 | tail -3 && {}git push", "git add -A && ".repeat(20)), "verb": "shell", "verdict": "block", "why": "push-is-yours: pushing is yours" });
+        let line = super::data_line("gate.verdict", Some(&d));
+        assert!(line.starts_with("block shell · push-is-yours: pushing is yours · python -m unittest"), "{line}");
+        assert_eq!(super::data_line("run.metrics", Some(&json!({ "usd": 1 }))), r#"{"usd":1}"#);
+        assert_eq!(super::data_line("gate.verdict", None), "");
+    }
+
     use crate::model::Store;
     use crate::model::tasks::LogView;
     use j4n_wire::{Event, Server};

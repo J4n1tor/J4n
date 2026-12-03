@@ -188,8 +188,23 @@ fn a_question_is_a_step_of_the_lane_that_asked_with_the_key_of_the_question_and_
     let done = f.rows();
     let ask = by_key(&done, "t2");
     assert_eq!((icon(ask), ask.cells[1].text.as_str()), ("yes", "yes"));
+    assert_eq!(ask.data.as_ref().map(|d| d["via"].clone()), Some(json!("human")), "the operator answered it: a screen says it on the turn");
     assert!(done.iter().all(|r| !r.cells[0].text.starts_with("you:")), "the answer is said once, on the question's own row");
     assert_eq!(done.iter().filter(|r| r.parent.is_some()).count(), 2, "the lane and the question; the question is no lane");
+}
+
+#[test]
+fn the_gates_verdict_keeps_its_parts_on_its_row_and_a_question_the_gate_answered_is_not_the_operators() {
+    let mut f = Feed::new();
+    f.say("ship it").lane("t1", "claude", "");
+    f.ev("task.queued", Some("t2"), Actor::Doer("claude".into()), json!({ "spec": { "goal": "allow", "doer": "human", "parent": "t1", "place": "none", "input": { "ask": { "question": "shell: git push" } } } }));
+    f.ev("gate.verdict", Some("t1"), Actor::Core, json!({ "verb": "shell", "target": "git push", "verdict": "block", "why": "push-is-yours: pushing is yours" }));
+    f.ev("task.settled", Some("t2"), Actor::Rule("gate".into()), json!({ "ok": true, "answer": "no", "via": "chain" }));
+    let rows = f.rows();
+    let verdict = rows.iter().find(|r| r.cells[0].text.starts_with("block shell")).expect("the verdict's row");
+    assert_eq!((verdict.parent.as_deref(), verdict.cells[0].tone), (Some("t1"), Tone::Bad));
+    assert_eq!(verdict.data, Some(json!({ "verdict": "block", "verb": "shell", "target": "git push", "why": "push-is-yours: pushing is yours" })));
+    assert_eq!(by_key(&rows, "t2").data, None, "the Gate answered, not the operator");
 }
 
 #[test]

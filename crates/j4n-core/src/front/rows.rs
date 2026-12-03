@@ -979,6 +979,11 @@ impl Rows {
             _ => ("notice", line.tone),
         };
         let at = self.note(ev, icon, line.text, tone);
+        // the Gate's verdict keeps its parts, so a screen can say a block and its reason on the turn and not only fold it
+        if ev.kind == "gate.verdict" {
+            let d = &ev.data;
+            self.rows[at].data = Some(serde_json::json!({ "verdict": s(d, "verdict"), "verb": s(d, "verb"), "target": s(d, "target"), "why": s(d, "why") }));
+        }
         if ev.kind == "chat.note" && s(&ev.data, "read") == "reading" {
             self.reading = Some(at);
         }
@@ -1097,6 +1102,10 @@ impl Rows {
             let r = &mut self.rows[at];
             r.cells[0].icon = icon.into();
             r.cells[1] = cell(clip(answer, LINE_MAX), Tone::Dim);
+            // the operator's own answer is said on the turn; a rule's or a model's folds with the steps
+            if s(d, "via") == "human" {
+                r.data = Some(serde_json::json!({ "via": "human" }));
+            }
             return self.answered(ev, &id, at);
         }
         if self.lanes.contains_key(&id) {
