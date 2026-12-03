@@ -222,7 +222,8 @@ fn kind_colour(t: &Tokens, kind: &str) -> Hsla {
 }
 
 /// The line of an event with no words: its data as one line of JSON. The Gate's verdict says what it came to first,
-/// `block shell · push-is-yours: pushing is yours · git push`, so a long line of the doer's is cut, not the verdict.
+/// `block shell · push-is-yours: pushing is yours · git push`, so a long line of the doer's is cut, not the verdict; a hold
+/// says its reason.
 fn data_line(kind: &str, data: Option<&serde_json::Value>) -> String {
     let Some(d) = data else { return String::new() };
     let word = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or_default();
@@ -232,6 +233,11 @@ fn data_line(kind: &str, data: Option<&serde_json::Value>) -> String {
             .filter(|p| !p.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
+    }
+    // the hold at a stop says why it held, not its data
+    if kind == "run.held" && !word("reason").is_empty() {
+        let at = if word("at").is_empty() { "stop" } else { word("at") };
+        return crate::model::flat(&format!("held at its {at}: {}", word("reason")));
     }
     d.to_string()
 }
@@ -404,6 +410,8 @@ mod tests {
         assert!(line.starts_with("block shell · push-is-yours: pushing is yours · python -m unittest"), "{line}");
         assert_eq!(super::data_line("run.metrics", Some(&json!({ "usd": 1 }))), r#"{"usd":1}"#);
         assert_eq!(super::data_line("gate.verdict", None), "");
+        let held = json!({ "at": "stop", "holds": 1, "reason": "You said the tests pass,\nand no test run shows exit 0." });
+        assert_eq!(super::data_line("run.held", Some(&held)), "held at its stop: You said the tests pass, ⏎ and no test run shows exit 0.");
     }
 
     use crate::model::Store;

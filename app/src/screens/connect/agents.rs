@@ -4,7 +4,7 @@
 //! deciders as one line with *+ add* `a`.
 
 use crate::private::{self, Private};
-use crate::model::Store;
+use crate::model::{RunState, Store};
 use crate::model::chat::Item;
 use crate::model::connect::{AccountRow, Agent, Health, KINDS, SignIn, Standing};
 use super::PAGE_W;
@@ -59,7 +59,7 @@ impl ConnectView {
         });
     }
 
-    fn card(&self, open: Option<&str>, items: &[Item], a: &Agent, theme: &Theme, cx: &mut Context<ConnectView>) -> Div {
+    fn card(&self, open: Option<&str>, items: &[Item], a: &Agent, served: usize, theme: &Theme, cx: &mut Context<ConnectView>) -> Div {
         let t = &theme.t;
         let mut card = div()
             .flex()
@@ -70,7 +70,7 @@ impl ConnectView {
             .border_1()
             .border_color(t.border_subtle)
             .rounded(px(r::CARD))
-            .child(head(theme, a));
+            .child(head(theme, a, served));
         if a.health == Health::Missing {
             return card.opacity(0.7);
         }
@@ -162,7 +162,7 @@ impl ConnectView {
 }
 
 /// The card's first line: the agent's dot and name, version and where it was found, and on the right its health.
-fn head(theme: &Theme, a: &Agent) -> Div {
+fn head(theme: &Theme, a: &Agent, served: usize) -> Div {
     let t = &theme.t;
     let found = [a.version.as_str(), a.found.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
     div()
@@ -176,18 +176,34 @@ fn head(theme: &Theme, a: &Agent) -> Div {
         .when(!a.stop_point && a.health != Health::Missing, |d| {
             d.child(div().flex_none().text_size(px(ty::ROW)).text_color(t.warn).child("no stop point · checked at the end"))
         })
-        .child(health(theme, a))
+        .child(health(theme, a, served))
 }
 
-fn health(theme: &Theme, a: &Agent) -> AnyElement {
+/// The health's words. Connect's own test of a program is one proof that it works; a task it finished in this run is another,
+/// so a doer Connect has not tested that served tasks reads `works · served n tasks`, not `not tested`.
+fn health_words(a: &Agent, served: usize, now: u64) -> String {
+    match a.health {
+        Health::Ready if a.at_ms > 0 => format!("works · tested {}", age(now.saturating_sub(a.at_ms))),
+        Health::Ready => "works".to_string(),
+        Health::NeedsSignIn => "needs a sign-in".to_string(),
+        Health::Missing => "not found".to_string(),
+        Health::Failing if a.why.is_empty() => "fails".to_string(),
+        Health::Failing => format!("fails · {}", a.why),
+        Health::Unknown if served > 0 => format!("works · served {served} task{}", if served == 1 { "" } else { "s" }),
+        Health::Unknown => "not tested".to_string(),
+    }
+}
+
+fn health(theme: &Theme, a: &Agent, served: usize) -> AnyElement {
     let t = &theme.t;
-    let (dot, words, colour) = match a.health {
-        Health::Ready if a.at_ms > 0 => (Dot::Works, format!("works · tested {}", age(crate::now_ms().saturating_sub(a.at_ms))), t.ok),
-        Health::Ready => (Dot::Works, "works".to_string(), t.ok),
-        Health::NeedsSignIn => (Dot::NeedsYou, "needs a sign-in".to_string(), t.warn),
-        Health::Missing => (Dot::Off, "not found".to_string(), t.text_faint),
-        Health::Failing => (Dot::Failed, if a.why.is_empty() { "fails".to_string() } else { format!("fails · {}", a.why) }, t.error),
-        Health::Unknown => (Dot::Off, "not tested".to_string(), t.text_faint),
+    let words = health_words(a, served, crate::now_ms());
+    let (dot, colour) = match a.health {
+        Health::Ready => (Dot::Works, t.ok),
+        Health::NeedsSignIn => (Dot::NeedsYou, t.warn),
+        Health::Missing => (Dot::Off, t.text_faint),
+        Health::Failing => (Dot::Failed, t.error),
+        Health::Unknown if served > 0 => (Dot::Works, t.ok),
+        Health::Unknown => (Dot::Off, t.text_faint),
     };
     div()
         .flex()
@@ -255,7 +271,9 @@ impl Render for ConnectView {
             .filter_map(|turn| turn.split.as_ref())
             .flat_map(|split| split.items.iter().filter(|i| !i.why.is_empty()).cloned())
             .collect();
-        let cards: Vec<Div> = connect.agents.iter().map(|a| self.card(connect.open.as_deref(), &items, a, &theme, cx)).collect();
+        // what each doer finished in this run: one that served a task is not shown as untested
+        let served: Vec<usize> = connect.agents.iter().map(|a| s.tasks.list.iter().filter(|t| t.by.agent == a.name && t.state == RunState::Done).count()).collect();
+        let cards: Vec<Div> = connect.agents.iter().zip(served).map(|(a, n)| self.card(connect.open.as_deref(), &items, a, n, &theme, cx)).collect();
         let deciders = connect.deciders;
         let foot = div()
             .flex()
@@ -289,5 +307,22 @@ impl Render for ConnectView {
             .size_full()
             .overflow_y_scroll()
             .child(div().flex().flex_col().gap(px(sp::S10)).p(px(sp::S12)).max_w(px(PAGE_W)).children(cards).child(foot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::health_words;
+    use crate::model::connect::{Agent, Health};
+
+    /// A doer Connect has not tested reads as working once it served a task of this run; untested and idle, it says so.
+    #[test]
+    fn a_doer_that_served_a_task_reads_as_working() {
+        let a = Agent { name: "claude".into(), health: Health::Unknown, ..Agent::default() };
+        assert_eq!(health_words(&a, 5, 0), "works · served 5 tasks");
+        assert_eq!(health_words(&a, 1, 0), "works · served 1 task");
+        assert_eq!(health_words(&a, 0, 0), "not tested");
+        let tested = Agent { health: Health::Ready, at_ms: 1_000, ..a };
+        assert_eq!(health_words(&tested, 5, 61_000), "works · tested 1m", "Connect's own test is said first");
     }
 }

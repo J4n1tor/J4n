@@ -5,7 +5,7 @@
 use super::list::ROW_LINE;
 use super::{Next, Open, OpenAside, Prev, SwitchMode, show_chat};
 use crate::model::{Note, Place, Store, Surface};
-use crate::parts::{MONO_FONT, Press, TextField, caps, kc, place, sp, ty, with_key};
+use crate::parts::{MONO_FONT, Press, TextField, caps, kc, one_line, place, sp, ty, with_key};
 use crate::source::{self, Outbox};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::{
@@ -373,10 +373,10 @@ impl PaletteView {
             .when(on, |d| d.bg(t.selection))
             .press_on(t, on)
             .on_click(cx.listener(move |this, _, window, cx| this.run(act.clone(), window, cx)))
-            .child(div().min_w(px(0.0)).truncate().text_color(if item.quiet { t.text_muted } else { t.text }).child(SharedString::from(item.label.clone())))
+            // the label takes the room left and is cut with `…`; what names the row (place, command) stays whole
+            .child(one_line(item.label.clone(), (ty::BODY * ROW_LINE).round()).flex_1().text_color(if item.quiet { t.text_muted } else { t.text }))
             .when_some(item.place.as_ref(), |d, p| d.child(place(t, p)))
             .when(!item.mono.is_empty(), |d| d.child(div().flex_none().font_family(MONO_FONT).text_size(px(ty::ROW)).text_color(t.text_faint).child(SharedString::from(item.mono.clone()))))
-            .child(div().flex_1())
             .when(!item.keys.is_empty(), |d| d.child(kc(t, item.keys.clone())))
             .when(on && item.keys.is_empty(), |d| d.child(kc(t, "↵")))
     }

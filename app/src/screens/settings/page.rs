@@ -67,7 +67,7 @@ impl SettingsPage {
                 this.pinned = None;
                 this.act_on_found(&text, window, cx);
             }),
-            cx.subscribe(&editor, |this: &mut SettingsPage, _, Submit(text): &Submit, cx| this.typed(text, cx)),
+            cx.subscribe_in(&editor, window, |this: &mut SettingsPage, _, Submit(text): &Submit, window, cx| this.typed(text, window, cx)),
             cx.on_blur(&editor_focus, window, |this: &mut SettingsPage, _, cx| this.end_edit(cx)),
         ];
         SettingsPage {
@@ -161,13 +161,15 @@ impl SettingsPage {
         });
     }
 
-    /// Enter in a row's field: the value sent, or the field kept with the reason it was refused.
-    fn typed(&mut self, text: &str, cx: &mut Context<SettingsPage>) {
+    /// Enter in a row's field: the value sent, or the field kept with the reason it was refused. Sent, the field leaves the
+    /// page, so the keys go back to the page first (`/` finds again): a handle no longer drawn would leave every key dead.
+    fn typed(&mut self, text: &str, window: &mut Window, cx: &mut Context<SettingsPage>) {
         let key = self.store.read(cx).settings.view.edit.clone();
         let Some(row) = self.store.read(cx).settings.rows.iter().find(|r| r.key == key).cloned() else { return };
         match row.parse(text) {
             Ok(value) => {
                 set(&self.store, &key, value, cx);
+                window.focus(&self.focus);
                 self.end_edit(cx);
             }
             Err(why) => {

@@ -4,7 +4,7 @@
 use super::{Forward, Next, Open, Prev, show_chat};
 use crate::model::tasks::{PlanRow, Task, TaskGroup, TasksModel};
 use crate::model::{Note, RunState, Store, Surface};
-use crate::parts::{Dot, Press, age, caps, mark, model_label, place, sp, status_dot, tick_for, ty, usd, with_key};
+use crate::parts::{Dot, Press, age, caps, mark, model_label, one_line, place, sp, status_dot, tick_for, ty, usd, with_key};
 use crate::shell::keys::BackToInput;
 use crate::source::{self, Outbox};
 use crate::theme::{Theme, ThemeExt};
@@ -160,6 +160,7 @@ impl TasksView {
     /// core offers a button with its key.
     fn plan_row(&self, theme: &Theme, p: &PlanRow, n: usize, cx: &mut Context<TasksView>) -> Div {
         let t = &theme.t;
+        let needs: Vec<String> = self.store.read(cx).packs.packs.iter().flat_map(|pk| pk.needs.iter().cloned()).collect();
         let mut row = div()
             .flex()
             .items_center()
@@ -169,7 +170,7 @@ impl TasksView {
             .when(p.parent.is_some(), |r| r.pl(px(sp::S12 * 2.0)))
             .text_size(px(ty::ROW))
             .child(caps(t, &p.head))
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(t.text_muted).child(SharedString::from(p.words.join(" · "))));
+            .child(one_line(p.words_with(&needs), (ty::ROW * ROW_LINE).round()).flex_1().text_color(t.text_muted));
         for (i, a) in p.actions.iter().enumerate() {
             let (intent, label) = (a.intent.clone(), a.label.clone());
             let key = if a.key == "enter" { "↵".to_string() } else { a.key.clone() };

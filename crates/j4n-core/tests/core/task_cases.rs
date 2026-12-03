@@ -267,16 +267,17 @@ fn the_answer_is_the_report_that_settled_last() {
             vec![say("same words"), end("same words")],
             vec![Beat::Delta("streamed words".into()), end("given words")],
             vec![say("the report"), Beat::Shell("true".into(), String::new(), 0), nothing()],
+            vec![Beat::Delta("arDown` puts the folder back.".into()), end("- `tearDown` puts the folder back.")],
         ],
     );
     let rig = Rig::new(vec![doer]);
-    let answers: Vec<Option<String>> = (0..6)
+    let answers: Vec<Option<String>> = (0..7)
         .map(|_| {
             let id = rig.spawn("go", "script");
             rig.finished(&id).answer
         })
         .collect();
-    let want = ["Done: saved s.py.", "the report", "the final report", "same words", "given words", ""];
+    let want = ["Done: saved s.py.", "the report", "the final report", "same words", "given words", "", "- `tearDown` puts the folder back."];
     for (n, (got, want)) in answers.iter().zip(want).enumerate() {
         assert_eq!(got.as_deref().unwrap_or(""), want, "script {n}");
     }
@@ -292,6 +293,7 @@ fn the_answer_is_the_report_that_settled_last() {
     assert_eq!(said("Done: saved s.py."), 1);
     assert_eq!(said("the final report"), 1);
     assert_eq!(said("streamed words"), 1, "the streamed words the answer replaced are kept as they were said");
+    assert_eq!(said("arDown` puts the folder back."), 0, "a stream picked up mid-way is the answer's tail: not said again cut mid-word");
 }
 
 #[test]

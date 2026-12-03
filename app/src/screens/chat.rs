@@ -325,7 +325,7 @@ fn live_strip(chat: &Chat, work: &[Work], cards: &[Card]) -> Option<Live> {
         RunState::Waiting => match cards.iter().find(|c| !last.task.is_empty() && c.task == last.task) {
             Some(c) => {
                 waits_on = Some(c.letter);
-                [c.verb.as_str(), c.target.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+                crate::model::flat(&[c.verb.as_str(), c.target.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
             }
             None => "waits on you".into(),
         },

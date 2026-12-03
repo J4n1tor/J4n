@@ -2297,15 +2297,15 @@ impl Engine {
             (None, None, true) => (Some(tail.clone()), false),
             (None, None, false) => (None, false),
         };
-        let did_work = live.work;
-        let not_run = live.not_run.take();
+        let (did_work, not_run) = (live.work, live.not_run.take());
         let (window, active) = (live.window, std::mem::take(&mut live.active));
         let (todo_left, list) = open_count(live);
-        let (holds, unproven) = (live.holds, live.unproven.take());
-        let green = live.ran.green().to_vec();
+        let (holds, unproven, green) = (live.holds, live.unproven.take(), live.ran.green().to_vec());
         let base = live.site.base.clone().filter(|_| did_work);
         let (touched, tampered) = (live.touched.take().filter(crate::tamper::Touched::said), live.tampered.take());
-        if !tail.trim().is_empty() && answer.as_deref() != Some(tail.as_str()) {
+        // the streamed words are kept as said only where the answer does not hold them: a stream picked up mid-way (a resumed
+        // session) streams the answer's tail, which said again before the answer reads as a reply cut mid-word
+        if !tail.trim().is_empty() && !answer.as_deref().is_some_and(|a| a.contains(tail.trim())) {
             self.put(id, "run.message", by.clone(), json!({ "role": "assistant", "text": tail, "narration": true }));
         }
         if let (Some(a), false) = (&answer, persisted) {

@@ -5,7 +5,7 @@
 use super::{ChatView, Snap, live_strip};
 use crate::model::chat::{Block, Held, Item, Live, STREAMING_MS, Split, Turn};
 use crate::model::{Mark, MarkKind, RunState, Store};
-use crate::parts::{Dot, MONO_FONT, Press, UI_FONT, age, agent_dot, appear, caps, caret_shown, chip, kc, mark, model_label, place, r, sp, status_dot, ty, usd, with_key};
+use crate::parts::{Dot, MONO_FONT, Press, UI_FONT, age, agent_dot, appear, caps, caret_shown, chip, kc, mark, model_label, one_line, place, r, sp, status_dot, ty, usd, with_key};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use std::collections::HashSet;
 use gpui::prelude::FluentBuilder;
@@ -43,7 +43,7 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     // prose it is the text's last glyph, so it sits on the line of the last word; after a table or code, a bar of its own.
     let streaming = turn.state == RunState::Running && turn.changed_ms > 0 && snap.now.saturating_sub(turn.changed_ms) < STREAMING_MS;
     let tail = streaming.then(|| if caret_shown(&theme, 0, snap.now) { t.running } else { Hsla { a: 0.0, ..t.running } });
-    let last_is_prose = matches!(turn.blocks.last(), Some(Block::Text { .. }));
+    let last_is_prose = matches!(turn.blocks.last(), Some(Block::Text { .. } | Block::Note { .. }));
     for (n, block) in turn.blocks.iter().enumerate() {
         answer = answer.child(block_el(&t, block, tail.filter(|_| n + 1 == turn.blocks.len())));
     }
@@ -228,20 +228,10 @@ fn state_glyph(t: &Tokens, state: RunState) -> (&'static str, gpui::Hsla) {
 /// `tail`: the streaming bar's colour, drawn after the last word of prose (other blocks leave it to the caller).
 fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
     match block {
-        Block::Text { text } => div()
-            .max_w(px(PROSE_MAX))
-            .text_size(px(ty::PROSE))
-            .line_height(relative(ty::PROSE_LINE))
-            .child(prose(t, text, tail))
-            .into_any_element(),
-        Block::Note { text } => div()
-            .max_w(px(PROSE_MAX))
-            .text_size(px(ty::ROW))
-            .line_height(relative(ty::PROSE_LINE))
-            .text_color(t.text_muted)
-            .child(SharedString::from(text.clone()))
-            .into_any_element(),
-        Block::Verdict { no, said, line, why } => verdict(t, *no, said, line, why).into_any_element(),
+        Block::Text { text } => rich(t, text, ty::PROSE, t.text, tail).into_any_element(),
+        // J4n's own words read as the doer's do: code spans and emphasis drawn, their marks dropped
+        Block::Note { text } => rich(t, text, ty::ROW, t.text_muted, tail).into_any_element(),
+        Block::Verdict { no, said, line, why, held } => verdict(t, *no, *held, said, line, why).into_any_element(),
         Block::Table { head, rows } => table(t, head, rows).into_any_element(),
         Block::Code { text } => div()
             .max_w(px(PROSE_MAX))
@@ -259,26 +249,31 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
     }
 }
 
-/// A verdict on the turn, one line: `✗ blocked git push` in `error` (`✓ you allowed …` in `ok`), the line in mono, and the
-/// reason under it, past the glyph.
-fn verdict(t: &Tokens, no: bool, said: &str, line: &str, why: &str) -> Div {
-    let colour = if no { t.error } else { t.ok };
+/// A verdict on the turn, one line: `✗ blocked git push` in `error` (`✓ you allowed …` in `ok`, `! held at its stop` in
+/// `warn`), the line in mono cut with `…`, and the reason under it, past the glyph.
+fn verdict(t: &Tokens, no: bool, held: bool, said: &str, line: &str, why: &str) -> Div {
+    let (glyph, colour) = match (held, no) {
+        (true, _) => ("!", t.warn),
+        (false, true) => ("✗", t.error),
+        (false, false) => ("✓", t.ok),
+    };
+    let line_h = (ty::ROW * ty::PROSE_LINE).round();
     div()
         .max_w(px(PROSE_MAX))
         .flex()
         .flex_col()
         .gap(px(sp::S2))
         .text_size(px(ty::ROW))
-        .line_height(relative(ty::PROSE_LINE))
+        .line_height(px(line_h))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(sp::S8))
                 .whitespace_nowrap()
-                .child(div().flex_none().w(px(GLYPH_W)).font_family(MONO_FONT).text_color(colour).child(if no { "✗" } else { "✓" }))
+                .child(div().flex_none().w(px(GLYPH_W)).font_family(MONO_FONT).text_color(colour).child(glyph))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(colour).child(SharedString::from(said.to_string())))
-                .child(div().min_w(px(0.0)).overflow_hidden().text_ellipsis().font_family(MONO_FONT).text_color(t.text).child(SharedString::from(line.to_string()))),
+                .when(!line.is_empty(), |d| d.child(one_line(line.to_string(), line_h).flex_1().font_family(MONO_FONT).text_color(t.text))),
         )
         .when(!why.is_empty(), |d| d.child(div().pl(px(GLYPH_W + sp::S8)).text_color(t.text_muted).child(SharedString::from(why.to_string()))))
 }
@@ -286,7 +281,7 @@ fn verdict(t: &Tokens, no: bool, said: &str, line: &str, why: &str) -> Div {
 /// The glyph a streaming reply ends with: a bar in the UI face, so it sits after the last word on its line.
 const TAIL: &str = "|";
 
-/// What a run of prose is drawn as.
+/// What a run of prose is drawn as. Code wins over emphasis: the mono face has one weight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Run {
     Plain,
@@ -297,72 +292,158 @@ enum Run {
     Tail,
 }
 
-/// Prose's text and its runs: `inline code` between paired backticks, `**bold**` and `*italic*` outside code (the marks
-/// dropped). An unpaired mark is left as it is, and so is a `*` with a space on its inner side (a list's bullet, `2 * 3`).
-/// `tail` adds the streaming bar as the last glyph.
+/// Prose's text and its runs: `inline code` between paired backticks, `**bold**` and `*italic*` (the marks dropped), also
+/// round a code span (`**`--version`** prints`). A star inside code is code; an unpaired mark is left as it is, and so is a
+/// `*` with a space on its inner side (a list's bullet, `2 * 3`). `tail` adds the streaming bar as the last glyph.
 fn prose_runs(text: &str, tail: bool) -> (String, Vec<(usize, Run)>) {
-    let mut parts: Vec<(&str, Run)> = Vec::new();
-    if text.matches('`').count() % 2 == 1 || !text.contains('`') {
-        emphasis(text, &mut parts);
-    } else {
-        for (n, part) in text.split('`').enumerate() {
-            if n % 2 == 1 {
-                parts.push((part, Run::Code));
-            } else {
-                emphasis(part, &mut parts);
-            }
+    // each byte's run, or none for a mark that is dropped
+    let mut runs: Vec<Option<Run>> = vec![Some(Run::Plain); text.len()];
+    let mut masked = text.as_bytes().to_vec();
+    if text.contains('`') && text.matches('`').count().is_multiple_of(2) {
+        let ticks: Vec<usize> = text.match_indices('`').map(|(i, _)| i).collect();
+        for pair in ticks.chunks(2) {
+            let (open, close) = (pair[0], pair[1]);
+            runs[open] = None;
+            runs[close] = None;
+            runs[open + 1..close].fill(Some(Run::Code));
+            // emphasis is looked for round code, never in it: the code reads as a word with no marks
+            masked[open..=close].fill(b'x');
         }
     }
-    let (mut plain, mut runs) = (String::with_capacity(text.len() + 1), Vec::new());
-    for (part, run) in parts.into_iter().filter(|(p, _)| !p.is_empty()) {
-        plain.push_str(part);
-        match runs.last_mut() {
-            Some((len, last)) if *last == run => *len += part.len(),
-            _ => runs.push((part.len(), run)),
+    let masked = String::from_utf8_lossy(&masked).into_owned();
+    for (open, inner, close, run) in emphasis(&masked) {
+        runs[open..inner.start].fill(None);
+        runs[inner.end..close].fill(None);
+        for r in runs[inner].iter_mut().flatten().filter(|r| **r == Run::Plain) {
+            *r = run;
+        }
+    }
+    let (mut plain, mut out): (String, Vec<(usize, Run)>) = (String::with_capacity(text.len() + 1), Vec::new());
+    for (at, ch) in text.char_indices() {
+        let Some(run) = runs[at] else { continue };
+        plain.push(ch);
+        match out.last_mut() {
+            Some((len, last)) if *last == run => *len += ch.len_utf8(),
+            _ => out.push((ch.len_utf8(), run)),
         }
     }
     if tail {
         plain.push_str(TAIL);
-        runs.push((TAIL.len(), Run::Tail));
+        out.push((TAIL.len(), Run::Tail));
     }
-    (plain, runs)
+    (plain, out)
 }
 
-/// `text` split at its `**bold**` and `*italic*` spans, onto `out`.
-fn emphasis<'a>(mut text: &'a str, out: &mut Vec<(&'a str, Run)>) {
+/// The `**bold**` and `*italic*` spans of `text`: where the opening mark starts, the words inside, where the closing mark
+/// ends, and which.
+fn emphasis(text: &str) -> Vec<(usize, std::ops::Range<usize>, usize, Run)> {
     // a span's words touch its marks on the inside: `**a b**`, never `** a**`
-    let span = |rest: &'a str, mark: &str| -> Option<(&'a str, usize)> {
+    let span = |rest: &str, mark: &str| -> Option<usize> {
         let inner = rest.strip_prefix(mark)?;
         let end = inner.find(mark)?;
         let words = &inner[..end];
         let touches = !words.is_empty() && !words.starts_with(char::is_whitespace) && !words.ends_with(char::is_whitespace);
         // `*a**` is no italic: its closing mark is part of a bold one
         let single_ok = mark.len() == 2 || !inner[end..].starts_with("**");
-        (touches && single_ok).then_some((words, mark.len() * 2 + end))
+        (touches && single_ok).then_some(end)
     };
-    while let Some(at) = text.find('*') {
-        let rest = &text[at..];
-        let found = span(rest, "**").map(|(w, n)| (w, n, Run::Bold)).or_else(|| if rest.starts_with("**") { None } else { span(rest, "*").map(|(w, n)| (w, n, Run::Italic)) });
-        match found {
-            Some((words, taken, run)) => {
-                out.push((&text[..at], Run::Plain));
-                out.push((words, run));
-                text = &text[at + taken..];
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(found) = text[at..].find('*') {
+        let start = at + found;
+        let rest = &text[start..];
+        let hit = span(rest, "**").map(|n| (2, n, Run::Bold)).or_else(|| if rest.starts_with("**") { None } else { span(rest, "*").map(|n| (1, n, Run::Italic)) });
+        match hit {
+            Some((mark, n, run)) => {
+                out.push((start, start + mark..start + mark + n, start + 2 * mark + n, run));
+                at = start + 2 * mark + n;
             }
-            None => {
-                // the mark stays as text: a run of stars is passed over whole
-                let stars = rest.len() - rest.trim_start_matches('*').len();
-                out.push((&text[..at + stars], Run::Plain));
-                text = &text[at + stars..];
-            }
+            // the mark stays as text: a run of stars is passed over whole
+            None => at = start + (rest.len() - rest.trim_start_matches('*').len()),
         }
     }
-    out.push((text, Run::Plain));
+    out
 }
 
-/// Prose with `inline code` in the mono family on `sunken`, bold in the semibold face, italic in the italic style (upright
-/// where the face has none), and the streaming bar in `tail`'s colour when given.
-fn prose(t: &Tokens, text: &str, tail: Option<Hsla>) -> StyledText {
+/// A piece of a reply: a paragraph, or an item of a list with its mark (`•`, `2.`) and how deep it sits.
+#[derive(Debug, PartialEq)]
+enum Piece {
+    Para { text: String, after_blank: bool },
+    Item { mark: String, depth: usize, text: String, after_blank: bool },
+}
+
+/// A reply's lines as paragraphs and list items: `- `, `* `, `+ ` and `1. ` at a line's start (after any indent) begin an
+/// item, a blank line ends a paragraph, and a line under an item that begins none goes on with it.
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut blank = false;
+    let mut open = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            (blank, open) = (true, false);
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let body = line.trim_start();
+        let numbered = body.find(|c: char| !c.is_ascii_digit()).filter(|&n| n > 0 && n <= 3).filter(|&n| body[n..].starts_with(". ") || body[n..].starts_with(") "));
+        let item = match numbered {
+            Some(n) => Some((format!("{}.", &body[..n]), body[n + 2..].trim_start())),
+            None => ["- ", "* ", "+ "].iter().find_map(|m| body.strip_prefix(m)).map(|rest| ("•".to_string(), rest.trim_start())),
+        };
+        match (item, out.last_mut()) {
+            (Some((mark, words)), _) => out.push(Piece::Item { mark, depth: indent / 2, text: words.to_string(), after_blank: blank }),
+            (None, Some(Piece::Item { text, .. })) if open => {
+                text.push(' ');
+                text.push_str(body);
+            }
+            (None, Some(Piece::Para { text, .. })) if open => {
+                text.push('\n');
+                text.push_str(line);
+            }
+            (None, _) => out.push(Piece::Para { text: line.to_string(), after_blank: blank }),
+        }
+        (blank, open) = (false, true);
+    }
+    out
+}
+
+/// A list item's mark column: room for `10.`.
+const MARK_W: f32 = 18.0;
+/// The indent of a list inside a list.
+const NEST_W: f32 = 16.0;
+
+/// Words of a reply or a note at `size` in `colour`: paragraphs and list items, each with its code spans and emphasis. The
+/// streaming bar, when given, ends the last piece.
+fn rich(t: &Tokens, text: &str, size: f32, colour: Hsla, tail: Option<Hsla>) -> Div {
+    let all = pieces(text);
+    let last = all.len().saturating_sub(1);
+    let mut col = div().max_w(px(PROSE_MAX)).flex().flex_col().text_size(px(size)).line_height(relative(ty::PROSE_LINE));
+    let mut was_item = false;
+    for (n, piece) in all.iter().enumerate() {
+        let tail = tail.filter(|_| n == last);
+        let (el, after_blank, item) = match piece {
+            Piece::Para { text, after_blank } => (div().child(prose(t, text, colour, tail)), *after_blank, false),
+            Piece::Item { mark, depth, text, after_blank } => (
+                div()
+                    .flex()
+                    .gap(px(sp::S6))
+                    .pl(px(*depth as f32 * NEST_W))
+                    .child(div().flex_none().min_w(px(MARK_W)).text_color(t.text_muted).child(SharedString::from(mark.clone())))
+                    .child(div().flex_1().min_w(px(0.0)).child(prose(t, text, colour, tail))),
+                *after_blank,
+                true,
+            ),
+        };
+        // items of one list sit close; a paragraph, or a list after one, keeps its room
+        let gap = if n == 0 { 0.0 } else if item && was_item && !after_blank { sp::S2 } else { sp::S8 };
+        col = col.child(el.mt(px(gap)));
+        was_item = item;
+    }
+    col
+}
+
+/// Prose in `colour` with `inline code` in the mono family on `sunken`, bold in the semibold face, italic in the italic style
+/// (upright where the face has none), and the streaming bar in `tail`'s colour when given.
+fn prose(t: &Tokens, text: &str, colour: Hsla, tail: Option<Hsla>) -> StyledText {
     let (plain, runs) = prose_runs(text, tail.is_some());
     let runs = runs
         .into_iter()
@@ -374,7 +455,7 @@ fn prose(t: &Tokens, text: &str, tail: Option<Hsla>) -> StyledText {
                 Run::Italic => font(UI_FONT).italic(),
                 Run::Plain | Run::Tail => font(UI_FONT),
             },
-            color: if kind == Run::Tail { tail.unwrap_or(t.running) } else { t.text },
+            color: if kind == Run::Tail { tail.unwrap_or(t.running) } else { colour },
             background_color: (kind == Run::Code).then_some(t.sunken),
             underline: None,
             strikethrough: None,
@@ -484,7 +565,7 @@ fn live_el(theme: &Theme, turn: &str, live: &Live, now: u64, store: &gpui::Entit
         .text_color(colour)
         .whitespace_nowrap()
         .child(glyph_el)
-        .child(div().min_w(px(0.0)).overflow_hidden().text_ellipsis().child(SharedString::from(live.text.clone())));
+        .child(one_line(live.text.clone(), (ty::BODY * ty::PROSE_LINE).round()).flex_1());
     if let Some(letter) = live.waits_on {
         let store = store.clone();
         strip = strip
@@ -499,7 +580,7 @@ fn live_el(theme: &Theme, turn: &str, live: &Live, now: u64, store: &gpui::Entit
             });
     }
     if live.since_ms > 0 {
-        strip = strip.child(div().flex_1()).child(div().flex_none().child(SharedString::from(age(now.saturating_sub(live.since_ms)))));
+        strip = strip.child(div().flex_none().child(SharedString::from(age(now.saturating_sub(live.since_ms)))));
     }
     strip.into_any_element()
 }
@@ -551,7 +632,7 @@ fn held_el(t: &Tokens, held: &Held, now: u64, view: &WeakEntity<ChatView>) -> Di
 
 #[cfg(test)]
 mod tests {
-    use super::{Run, TAIL, prose_runs};
+    use super::{Piece, Run, TAIL, pieces, prose_runs};
 
     /// A streaming reply's bar is the prose's last glyph, so it is drawn after the last word on that word's line.
     #[test]
@@ -584,5 +665,41 @@ mod tests {
         assert_eq!(kinds("an *old* name and `a*b*c`"), [p("an ", Run::Plain), p("old", Run::Italic), p(" name and ", Run::Plain), p("a*b*c", Run::Code)]);
         assert_eq!(kinds("* a bullet, 2 * 3 * 4, and **open"), [p("* a bullet, 2 * 3 * 4, and **open", Run::Plain)]);
         assert_eq!(kinds("**two** and **three**"), [p("two", Run::Bold), p(" and ", Run::Plain), p("three", Run::Bold)]);
+    }
+
+    /// Bold round a code span is drawn, its stars dropped: the code stays code, the words beside it bold.
+    #[test]
+    fn bold_reads_across_a_code_span() {
+        let kinds = |text: &str| {
+            let (plain, runs) = prose_runs(text, false);
+            let mut at = 0;
+            runs.iter().map(|(len, run)| {
+                at += len;
+                (plain[at - len..at].to_string(), *run)
+            }).collect::<Vec<_>>()
+        };
+        let p = |s: &str, r: Run| (s.to_string(), r);
+        assert_eq!(kinds("**`--version`** prints it"), [p("--version", Run::Code), p(" prints it", Run::Plain)]);
+        assert_eq!(kinds("**Bare `add` with no text.**"), [p("Bare ", Run::Bold), p("add", Run::Code), p(" with no text.", Run::Bold)]);
+        assert_eq!(kinds("(`:undo e1` takes it back)"), [p("(", Run::Plain), p(":undo e1", Run::Code), p(" takes it back)", Run::Plain)]);
+    }
+
+    /// A reply's list items are pieces of their own with a mark, not paragraphs that keep their `- `; a blank line ends a
+    /// paragraph, and an indented line goes on with its item.
+    #[test]
+    fn list_items_are_drawn_as_items() {
+        let item = |mark: &str, depth: usize, text: &str, after_blank: bool| Piece::Item { mark: mark.into(), depth, text: text.into(), after_blank };
+        assert_eq!(
+            pieces("I added it.\n\n- **Change:** a flag\n- **Tests:** pass\n  both of them\n\n1. first\n10) tenth\n  - inner\nafter"),
+            [
+                Piece::Para { text: "I added it.".into(), after_blank: false },
+                item("•", 0, "**Change:** a flag", true),
+                item("•", 0, "**Tests:** pass both of them", false),
+                item("1.", 0, "first", true),
+                item("10.", 0, "tenth", false),
+                item("•", 1, "inner after", false),
+            ]
+        );
+        assert_eq!(pieces("one\ntwo\n\n2 * 3 is six"), [Piece::Para { text: "one\ntwo".into(), after_blank: false }, Piece::Para { text: "2 * 3 is six".into(), after_blank: true }]);
     }
 }

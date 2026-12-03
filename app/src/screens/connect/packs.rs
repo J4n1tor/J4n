@@ -229,7 +229,11 @@ impl Render for PacksView {
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.focus)))
             .size_full()
+            // a flex column, as the Settings body is: the page's column is then stretched to a width of its own before its
+            // words are measured, so a description that wraps grows its row and the count line stays above the next rule
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
-            .child(div().flex().flex_col().max_w(px(PAGE_W)).pb(px(sp::S12)).child(head).children(rows).child(div().border_t_1().border_color(t.border_subtle)))
+            .child(div().flex().flex_col().flex_none().max_w(px(PAGE_W)).pb(px(sp::S12)).child(head).children(rows).child(div().border_t_1().border_color(t.border_subtle)))
     }
 }

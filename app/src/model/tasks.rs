@@ -196,6 +196,17 @@ pub struct PlanAct {
 }
 
 impl PlanRow {
+    /// The row's words as drawn. The one switch's `1 unmet` names what is unmet, from the packs' needs, so the row says what
+    /// to do without the needs card: `needs: lanes needs the quick look and Main · look crew envoys`.
+    pub fn words_with(&self, needs: &[String]) -> String {
+        let words = self.words.join(" · ");
+        if self.head != "switch" || needs.is_empty() {
+            return words;
+        }
+        let count = |w: &str| w.strip_suffix(" unmet").is_some_and(|n| n.parse::<usize>().is_ok());
+        words.split(" · ").map(|w| if count(w) { format!("unmet: {}", needs.join("; ")) } else { w.to_string() }).collect::<Vec<_>>().join(" · ")
+    }
+
     /// A row of the topic is a task when it carries `data` or a key with no kind before a colon.
     pub fn of(row: &j4n_proto::Row) -> Option<PlanRow> {
         if row.data.is_some() || !row.key.contains(':') {
@@ -296,6 +307,10 @@ mod tests {
         assert_eq!(s.tasks.list.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t1"]);
         let p = &s.tasks.plan[0];
         assert_eq!((p.head.as_str(), p.words.clone()), ("switch", vec!["orchestrate".to_string(), "2 unmet · look crew envoys".to_string()]));
+        // the count names what is unmet, from the packs' needs; with none known it stays the count
+        let needs = ["lanes needs the quick look and Main".to_string(), "the key of light is not set".to_string()];
+        assert_eq!(p.words_with(&needs), "orchestrate · unmet: lanes needs the quick look and Main; the key of light is not set · look crew envoys");
+        assert_eq!(p.words_with(&[]), "orchestrate · 2 unmet · look crew envoys");
         assert_eq!(p.actions.iter().map(|a| (a.key.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("enter", "turn orchestrate off"), ("u", "undo")]);
         let sent = crate::screens::tasks::client_of(&p.actions[0].intent);
         assert!(matches!(sent, Some(j4n_wire::Client::Set { ref name, ref value, .. }) if name == "lanes" && value == "single"), "{sent:?}");

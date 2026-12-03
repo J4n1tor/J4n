@@ -176,7 +176,7 @@ pub fn notice_for(fresh: &[Card], connected: bool, waiting_drawn: bool, prev: Op
         return None;
     }
     let before = prev.filter(|n| n.live(now)).map(|n| n.new).unwrap_or(0);
-    let words = [newest.verb.as_str(), newest.target.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let words = super::flat(&[newest.verb.as_str(), newest.target.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
     let risk = if newest.kind == CardKind::Question { "" } else { newest.risk.word() };
     Some(Notice { ask: newest.ask.clone(), letter: newest.letter, words, risk, new: before + fresh.len(), at_ms: now })
 }
@@ -336,6 +336,16 @@ mod tests {
 
     fn card(ask: &str, letter: char) -> Card {
         Card { ask: ask.into(), letter, verb: "Run".into(), target: "make test".into(), ..Card::default() }
+    }
+
+    /// The notice is one line: a shell line with a message of two paragraphs keeps its breaks as `⏎`, so the notice keeps
+    /// its height and its width, and does not run over the chat's rows.
+    #[test]
+    fn the_notice_is_one_line() {
+        let mut c = card("t8", 'A');
+        c.target = "git commit -m \"Add a flag\n\nPrints it.\"".into();
+        let n = notice_for(&[c], true, false, None, 1).expect("a notice");
+        assert_eq!(n.words, "Run git commit -m \"Add a flag ⏎ Prints it.\"");
     }
 
     #[test]

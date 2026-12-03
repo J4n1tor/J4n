@@ -5,14 +5,16 @@ use crate::model::ModelLabel;
 use crate::theme::Tokens;
 use gpui::{App, Div, FontWeight, ParentElement, SharedString, Styled, TextRun, div, font, px};
 
-/// Words that fill the room they are given on one line and end in `…` when cut. The caller gives the room (`flex_1` in a row,
+/// Words that fill the room they are given on one line and end in `…` when cut; line breaks are drawn as ` ⏎ `. The caller gives the room (`flex_1` in a row,
 /// a width); the line is `line_h` high and takes the text style it sits in.
 ///
 /// gpui 0.2.2's own ellipsis is not enough here: a text keeps the size of its first measure within a frame unless it wraps,
 /// and a flex row measures it first at another width than the one it ends with, so a `truncate()` line shows cut with no `…`,
 /// and a wrapping one clamped to a line can lose its `…` to the wrap. [`Clipped`] cuts the words to its own painted width.
 pub fn one_line(words: impl Into<SharedString>, line_h: f32) -> Div {
-    div().min_w(px(0.0)).h(px(line_h)).line_height(px(line_h)).child(Clipped { text: words.into() })
+    let words: SharedString = words.into();
+    let text = if words.contains('\n') { crate::model::flat(&words).into() } else { words };
+    div().min_w(px(0.0)).h(px(line_h)).line_height(px(line_h)).child(Clipped { text })
 }
 
 /// A line of text with no size of its own (it fills its parent), cut with `…` to the width it is painted at.

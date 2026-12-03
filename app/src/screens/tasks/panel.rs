@@ -80,7 +80,7 @@ impl Render for TasksPanel {
             .text_size(px(ty::ROW))
             .text_color(t.text_muted)
             .press_with(&t, |d| d.text_color(t.text))
-            .child("all tasks ▸")
+            .child(SharedString::from(all_words(done)))
             .on_click(move |_, _, cx| {
                 store.update(cx, |s, cx| {
                     s.ui.surface = Surface::Tasks;
@@ -89,7 +89,7 @@ impl Render for TasksPanel {
             });
         let root = div().id("tasks-panel").key_context("TasksPanel").track_focus(&self.focus).size_full().flex().flex_col().overflow_y_scroll();
         if running.is_empty() && waiting.is_empty() {
-            return root.child(empty_state(&t, "No task runs.", None)).when(done > 0, |d| d.child(all));
+            return root.child(empty_state(&t, "Nothing runs now.", None)).when(done > 0, |d| d.child(all));
         }
         let group = |name: &str, tasks: &[&Task]| {
             div()
@@ -101,5 +101,21 @@ impl Render for TasksPanel {
         root.when(!running.is_empty(), |d| d.child(group("Running", &running)))
             .when(!waiting.is_empty(), |d| d.child(group("Waiting on you", &waiting)))
             .child(all)
+    }
+}
+
+/// The way to the Tasks page, with what it holds that the dock does not show: `all tasks · 7 done ▸`.
+fn all_words(done: usize) -> String {
+    if done == 0 { "all tasks ▸".into() } else { format!("all tasks · {done} done ▸") }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The dock lists what runs; the done ones are counted on its way to the Tasks page, so an empty dock does not read as
+    /// no task at all.
+    #[test]
+    fn the_dock_counts_the_done_on_its_way_to_the_tasks_page() {
+        assert_eq!(super::all_words(7), "all tasks · 7 done ▸");
+        assert_eq!(super::all_words(0), "all tasks ▸");
     }
 }

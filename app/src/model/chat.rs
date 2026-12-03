@@ -1,7 +1,7 @@
 //! The chats: the tabs (title, state, place) and each chat's turns, with the OPERATOR plan's items, the done-when line, the
 //! live strip and a hold at the stop.
 
-use super::{Keyed, Mark, ModelLabel, Place, RunState, Store};
+use super::{Keyed, Mark, ModelLabel, Note, Place, RunState, Store, Surface};
 use j4n_proto::{By, Row};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -84,9 +84,16 @@ pub enum Block {
     /// J4n's own words on the turn, read as they come and never folded: a command's answer, a refusal, the read of the line
     /// (`chat.note`, a core row with no icon).
     Note { text: String },
-    /// A no of the Gate, or an approval you answered: what was said, about which line, and why. Said on the turn where it
-    /// happened, never folded into the steps.
-    Verdict { no: bool, said: String, line: String, why: String },
+    /// A no of the Gate, an approval you answered, or a hold at the stop (`held`): what was said, about which line, and why.
+    /// Said on the turn where it happened, never folded into the steps.
+    Verdict {
+        no: bool,
+        said: String,
+        line: String,
+        why: String,
+        #[serde(default)]
+        held: bool,
+    },
     Table { head: Vec<String>, rows: Vec<Vec<String>> },
     Code { text: String },
 }
@@ -228,8 +235,11 @@ const CHECK: &str = "check";
 pub fn from_chat_rows(store: &mut Store, thread: &str) {
     let rows = store.wire.chat.get(thread).map(|k| k.rows.clone()).unwrap_or_default();
     let now = crate::now_ms();
+    // the connection's own thread is where a command run from Ctrl+K and a setting's change are answered
+    let away = store.ui.surface != Surface::Chat && thread == store.shell.thread;
     let chat = store.chats.by_id_mut(thread);
     let mut turns = fold(&rows);
+    let said = if away && !chat.turns.is_empty() { new_note(&chat.turns, &turns) } else { None };
     for turn in &mut turns {
         let words = words_of(turn);
         turn.changed_ms = match chat.turns.iter().find(|t| t.key == turn.key) {
@@ -241,7 +251,21 @@ pub fn from_chat_rows(store: &mut Store, thread: &str) {
     }
     chat.turns = turns;
     chat.state = chat.turns.last().map(|t| t.state).unwrap_or_default();
+    // J4n's answer to what was done off the chat (a command run from Ctrl+K, a setting changed on its page) is said in the
+    // status line too, where the operator is looking
+    if let Some(text) = said {
+        store.shell.note = Some(Note { text, bad: false });
+    }
     join(store);
+}
+
+/// The newest of J4n's notes in `new` that `old` did not have, with its code marks dropped: a line, not prose.
+fn new_note(old: &[Turn], new: &[Turn]) -> Option<String> {
+    let notes = |turns: &[Turn]| -> Vec<(String, String)> {
+        turns.iter().flat_map(|t| t.blocks.iter().filter_map(|b| if let Block::Note { text } = b { Some((t.key.clone(), text.clone())) } else { None })).collect()
+    };
+    let seen = notes(old);
+    notes(new).into_iter().rev().find(|n| !seen.contains(n)).map(|(_, text)| super::flat(&text.replace('`', "")))
 }
 
 fn words_of(turn: &Turn) -> String {
@@ -284,13 +308,19 @@ fn word<'a>(row: &'a Row, key: &str) -> &'a str {
     row.data.as_ref().and_then(|d| d.get(key)).and_then(|v| v.as_str()).unwrap_or("")
 }
 
-/// A row said on the turn as a verdict: the Gate's block (a core note whose data has `verdict: block`), or a question the
-/// operator answered (data `via: human`; its icon is the answer, its text the question). The Gate's allows and the answers
-/// of rules and models fold with the steps.
+/// A row said on the turn as a verdict: the Gate's block (a core note whose data has `verdict: block`), the hold at a stop
+/// (a core note `held at its stop: <reason>`), or a question the operator answered (data `via: human`; its icon is the
+/// answer, its text the question). The Gate's allows and the answers of rules and models fold with the steps. The line is
+/// one line: a commit message's paragraphs are joined with `⏎`.
 fn verdict(row: &Row) -> Option<Block> {
     let first = row.cells.first()?;
     if kind(row) == "note" && word(row, "verdict") == "block" {
-        return Some(Block::Verdict { no: true, said: "blocked".into(), line: word(row, "target").to_string(), why: word(row, "why").to_string() });
+        return Some(Block::Verdict { no: true, said: "blocked".into(), line: super::flat(word(row, "target")), why: word(row, "why").to_string(), held: false });
+    }
+    if first.icon == "notice"
+        && let Some(reason) = first.text.strip_prefix(HELD)
+    {
+        return Some(Block::Verdict { no: false, said: "held at its stop".into(), line: String::new(), why: reason.trim().to_string(), held: true });
     }
     if kind(row) != "step" || word(row, "via") != "human" {
         return None;
@@ -299,18 +329,32 @@ fn verdict(row: &Row) -> Option<Block> {
     let said = match first.icon.as_str() {
         "yes" => "you allowed".to_string(),
         "no" => "you refused".to_string(),
-        _ => format!("you answered {answer}"),
+        _ => return Some(Block::Verdict { no: false, said: format!("you answered {answer}"), line: super::flat(&first.text), why: String::new(), held: false }),
     };
-    Some(Block::Verdict { no: first.icon == "no", said, line: first.text.clone(), why: String::new() })
+    Some(Block::Verdict { no: first.icon == "no", said, line: act_of(&first.text), why: String::new(), held: false })
+}
+
+/// How the core words the hold at a stop (`run.held`) on the turn.
+const HELD: &str = "held at its stop:";
+
+/// The act a yes or no was about, from the question as it was put: `allow Bash: ls?` is `Bash: ls`, so the row reads
+/// `you allowed Bash: ls`, not the question's words again.
+fn act_of(question: &str) -> String {
+    let line = super::flat(question);
+    let line = line.strip_prefix("allow ").or_else(|| line.strip_prefix("Allow ")).unwrap_or(&line);
+    line.strip_suffix('?').unwrap_or(line).trim_end().to_string()
 }
 
 /// Turn rows open a turn; a lane under it names the agent, model and state. The agent's own words (a doer's or a model's row
 /// with no icon) are the prose; tool calls (a row with an icon: `edit`, `think`, `ask` …), J4n's notes and mail fold into the
 /// step count, their lines kept for the `▸ n steps` chip. A row goes to the turn of its parent (turn › lane › step), not to the
 /// turn last opened: a line typed while a task works (a steer, an answer) opens a turn of its own, and the task's later rows
-/// still belong to the turn that started it. A row whose parent is not held goes to the last turn.
+/// still belong to the turn that started it. A row whose parent is not held goes to the last turn. J4n's words said before
+/// the line of the turn they hang from (a setting changed on its page before the chat's first line: the first line takes the
+/// place of the turn those words began) are J4n's turn of their own, just before it.
 fn fold(rows: &[Row]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
+    let mut before: Vec<Vec<Block>> = Vec::new();
     let mut steps: Vec<u32> = Vec::new();
     let mut owner: HashMap<&str, usize> = HashMap::new();
     for row in rows {
@@ -323,6 +367,7 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
                 ..Turn::default()
             });
             steps.push(0);
+            before.push(Vec::new());
             continue;
         }
         let Some(at) = row.parent.as_deref().and_then(|p| owner.get(p).copied()).or(turns.len().checked_sub(1)) else { continue };
@@ -360,7 +405,12 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
                     } else {
                         text.to_string()
                     };
-                    turn.blocks.push(Block::Note { text });
+                    let said_at = num(row, "at_ms");
+                    if said_at > 0 && turn.you.is_some() && said_at < turn.at_ms {
+                        before[at].push(Block::Note { text });
+                    } else {
+                        turn.blocks.push(Block::Note { text });
+                    }
                 } else {
                     steps[at] += 1;
                     if !text.is_empty() {
@@ -372,7 +422,11 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         }
         owner.insert(row.key.as_str(), at);
     }
-    for (turn, n) in turns.iter_mut().zip(steps) {
+    let mut out = Vec::with_capacity(turns.len());
+    for ((mut turn, n), said) in turns.into_iter().zip(steps).zip(before) {
+        if !said.is_empty() {
+            out.push(Turn { key: format!("{}:before", turn.key), by: ModelLabel { agent: "J4n".into(), ..ModelLabel::default() }, state: RunState::Done, blocks: said, ..Turn::default() });
+        }
         // No lane, yet something said: J4n answered the line itself (a command's note).
         if turn.by.agent.is_empty() && (n > 0 || !turn.blocks.is_empty()) {
             turn.by.agent = "J4n".into();
@@ -380,8 +434,9 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         if n > 0 {
             turn.chips.insert(0, format!("▸ {} step{}", n, if n == 1 { "" } else { "s" }));
         }
+        out.push(turn);
     }
-    turns
+    out
 }
 
 #[cfg(test)]
@@ -431,13 +486,85 @@ mod tests {
         assert!(
             matches!(&t.blocks[..], [
                 Block::Verdict { no: false, said: a, line: l1, .. },
-                Block::Verdict { no: true, said: b, line: l2, why },
+                Block::Verdict { no: true, said: b, line: l2, why, .. },
                 Block::Text { .. },
             ] if a == "you allowed" && l1.starts_with("shell: git add") && b == "blocked" && l2 == "git push" && why == "push-is-yours: pushing is yours"),
             "{:?}",
             t.blocks
         );
         assert_eq!(t.chips, vec!["▸ 2 steps".to_string()], "the Gate's allow and the question it answered fold");
+    }
+
+    /// A verdict's line is one line, a commit message's paragraphs joined with `⏎`; your answer names the act, not the
+    /// question's words again; the hold at the stop is said on the turn with its reason, not folded.
+    #[test]
+    fn a_verdict_is_one_line_naming_the_act_and_the_hold_is_said() {
+        let rows = vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "commit and push"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": "done"}})),
+            row(serde_json::json!({"key": "v", "cells": [{"text": "block shell git commit", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note", "verdict": "block", "target": "git commit -m \"Add a flag\n\nPrints it.\" && git push", "why": "push-is-yours"}})),
+            row(serde_json::json!({"key": "q", "cells": [{"text": "allow Bash: python3 -m unittest\n\nand more?", "icon": "yes"}, {"text": "yes"}], "parent": "l", "by": "doer", "data": {"kind": "step", "via": "human"}})),
+            row(serde_json::json!({"key": "r", "cells": [{"text": "run curl -sI https://example.com/?", "icon": "no"}, {"text": "no"}], "parent": "l", "by": "doer", "data": {"kind": "step", "via": "human"}})),
+            row(serde_json::json!({"key": "h", "cells": [{"text": "held at its stop: no test run since your last change shows exit 0", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note"}})),
+        ];
+        let t = &fold(&rows)[0];
+        let lines: Vec<(&str, &str, &str, bool)> = t
+            .blocks
+            .iter()
+            .filter_map(|b| if let Block::Verdict { said, line, why, held, .. } = b { Some((said.as_str(), line.as_str(), why.as_str(), *held)) } else { None })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("blocked", "git commit -m \"Add a flag ⏎ Prints it.\" && git push", "push-is-yours", false),
+                ("you allowed", "Bash: python3 -m unittest ⏎ and more", "", false),
+                ("you refused", "run curl -sI https://example.com/", "", false),
+                ("held at its stop", "", "no test run since your last change shows exit 0", true),
+            ]
+        );
+        assert!(t.chips.is_empty(), "nothing of these folds: {:?}", t.chips);
+    }
+
+    /// J4n's words said before the line of the turn they hang from (settings changed before the chat's first line) are a J4n
+    /// turn of their own before it, not J4n's answer to that line; a note said after the line stays its answer.
+    #[test]
+    fn notes_said_before_a_line_are_not_its_answer() {
+        let rows = vec![
+            row(serde_json::json!({"key": "s11", "cells": [{"text": ":undo"}], "data": {"kind": "turn", "at_ms": 5000}})),
+            row(serde_json::json!({"key": "s12", "cells": [{"text": "lanes is auto (`:undo e1` takes it back)"}], "parent": "s11", "by": "core", "data": {"kind": "note", "at_ms": 1000}})),
+            row(serde_json::json!({"key": "s13", "cells": [{"text": "lanes is wide"}], "parent": "s11", "by": "core", "data": {"kind": "note", "at_ms": 2000}})),
+            row(serde_json::json!({"key": "s26", "cells": [{"text": "took back 1 change(s)"}], "parent": "s11", "by": "core", "data": {"kind": "note", "at_ms": 5100}})),
+        ];
+        let turns = fold(&rows);
+        assert_eq!(turns.len(), 2, "{turns:?}");
+        let (own, line) = (&turns[0], &turns[1]);
+        assert_eq!((own.you.as_deref(), own.by.agent.as_str(), own.blocks.len()), (None, "J4n", 2));
+        assert!(matches!(&line.blocks[..], [Block::Note { text }] if text == "took back 1 change(s)"), "{:?}", line.blocks);
+        assert_eq!(line.you.as_deref(), Some(":undo"));
+        // before any line, the notes are J4n's turn with no line of yours
+        let alone = fold(&[
+            row(serde_json::json!({"key": "s11", "cells": [{"text": ""}], "data": {"kind": "turn", "at_ms": 900}})),
+            rows[1].clone(),
+        ]);
+        assert_eq!((alone.len(), alone[0].you.as_deref(), alone[0].by.agent.as_str(), alone[0].blocks.len()), (1, None, "J4n", 1));
+    }
+
+    /// A note J4n says while the chat is not in front (`:undo` run from Ctrl+K on the Settings page) is said in the status
+    /// line too; on the chat, or at the first rows of a chat, it is not.
+    #[test]
+    fn a_note_said_off_the_chat_reaches_the_status_line() {
+        let mut store = Store::default();
+        store.shell.thread = "main".into();
+        let turn = row(serde_json::json!({"key": "u", "cells": [{"text": ":undo"}], "data": {"kind": "turn"}}));
+        let note = row(serde_json::json!({"key": "n", "cells": [{"text": "took back 1 change(s) (`:undo e2`)"}], "parent": "u", "by": "core", "data": {"kind": "note"}}));
+        store.ui.surface = Surface::Settings;
+        store.wire.chat.entry("main".into()).or_default().rows = vec![turn.clone(), note.clone()];
+        from_chat_rows(&mut store, "main");
+        assert!(store.shell.note.is_none(), "the chat's first rows are not news");
+        let later = row(serde_json::json!({"key": "n2", "cells": [{"text": "lanes is wide"}], "parent": "u", "by": "core", "data": {"kind": "note"}}));
+        store.wire.chat.get_mut("main").expect("rows").rows = vec![turn, note, later];
+        from_chat_rows(&mut store, "main");
+        assert_eq!(store.shell.note.as_ref().map(|n| n.text.as_str()), Some("lanes is wide"));
     }
 
     /// A line typed while a task works opens a turn of its own; the task's later rows (parented to its lane) stay with the

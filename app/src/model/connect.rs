@@ -181,6 +181,8 @@ pub struct Pack {
     pub counts: Vec<PartCount>,
     /// What the core says beside on and off: `acts from the next start`, `2 unmet`, why it was left out.
     pub note: String,
+    /// What it needs that is not there, in the core's words (`lanes needs the quick look and Main`): its detail's `needs …`.
+    pub needs: Vec<String>,
     /// From the fixture only: the `bind` `packs:all` sends no part list (a §Data "Packs" field to add to the row's `data`).
     pub parts: Vec<PartRef>,
     /// The core's own command for the switch (a live row's `enter` act): `pack on accounts yes`.
@@ -281,6 +283,7 @@ pub fn packs_from_rows(rows: &[Row], old: &[Pack]) -> Vec<Pack> {
                 line: row.detail.first().map(|c| c.text.clone()).unwrap_or_default(),
                 counts: counts(cell(4)),
                 note,
+                needs: row.detail.iter().filter_map(|c| c.text.strip_prefix("needs ")).map(str::to_string).collect(),
                 parts: old.iter().find(|p| p.name == name).map(|p| p.parts.clone()).unwrap_or_default(),
                 flip,
                 name,

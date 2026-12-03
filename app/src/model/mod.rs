@@ -113,6 +113,12 @@ impl Wire {
     }
 }
 
+/// Words for one line: each run of line breaks becomes ` ⏎ `, so a shell line with a message of two paragraphs stays one
+/// line (a row's height and the label beside it do not follow the line's breaks).
+pub fn flat(text: &str) -> String {
+    text.trim().lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" ⏎ ")
+}
+
 /// Rows by key: a snapshot resets them, a delta puts and drops (STAGE4B §2.5).
 #[derive(Clone, Debug, Default)]
 pub struct Keyed {
