@@ -19,6 +19,8 @@ pub mod wire;
 
 use cli::Cmd;
 use std::io::{IsTerminal, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Run with these arguments; the exit status. 0: it went as asked. 1: a task did not finish, or was not taken. 2: the
 /// arguments make no sense.
@@ -62,6 +64,7 @@ pub fn run(args: Vec<String>) -> i32 {
         Cmd::Look { doer, model, line, forced } => look(doer.as_deref(), model.as_deref(), &line, &forced),
         Cmd::Py { task, code, timeout } => py(task.as_deref(), &code, timeout),
         Cmd::Term { task, req } => term(task.as_deref(), &req),
+        Cmd::Form { spec, ask } => form(&spec, ask.as_deref()),
         Cmd::Relay(argv) => relay::run(&argv),
         Cmd::Serve(opts) => serve(&opts),
         Cmd::Run(opts, goal) => with_world(&opts, false, &fresh("run"), |w| lines::drive_goal(w, &opts, &goal.join(" "), &mut std::io::stdout(), &mut std::io::stderr())),
@@ -285,6 +288,7 @@ fn look(doer: Option<&str>, model: Option<&str>, line: &str, forced: &j4n_core::
 fn term(task: Option<&str>, req: &cli::TermReq) -> i32 {
     let req = match req {
         cli::TermReq::Run(line) => serde_json::json!({ "do": "run", "line": line }),
+        cli::TermReq::View(line) => serde_json::json!({ "do": "view", "line": line }),
         cli::TermReq::Read(id) => serde_json::json!({ "do": "read", "id": id }),
     };
     match j4n_connect::kitsock::term(&std::env::current_dir().unwrap_or_default(), task, req) {
@@ -295,6 +299,93 @@ fn term(task: Option<&str>, req: &cli::TermReq) -> i32 {
         Err(why) => {
             eprintln!("j4n: {why}");
             1
+        }
+    }
+}
+
+/// `j4n form`: the questions answered on this terminal (`/dev/tty`, else stdin), the answers printed on stdout; with `ask`, the answer
+/// sent as the reply to that question of the J4n that serves this folder, through its data socket as the app sends one.
+fn form(spec: &str, ask: Option<&str>) -> i32 {
+    let spec = match j4n_drive::form::parse(spec) {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            return 2;
+        }
+    };
+    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").or_else(|_| std::fs::File::open("/proc/self/fd/0"));
+    let gone = Arc::new(AtomicBool::new(false));
+    if let Some(ask) = ask {
+        watch_ask(ask, gone.clone());
+    }
+    let done = match tty.and_then(|mut t| j4n_drive::form::run(spec, &mut t, &|| gone.load(Ordering::SeqCst))) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("j4n: the form needs a terminal: {e}");
+            return 1;
+        }
+    };
+    if gone.load(Ordering::SeqCst) {
+        println!("answered elsewhere");
+        return 1;
+    }
+    println!("{}", done.result());
+    let Some(ask) = ask else { return i32::from(done.end != Some(true)) };
+    let Some(reply) = done.reply() else { return 1 };
+    match answer_ask(ask, reply) {
+        Ok(()) => {
+            println!("sent to J4n as the answer");
+            0
+        }
+        Err(why) => {
+            eprintln!("j4n: not sent: {why}");
+            1
+        }
+    }
+}
+
+/// Set `gone` once the open question `ask` of the J4n that serves this folder is no longer open (it was answered elsewhere, or it
+/// ended): the `asks` topic watched on a connection of its own.
+fn watch_ask(ask: &str, gone: Arc<AtomicBool>) {
+    let ask = ask.to_string();
+    std::thread::spawn(move || {
+        let Ok(setup) = wire::Setup::from_env() else { return };
+        let [sock, key, _] = sock::files(&setup.home, &setup.root);
+        let Ok(key) = std::fs::read_to_string(&key) else { return };
+        let Ok((mut link, _)) = j4n_wire::Link::connect(&sock, key.trim(), "j4n-form") else { return };
+        let Ok(watch) = serde_json::from_value::<j4n_wire::Client>(serde_json::json!({ "t": "watch", "id": "form-asks", "topic": "asks" })) else { return };
+        if link.send(&watch).is_err() {
+            return;
+        }
+        let mut seen = false;
+        while let Ok(Some(msg)) = link.take() {
+            if let j4n_wire::Server::Asks { open, .. } = msg {
+                let here = open.iter().any(|a| a.view.ask == ask);
+                if seen && !here {
+                    gone.store(true, Ordering::SeqCst);
+                    return;
+                }
+                seen |= here;
+            }
+        }
+    });
+}
+
+/// `reply` to the open question `ask` of the J4n that serves this folder, through the data socket with its key.
+fn answer_ask(ask: &str, reply: serde_json::Value) -> Result<(), String> {
+    let setup = wire::Setup::from_env()?;
+    let [sock, key, _] = sock::files(&setup.home, &setup.root);
+    let key = std::fs::read_to_string(&key).map_err(|e| format!("no J4n serves this folder ({e})"))?;
+    let reply = serde_json::from_value(reply).map_err(|e| e.to_string())?;
+    let (mut link, _) = j4n_wire::Link::connect(&sock, key.trim(), "j4n-form").map_err(|e| e.to_string())?;
+    let id = serde_json::json!("form");
+    link.send(&j4n_wire::Client::Answer { id: id.clone(), ask: ask.into(), reply, confirm: false }).map_err(|e| e.to_string())?;
+    loop {
+        match link.take().map_err(|e| e.to_string())? {
+            Some(j4n_wire::Server::Ack { id: got, .. }) if got == id => return Ok(()),
+            Some(j4n_wire::Server::Error { id: got, why, .. }) if got == id => return Err(why),
+            Some(_) => {}
+            None => return Err("J4n closed the connection".into()),
         }
     }
 }

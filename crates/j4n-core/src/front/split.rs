@@ -131,16 +131,25 @@ pub(crate) fn inside(p: &str) -> bool {
 /// The briefs in Main's answer, or why none is taken: the answer is one JSON object `{"chats": [brief…], "main": "what Main keeps"}`, and one brief that does not
 /// check makes the whole answer wrong (a chat started from half a brief would be started blind). A feature the catalogue does not list is left out.
 pub fn take(text: &str, env: &Env) -> Result<(Vec<Brief>, String), String> {
+    take_left(text, env).map(|(briefs, main, _)| (briefs, main))
+}
+
+/// [`take`], and the ids of the briefs left out for they have no goal: an empty part is dropped, not the whole answer, so long as one part is left.
+pub fn take_left(text: &str, env: &Env) -> Result<(Vec<Brief>, String, Vec<String>), String> {
     let v = object(text)?;
     let list = v.get("chats").and_then(Json::as_array).ok_or("the answer has no `chats` list")?;
     if list.len() > BRIEFS_MAX {
         return Err(format!("{} briefs: at most {BRIEFS_MAX} can be read", list.len()));
     }
-    let mut out: Vec<Brief> = Vec::new();
+    let (mut out, mut left): (Vec<Brief>, Vec<String>) = (Vec::new(), Vec::new());
     for (n, c) in list.iter().enumerate() {
         let text_of = |k: &str| c.get(k).and_then(Json::as_str).unwrap_or_default().trim().to_string();
         let words = |k: &str| c.get(k).and_then(Json::as_array).map(|a| a.iter().filter_map(Json::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()).unwrap_or_default();
         let id = Some(text_of("id")).filter(|i| !i.is_empty()).unwrap_or_else(|| format!("part-{}", n + 1));
+        if text_of("goal").is_empty() {
+            left.push(id);
+            continue;
+        }
         let bad = |what: &str| Err(format!("brief `{id}`: {what}"));
         if !id.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-') || out.iter().any(|b| b.id == id) {
             return bad("the id is lowercase letters, digits and `-`, and each is used once");
@@ -156,7 +165,7 @@ pub fn take(text: &str, env: &Env) -> Result<(Vec<Brief>, String), String> {
         };
         let goal = text_of("goal");
         let n = goal.chars().count();
-        if n == 0 || n > GOAL_MAX {
+        if n > GOAL_MAX {
             return bad(&format!("the goal is {n} characters; one to {GOAL_MAX}"));
         }
         let done = text_of("done");
@@ -207,9 +216,9 @@ pub fn take(text: &str, env: &Env) -> Result<(Vec<Brief>, String), String> {
         out.push(Brief { id, goal, reads: access.reads, writes: access.writes, done, doer, model, write: access.write, features, context, checks, seat: seated, settings, effort, told: String::new() });
     }
     if out.is_empty() {
-        return Err("no brief in the answer".into());
+        return Err(if left.is_empty() { "no brief in the answer".into() } else { format!("no part has a goal ({})", left.join(", ")) });
     }
-    Ok((out, crate::text::line(v.get("main").and_then(Json::as_str).unwrap_or_default(), 300)))
+    Ok((out, crate::text::line(v.get("main").and_then(Json::as_str).unwrap_or_default(), 300), left))
 }
 
 /// A brief that is held for the operator's yes, with what it was started for.
@@ -394,7 +403,7 @@ impl Front {
         let in_session = self.follow(thread, &b.doer, &mut spec, true);
         self.briefed(thread, &mut spec, line, in_session, (None, None, None));
         if plan {
-            self.note(thread, &format!("planning · {} …", on_words(&b.doer, b.model.as_deref().unwrap_or_default(), spec.tune.effort.as_deref().unwrap_or_default())), "dim");
+            self.plan_note(thread, &format!("planning · {} …", on_words(&b.doer, b.model.as_deref().unwrap_or_default(), spec.tune.effort.as_deref().unwrap_or_default())), "dim");
         }
         let began = std::time::Instant::now();
         let task = self.0.tasks.spawn(spec, Actor::Core).map_err(|p| p.msg)?;
@@ -427,21 +436,26 @@ impl Front {
     }
 
     /// The rows of a plan, before its questions: who planned and how long it took, the roadmap, each part, the tips and the advice, a line each.
+    /// A row that says the plan in words: the chat's fold puts the plan's card in its place (`orchestrate.plan`), for a screen that draws the card.
+    fn plan_note(&self, thread: &str, text: &str, tone: &str) {
+        self.write(thread, "chat.note", Actor::Core, json!({ "text": text, "tone": tone, "of": "plan" }));
+    }
+
     fn plan_shown(&self, thread: &str, info: &Json, notes: &Notes, briefs: &[Brief]) {
         let s = |k: &str| info.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
         let secs = info.get("ms").and_then(Json::as_u64).unwrap_or_default() as f64 / 1000.0;
-        self.note(thread, &format!("plan · {} · {secs:.0}s", on_words(&s("doer"), &s("model"), &s("effort"))), "accent");
+        self.plan_note(thread, &format!("plan · {} · {secs:.0}s", on_words(&s("doer"), &s("model"), &s("effort"))), "accent");
         if !notes.roadmap.is_empty() {
-            self.note(thread, &notes.roadmap.iter().enumerate().map(|(n, r)| format!("{} {}", n + 1, crate::text::line(r, 40))).collect::<Vec<_>>().join(" → "), "dim");
+            self.plan_note(thread, &notes.roadmap.iter().enumerate().map(|(n, r)| format!("{} {}", n + 1, crate::text::line(r, 40))).collect::<Vec<_>>().join(" → "), "dim");
         }
         for b in briefs {
-            self.note(thread, &format!("{}  {}  {}", b.id, on_words(&b.doer, &b.model, &b.effort), crate::text::line(&b.goal, 90)), "dim");
+            self.plan_note(thread, &format!("{}  {}  {}", b.id, on_words(&b.doer, &b.model, &b.effort), crate::text::line(&b.goal, 90)), "dim");
         }
         if !notes.tips.is_empty() {
-            self.note(thread, &crate::text::line(&format!("tips · {}", notes.tips.join(" · ")), 200), "dim");
+            self.plan_note(thread, &crate::text::line(&format!("tips · {}", notes.tips.join(" · ")), 200), "dim");
         }
         if !notes.advice.is_empty() {
-            self.note(thread, &crate::text::line(&format!("advice · {}", notes.advice), 200), "dim");
+            self.plan_note(thread, &crate::text::line(&format!("advice · {}", notes.advice), 200), "dim");
         }
     }
 
@@ -493,8 +507,8 @@ impl Front {
         };
         let notes = answer.as_deref().map(notes).unwrap_or_default();
         let doers: Vec<String> = self.0.who.doers().iter().map(|d| d.id().to_string()).collect();
-        let taken = answer.and_then(|a| take(&a, &Env { doers: &doers, packs: &catalogue.packs, checks: &self.0.cfg().checks, seats: self.0.cfg().crew.named() }));
-        let (mut briefs, main_keeps) = match taken {
+        let taken = answer.and_then(|a| take_left(&a, &Env { doers: &doers, packs: &catalogue.packs, checks: &self.0.cfg().checks, seats: self.0.cfg().crew.named() }));
+        let (mut briefs, main_keeps, left) = match taken {
             Ok(t) => t,
             Err(why) => {
                 event["error"] = json!(why);
@@ -508,6 +522,14 @@ impl Front {
                 return After::Send(None);
             }
         };
+        // a part with no goal is left out; the rest go on
+        for id in &left {
+            let name = id.strip_prefix("part-").filter(|n| n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| id.clone(), |n| format!("part {n}"));
+            self.note(thread, &format!("the planner gave {name} no goal; left out"), "warn");
+        }
+        if !left.is_empty() {
+            event["left"] = json!(left);
+        }
         // the plan is shown, its questions are put, and the answers go with every part
         let mut asked = Vec::new();
         if plan {
@@ -574,11 +596,11 @@ impl Front {
         self.write(thread, "orchestrate.split", Actor::Core, event);
         if plan {
             let parts: Vec<Json> = briefs.iter().map(|b| json!({ "id": b.id, "goal": b.goal, "doer": b.doer, "model": b.model, "effort": b.effort, "mode": if b.write { "write" } else { "read" }, "writes": b.writes })).collect();
-            self.write(thread, "orchestrate.plan", Actor::Core, json!({ "line": crate::text::clip(line, CHAT_LINE), "planner": info, "roadmap": notes.roadmap, "map": notes.map, "tips": notes.tips, "advice": notes.advice, "risks": notes.risks, "parts": parts, "questions": asked, "started": chats, "stays": keeps.iter().map(|k| &k.0).collect::<Vec<_>>(), "main": main_keeps }));
+            self.write(thread, "orchestrate.plan", Actor::Core, json!({ "line": crate::text::clip(line, CHAT_LINE), "planner": info, "roadmap": notes.roadmap, "map": notes.map, "tips": notes.tips, "advice": notes.advice, "risks": notes.risks, "parts": parts, "questions": asked, "started": chats, "stays": keeps.iter().map(|k| &k.0).collect::<Vec<_>>(), "main": main_keeps, "tell_waits": !started.is_empty() && !self.0.cfg().chats.wired }));
             if !started.is_empty() {
                 // the chats' tools that reach each other are wired at the start, and the chats were off then
                 let wired = if self.0.cfg().chats.wired { "" } else { " · `tell` between chats waits for a restart" };
-                self.note(thread, &format!("started {} · their ends gather here{wired}", started.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")), "accent");
+                self.plan_note(thread, &format!("started {} · their ends gather here{wired}", started.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")), "accent");
             }
             let told = briefs.first().map(|b| b.told.clone()).unwrap_or_default();
             // what the planner left for the thread's own doer comes after the parts: the join of the parts that write is told it (`second_wire`); with none, it goes now

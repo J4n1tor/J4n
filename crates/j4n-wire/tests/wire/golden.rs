@@ -8,9 +8,9 @@ use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const CLIENT_KINDS: [&str; 19] = [
+const CLIENT_KINDS: [&str; 20] = [
     "hello", "watch", "unwatch", "window", "say", "answer", "control", "set", "run", "enter", "leave", "term.input", "term.resize", "term.open", "term.close",
-    "term.scroll", "layout", "bye", "other",
+    "term.scroll", "term.look", "layout", "bye", "other",
 ];
 const SERVER_KINDS: [&str; 10] = ["hello", "rows", "value", "same", "events", "asks", "ack", "error", "note", "other"];
 const TOPICS: [Topic; 10] =
@@ -47,6 +47,7 @@ fn client_kind(c: &Client) -> &'static str {
         Client::TermOpen { .. } => "term.open",
         Client::TermClose { .. } => "term.close",
         Client::TermScroll { .. } => "term.scroll",
+        Client::TermLook { .. } => "term.look",
         Client::Layout { .. } => "layout",
         Client::Bye => "bye",
         Client::Other => "other",
@@ -187,6 +188,7 @@ fn every_client() -> Vec<Client> {
         Client::TermOpen { id: json!(32), argv: vec!["htop".into()], cwd: "/home/user/project".into() },
         Client::TermClose { id: json!(33), task: "you".into(), session: "2".into() },
         Client::TermScroll { id: json!(34), task: "you".into(), session: "1".into(), lines: 12 },
+        Client::TermLook { id: json!(35), task: "you".into(), session: "1".into(), look: "blocks".into() },
         Client::Layout { chat: "left".into(), panels: vec![j4n_wire::PanelAt { id: "terminal".into(), place: "bottom".into(), open: true }] },
         Client::Bye,
     ]);

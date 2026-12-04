@@ -413,12 +413,15 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     connectors.set_drive(terms.clone());
     // the operator's own terminals, whatever the pack: no task's verb reaches them, since a task finds its sessions in `terms` only
     let you = j4n_drive::term::Terms::operator(red.clone());
+    // its shells speak the prompt marks the app draws blocks from, by an rc of J4n's in its own folder
+    you.marks_in(crate::sock::run_dir(&home).join("shell"));
     // what the desktop app shows, as it says it: a doer with a shell opens a tab of `you` with `j4n term run` while the app is attached
     let app_desk = Arc::new(j4n_core::front::desk::Desk::new({
         let you = you.clone();
         move || you.list()
     }));
-    connectors.set_desk(Some(j4n_connect::kitsock::DeskTerms { desk: app_desk.clone(), you: you.clone() }));
+    let view_walls = j4n_drive::term::wall::Walls { mem: Some(settings.word("term.mem", "1G").to_string()), path: None, manager: j4n_drive::term::wall::Walls::manager() };
+    connectors.set_desk(Some(j4n_connect::kitsock::DeskTerms { desk: app_desk.clone(), you: you.clone(), walls: view_walls }));
     // the parts of the kit the operator turned off, and the fold that counts what the cells use of it: only while it is on
     let off: Vec<String> = settings.word("kit.off", "").split_whitespace().map(String::from).collect();
     if kit {

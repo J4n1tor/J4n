@@ -6,6 +6,7 @@
 //! strip"), else from the last turn's own state and what `busy` says its task waits on.
 
 mod composer;
+mod plan;
 mod turn;
 
 use super::{Pane, Registry, Slot};
@@ -236,6 +237,12 @@ impl ChatView {
         } else {
             window.focus(&self.field.focus_handle(cx));
         }
+    }
+
+    /// The plan card's `change`: starts the line that changes the plan in the box, for the operator to finish; the read takes it.
+    fn start_change(&mut self, window: &mut Window, cx: &mut Context<ChatView>) {
+        self.field.update(cx, |f, cx| f.set_text("change the plan: ", cx));
+        window.focus(&self.field.focus_handle(cx));
     }
 
     /// The done-when chip: starts `:done ` in the box, to be typed on.

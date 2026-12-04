@@ -168,6 +168,9 @@ pub struct Plan {
     /// `plan.revisions`.
     #[serde(default)]
     pub pending: Option<Pending>,
+    /// When the operator stopped the plan (`plan.stopped`): what was open in it is dropped, and nothing of it starts again.
+    #[serde(default)]
+    pub stopped: Option<u64>,
 }
 
 /// What waits for the operator's yes (`:plan accept`) or no (`:plan reject`).
@@ -263,7 +266,7 @@ impl Fold for Keeper {
     }
 
     fn wants(&self, kind: &str) -> bool {
-        matches!(kind, "plan.item" | "plan.routed" | "plan.approach" | "plan.asked" | "plan.settled" | "plan.holds" | "plan.reported" | "plan.pending" | "rule.fired" | "thread.fresh")
+        matches!(kind, "plan.item" | "plan.routed" | "plan.approach" | "plan.asked" | "plan.settled" | "plan.holds" | "plan.reported" | "plan.pending" | "plan.stopped" | "rule.fired" | "thread.fresh")
     }
 
     fn apply(&mut self, ev: &Ev) {
@@ -315,6 +318,12 @@ impl Fold for Keeper {
                 plan.turns += 1;
             }
             "plan.holds" => plan.held = word(d, "line"),
+            "plan.stopped" => {
+                // what was not done is the operator's to drop: the planner does not bring it back
+                plan.gone.extend(plan.items.iter().filter(|i| !i.done()).map(|i| i.id.clone()));
+                plan.items.retain(Item::done);
+                (plan.asked, plan.held, plan.pending, plan.stopped) = (None, None, None, Some(ev.at_ms));
+            }
             "plan.reported" => plan.said = word(d, "sig").unwrap_or_default(),
             "plan.item" => {
                 let Some(id) = word(d, "id") else { return };

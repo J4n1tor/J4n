@@ -73,6 +73,10 @@ pub struct Turn {
     pub chips: Vec<String>,
     /// The folded steps, one line each, shown when the `▸ n steps` chip is opened.
     pub steps: Vec<String>,
+    /// The steps of a plan's parts that worked in this thread (a part sent back works again here), by task: its card draws them under the part, not the turn.
+    pub part_steps: HashMap<String, Vec<Step>>,
+    /// What J4n said on the turn after its plan's card: the card keeps it behind a fold under GATHER.
+    pub plan_notes: Vec<String>,
     /// What the turn's agent does right now, while it works: the core's live row of the lane.
     pub tail: Option<Tail>,
     /// New, §Data "OPERATOR items" and "Done when, open count": a line split into items, each checked at the stop.
@@ -101,6 +105,76 @@ pub enum Block {
     /// A tool call, a shell line or a piece of reasoning, in its place among the words: the live feed draws it, the folded
     /// view leaves it to the `▸ n steps` chip.
     Step(Step),
+    /// The plan of the line (a `plan` row): who planned it, the roadmap and tips, each part and who joins them. It stands in
+    /// the place of the turn's header; the joined answer follows it as the turn's words.
+    Plan(Box<PlanCard>),
+}
+
+/// A plan as its card draws it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlanCard {
+    pub planner: ModelLabel,
+    pub took_ms: u64,
+    pub usd_micros: u64,
+    pub roadmap: Vec<String>,
+    pub map: String,
+    pub tips: Vec<String>,
+    pub advice: String,
+    pub risks: Vec<String>,
+    /// The planner's questions and what each came to.
+    pub questions: Vec<(String, String)>,
+    pub parts: Vec<PlanPart>,
+    /// Who joins the parts: the thread's own doer, and its task once the join started.
+    pub join: ModelLabel,
+    pub join_task: String,
+    /// The parts' chats were started after J4n did: `tell` between them waits for a restart.
+    pub tell_waits: bool,
+    /// The operator stopped the plan: what was open in it was dropped.
+    pub stopped: bool,
+}
+
+/// One part of a plan: the chat it runs in and the tasks that worked it, the newest last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlanPart {
+    pub id: String,
+    pub goal: String,
+    pub by: ModelLabel,
+    pub chat: String,
+    pub tasks: Vec<String>,
+    /// Stopped, its work held and not laid in when the join began.
+    pub held: bool,
+}
+
+impl PlanCard {
+    fn of(data: &serde_json::Value) -> PlanCard {
+        let w = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        let words = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(String::from).collect::<Vec<_>>();
+        let label = |v: &serde_json::Value| ModelLabel { agent: w(v, "doer"), slot: 0, model: w(v, "model"), effort: w(v, "effort") };
+        let planner = &data["planner"];
+        PlanCard {
+            planner: label(planner),
+            took_ms: planner["ms"].as_u64().unwrap_or(0),
+            usd_micros: (planner["usd"].as_f64().unwrap_or(0.0) * 1e6).round() as u64,
+            roadmap: words(&data["roadmap"]),
+            map: w(data, "map"),
+            tips: words(&data["tips"]),
+            advice: w(data, "advice"),
+            risks: words(&data["risks"]),
+            questions: data["questions"].as_array().into_iter().flatten().map(|q| (w(q, "q"), w(q, "answer"))).collect(),
+            parts: data["parts"].as_array().into_iter().flatten().map(|p| PlanPart { id: w(p, "id"), goal: w(p, "goal"), by: label(p), chat: w(p, "chat"), tasks: words(&p["tasks"]), held: p["held"].as_bool().unwrap_or(false) }).collect(),
+            join: label(&data["join"]),
+            join_task: w(&data["join"], "task"),
+            tell_waits: data["tell_waits"].as_bool().unwrap_or(false),
+            stopped: data["stopped"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// Every task of every part.
+    pub fn part_tasks(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().flat_map(|p| p.tasks.iter().map(String::as_str))
+    }
 }
 
 /// One step of the agent, as the live feed draws it.
@@ -123,6 +197,8 @@ pub struct Step {
     pub removed: Option<u64>,
     /// How long a shell line ran; 0: not known.
     pub took_ms: u64,
+    /// The task whose step it is.
+    pub task: String,
 }
 
 /// The marks of the steps the live feed draws; the rest (the Gate's allows, a rule's answers, J4n's marks) fold.
@@ -313,6 +389,18 @@ impl ChatsModel {
             .clone()
     }
 
+    /// The chats the parts of chat `id`'s plans run in, at most `max`: the card draws their last steps, so they are watched while it shows.
+    pub fn part_chats(&self, id: &str, max: usize) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let cards = self.list.iter().filter(|c| c.id == id).flat_map(|c| c.turns.iter().rev()).flat_map(|t| t.blocks.iter()).filter_map(|b| if let Block::Plan(p) = b { Some(p) } else { None });
+        for part in cards.flat_map(|c| c.parts.iter()) {
+            if out.len() < max && !part.chat.is_empty() && part.chat != id && !out.contains(&part.chat) {
+                out.push(part.chat.clone());
+            }
+        }
+        out
+    }
+
     pub fn by_id_mut(&mut self, id: &str) -> &mut Chat {
         if let Some(at) = self.list.iter().position(|c| c.id == id) {
             return &mut self.list[at];
@@ -500,6 +588,12 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
     let mut before: Vec<Vec<Block>> = Vec::new();
     let mut steps: Vec<u32> = Vec::new();
     let mut owner: HashMap<&str, usize> = HashMap::new();
+    // the tasks of a plan's parts: their rows are the card's, never the turn's own
+    let cards: Vec<PlanCard> = rows.iter().filter(|r| kind(r) == "plan").filter_map(|r| r.data.as_ref().map(|d| PlanCard::of(&d["plan_card"]))).collect();
+    let mut parts: std::collections::HashSet<String> = cards.iter().flat_map(|c| c.part_tasks().map(String::from)).collect();
+    let joins: std::collections::HashSet<String> = cards.iter().map(|c| c.join_task.clone()).filter(|t| !t.is_empty()).collect();
+    let mut cards = cards.into_iter();
+    let mut part_turns: HashMap<(usize, String), Turn> = HashMap::new();
     for row in rows {
         if kind(row) == "turn" {
             owner.insert(row.key.as_str(), turns.len());
@@ -515,6 +609,26 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         }
         let Some(at) = row.parent.as_deref().and_then(|p| owner.get(p).copied()).or(turns.len().checked_sub(1)) else { continue };
         let turn = &mut turns[at];
+        if kind(row) == "plan" {
+            if let Some(card) = cards.next() {
+                turn.blocks.push(Block::Plan(Box::new(card)));
+            }
+            owner.insert(row.key.as_str(), at);
+            continue;
+        }
+        let task = word(row, "task");
+        // under a plan's card the turn is the join's: any other lane there (a part's check or review, a part sent back) is the parts' work
+        let carded = turn.blocks.iter().any(|b| matches!(b, Block::Plan(_)));
+        if kind(row) == "lane" && carded && !task.is_empty() && !joins.contains(task) {
+            parts.insert(task.to_string());
+        }
+        if !task.is_empty() && parts.contains(task) {
+            if kind(row) == "step" && matches!(row.by, By::Doer | By::Model) && !row.key.starts_with(LIVE_ROW) {
+                place_step(part_turns.entry((at, task.to_string())).or_default(), row);
+            }
+            owner.insert(row.key.as_str(), at);
+            continue;
+        }
         // the core's live row of a working lane (`w:<lane>`): what the agent does now, not a step of its own
         if row.key.starts_with(LIVE_ROW) || row.data.as_ref().and_then(|d| d.get("live")).and_then(|v| v.as_bool()) == Some(true) {
             let first = row.cells.first();
@@ -557,6 +671,9 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
                     let said_at = num(row, "at_ms");
                     if said_at > 0 && turn.you.is_some() && said_at < turn.at_ms {
                         before[at].push(Block::Note { text });
+                    } else if carded {
+                        // what J4n says of the parts while they work (sent back, held, reviewed) is the card's, behind its fold
+                        turn.plan_notes.push(text);
                     } else {
                         turn.blocks.push(Block::Note { text });
                     }
@@ -573,6 +690,10 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
             _ => continue,
         }
         owner.insert(row.key.as_str(), at);
+    }
+    for ((at, task), part) in part_turns {
+        let steps = part.blocks.into_iter().filter_map(|b| if let Block::Step(s) = b { Some(s) } else { None }).collect();
+        turns[at].part_steps.insert(task, steps);
     }
     let mut out = Vec::with_capacity(turns.len());
     for ((mut turn, n), said) in turns.into_iter().zip(steps).zip(before) {
@@ -613,6 +734,7 @@ fn place_step(turn: &mut Turn, row: &Row) {
         added: row.data.as_ref().and_then(|d| d.get("added")).and_then(|v| v.as_u64()),
         removed: row.data.as_ref().and_then(|d| d.get("removed")).and_then(|v| v.as_u64()),
         took_ms: num(row, "took_ms"),
+        task: word(row, "task").to_string(),
     };
     let last_step = turn.blocks.iter().rposition(|b| matches!(b, Block::Step(_)));
     if step.ran
@@ -1037,5 +1159,42 @@ mod tests {
             }
         }
         assert!(seen > 0, "chat fixtures in {}", dir.display());
+    }
+
+    /// A plan row is the turn's card, with each part's chat and tasks; the rows of a part's task that worked in this thread
+    /// are the card's (its steps under the part), not the turn's; the turn is the join's.
+    #[test]
+    fn a_plan_row_is_the_card_and_the_parts_rows_go_under_it() {
+        let card = serde_json::json!({ "planner": { "doer": "claude", "model": "opus", "effort": "high", "ms": 31000, "usd": 0.31 }, "roadmap": ["api", "cli"], "tips": ["schema first"],
+            "parts": [{ "id": "api", "doer": "claude", "model": "sonnet", "effort": "medium", "chat": "c1", "tasks": ["t4"] }, { "id": "cli", "doer": "pi", "model": "flash", "chat": "c2", "tasks": ["t5", "t9"] }],
+            "join": { "doer": "claude", "model": "sonnet", "task": "t12" } });
+        let rows = vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "build an api and a cli"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "p", "cells": [{"text": "plan · claude · opus · high", "icon": "round"}], "parent": "t", "by": "core", "data": {"kind": "plan", "plan_card": card}})),
+            // the cli part, sent back, works again in this thread
+            row(serde_json::json!({"key": "l9", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t9", "doer": "pi", "state": "working"}})),
+            row(serde_json::json!({"key": "s1", "cells": [{"text": "go build ./cli", "icon": "run"}], "parent": "l9", "by": "doer", "data": {"kind": "step", "task": "t9"}})),
+            row(serde_json::json!({"key": "s2", "cells": [{"text": "Built it."}], "parent": "l9", "by": "doer", "data": {"kind": "step", "task": "t9"}})),
+            // a review of a part works in this thread too: the parts' work, not the turn's
+            row(serde_json::json!({"key": "l20", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t20", "doer": "opencode", "state": "done"}})),
+            row(serde_json::json!({"key": "s20", "cells": [{"text": "Looks fine."}], "parent": "l20", "by": "doer", "data": {"kind": "step", "task": "t20"}})),
+            row(serde_json::json!({"key": "n1", "cells": [{"text": "c2 goes back to its item"}], "parent": "t", "by": "core", "data": {"kind": "note"}})),
+            row(serde_json::json!({"key": "l12", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t12", "doer": "claude", "model": "sonnet", "state": "done"}})),
+            row(serde_json::json!({"key": "s3", "cells": [{"text": "Both parts run together."}], "parent": "l12", "by": "doer", "data": {"kind": "step", "task": "t12"}})),
+        ];
+        let turns = fold(&rows);
+        let t = &turns[0];
+        let Some(Block::Plan(p)) = t.blocks.first() else { panic!("the card first: {:?}", t.blocks) };
+        assert_eq!((p.planner.model.as_str(), p.took_ms, p.usd_micros, p.join_task.as_str()), ("opus", 31000, 310_000, "t12"));
+        assert_eq!(p.parts[1].tasks, ["t5", "t9"]);
+        assert_eq!((t.by.agent.as_str(), t.task.as_str(), t.state), ("claude", "t12", RunState::Done), "the turn is the join's");
+        assert!(matches!(&words(t)[1..], [Block::Text { text }] if text == "Both parts run together."), "the part's words are its chat's: {:?}", t.blocks);
+        assert_eq!(t.plan_notes, ["c2 goes back to its item"], "J4n's words on the parts are the card's");
+        assert_eq!(t.part_steps["t9"].iter().map(|s| s.targets[0].as_str()).collect::<Vec<_>>(), ["go build ./cli"]);
+        assert!(!p.stopped && PlanCard::of(&serde_json::json!({ "stopped": true })).stopped, "a stopped plan says so");
+        let mut chats = ChatsModel::default();
+        chats.list.push(Chat { id: "main".into(), turns, ..Chat::default() });
+        assert_eq!(chats.part_chats("main", 6), ["c1", "c2"]);
+        assert_eq!(chats.part_chats("main", 1), ["c1"]);
     }
 }

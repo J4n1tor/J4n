@@ -20,6 +20,11 @@ pub struct TermModel {
     /// The sessions the last value listed; none before the first value.
     #[serde(skip)]
     pub known: Option<Vec<String>>,
+    /// Questions the app has no card for, opened as `j4n form` tabs: the asks sent so far, and the tabs still to open.
+    #[serde(skip)]
+    pub forms: Vec<String>,
+    #[serde(skip)]
+    pub to_open: Vec<Vec<String>>,
 }
 
 impl TermModel {
@@ -59,6 +64,53 @@ pub struct TermScreen {
     pub paste: bool,
     /// Every session there is, the operator's first.
     pub sessions: Vec<TermSession>,
+    /// How the session is drawn (`raw`, `blocks`, `compact`), and whether its shell speaks the prompt marks blocks are made from.
+    pub look: String,
+    pub marks: bool,
+    /// The commands that ended, the last of them (`count` in all), and the part of the screen that is live: the prompt, or the command
+    /// that runs.
+    pub count: usize,
+    pub blocks: Vec<ShellBlock>,
+    pub live: Option<TermLive>,
+}
+
+/// A command the shell ran, copied out when it ended.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ShellBlock {
+    pub prompt: String,
+    pub cmd: String,
+    pub out: Vec<String>,
+    /// Lines of output past those sent.
+    pub more: usize,
+    pub exit: Option<i32>,
+    pub ms: u64,
+    pub at_ms: u64,
+}
+
+/// Where the live part of the screen starts, and the command when one runs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TermLive {
+    pub from: usize,
+    pub cmd: Option<String>,
+    pub at_ms: u64,
+}
+
+/// How a session is drawn now: its look while its shell speaks the marks and no full-screen program runs, else the screen as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Raw,
+    Blocks,
+    Compact,
+}
+
+impl Look {
+    pub const ALL: [(Look, &'static str); 3] = [(Look::Raw, "raw"), (Look::Blocks, "blocks"), (Look::Compact, "compact")];
+
+    pub fn word(self) -> &'static str {
+        Look::ALL.iter().find(|(l, _)| *l == self).map_or("raw", |(_, w)| w)
+    }
 }
 
 impl TermScreen {
@@ -70,6 +122,47 @@ impl TermScreen {
     /// One of the operator's own terminals: it scrolls back and has no driver but the operator.
     pub fn yours(&self) -> bool {
         self.task == "you"
+    }
+
+    /// The look picked for it.
+    pub fn picked(&self) -> Look {
+        Look::ALL.iter().find(|(_, w)| *w == self.look).map_or(Look::Raw, |(l, _)| *l)
+    }
+
+    /// The look it is drawn in: blocks need the shell's marks, and a full-screen program or an ended one shows as its screen.
+    pub fn drawn(&self) -> Look {
+        if self.marks && !self.alt && !self.exited { self.picked() } else { Look::Raw }
+    }
+}
+
+/// A question the app has no card for, as a `j4n form` in a tab of the operator's: a line of text (the card has no field), or a choice
+/// with more options than the card's nine keys. The argv of the tab, or none when the card answers it.
+pub fn form_argv(asked: &j4n_wire::Asked) -> Option<Vec<String>> {
+    use j4n_proto::Shape;
+    let v = &asked.view;
+    let question = match v.shape {
+        Shape::Text => serde_json::json!({ "id": "answer", "kind": "text", "text": v.question }),
+        Shape::Choice if v.options.len() > 9 => {
+            let options: Vec<_> = v.options.iter().map(|o| serde_json::json!({ "id": o.id, "label": if o.label.is_empty() { &o.id } else { &o.label } })).collect();
+            serde_json::json!({ "id": "answer", "kind": "choice", "text": v.question, "options": options })
+        }
+        _ => return None,
+    };
+    let title = if v.asker.is_empty() { "J4n asks".to_string() } else { format!("{} asks", v.asker) };
+    let spec = serde_json::json!({ "title": title, "questions": [question] });
+    Some(["j4n", "form", "--ask", &v.ask, "--json", &spec.to_string()].map(String::from).to_vec())
+}
+
+/// The asks open now: each one the app has no card for and has not opened yet becomes a tab to open; asks that went are forgotten.
+pub fn route_forms(term: &mut TermModel, open: &[j4n_wire::Asked]) {
+    term.forms.retain(|ask| open.iter().any(|a| a.view.ask == *ask));
+    for asked in open {
+        if !term.forms.contains(&asked.view.ask)
+            && let Some(argv) = form_argv(asked)
+        {
+            term.forms.push(asked.view.ask.clone());
+            term.to_open.push(argv);
+        }
     }
 }
 
@@ -219,6 +312,28 @@ mod tests {
         assert_eq!((sc.runs[0][0].fg.clone(), sc.runs[0][0].bg.clone(), sc.runs[0][0].it), (Some(TermColour::Rgb(rgb)), Some(TermColour::Index(200)), true));
         assert!(sc.yours() && sc.paste && sc.offset == 3);
         assert_eq!((sc.id(), sc.sessions[0].title.as_str()), ("you/1".to_string(), "bash"));
+    }
+
+    /// A line of text and a choice past the card's nine keys open as a form tab, once; a choice the card holds does not.
+    #[test]
+    fn questions_the_card_cannot_answer_open_as_a_form_once() {
+        use j4n_proto::{AskView, Choice, Shape};
+        let asked = |ask: &str, shape: Shape, n: usize| j4n_wire::Asked {
+            view: AskView { ask: ask.into(), asker: "t3".into(), question: "which?".into(), shape, options: (0..n).map(|i| Choice { id: format!("o{i}"), ..Choice::default() }).collect(), ..AskView::default() },
+            ..j4n_wire::Asked::default()
+        };
+        let mut m = TermModel::default();
+        let open = [asked("a", Shape::Text, 0), asked("b", Shape::Choice, 9), asked("c", Shape::Choice, 12), asked("d", Shape::YesNo, 0)];
+        route_forms(&mut m, &open);
+        assert_eq!(m.forms, vec!["a".to_string(), "c".to_string()]);
+        assert_eq!(&m.to_open[0][..4], &["j4n", "form", "--ask", "a"].map(String::from));
+        let spec: serde_json::Value = serde_json::from_str(&m.to_open[1][5]).unwrap();
+        assert_eq!((spec["title"].clone(), spec["questions"][0]["options"].as_array().map(Vec::len)), (serde_json::json!("t3 asks"), Some(12)));
+        m.to_open.clear();
+        route_forms(&mut m, &open);
+        assert!(m.to_open.is_empty(), "an ask opens one form");
+        route_forms(&mut m, &open[1..]);
+        assert_eq!(m.forms, vec!["c".to_string()], "an ask that went is forgotten");
     }
 
     /// A tab that opens while the app watches comes forward; the tabs there at the first value do not.

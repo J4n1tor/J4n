@@ -622,6 +622,10 @@ impl Front {
     pub(super) fn plan_validate(&self, thread: &str) {
         let Some(keeper) = self.0.keeper.as_ref() else { return };
         let Some(b) = self.binding(thread) else { return };
+        // a plan the operator stopped is not checked, reviewed, laid in, criticised, replanned or joined
+        if keeper.plan(thread).is_some_and(|p| p.stopped.is_some()) {
+            return;
+        }
         for _ in 0..8 {
             let Some(plan) = keeper.plan(thread) else { return };
             self.kill_capped(&plan);

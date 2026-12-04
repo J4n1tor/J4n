@@ -79,6 +79,8 @@ fn word(task: &str) -> bool {
 pub struct DeskTerms {
     pub desk: Arc<Desk>,
     pub you: Arc<Terms>,
+    /// The walls of a view a task made (`j4n term view`) round the place's own: the memory scope and the network cut.
+    pub walls: j4n_drive::term::wall::Walls,
 }
 
 /// The most lines of a tab's screen `j4n term` prints.
@@ -136,16 +138,19 @@ impl Serving {
         json!({ "ok": !out.error, "text": out.text })
     }
 
-    /// `j4n term`: `run` opens a tab of the operator's terminals in the app for a command line, in this task's folder; `read` shows the
-    /// screen of a tab this task opened. Only while the app is attached, and never in a turn that only reads.
+    /// `j4n term`: `run` opens a tab of the operator's terminals in the app for a command line, in this task's folder; `view` opens one
+    /// for a program the task made to show the operator something, walled as the task's own terminal programs are (the place's walls
+    /// with no network, then a memory scope and the network cut); `read` shows the screen of a tab this task opened. Only while the app
+    /// is attached, and never in a turn that only reads.
     fn term(&self, t: &Json) -> Json {
         let refuse = |why: String| json!({ "ok": false, "error": why });
         let Some(d) = self.desk.as_ref().filter(|d| d.desk.attached()) else {
             return refuse("no app is attached to J4n now, so nobody would see a terminal: run the program in your own shell".into());
         };
         let opened = || self.opened.lock().unwrap_or_else(|e| e.into_inner());
-        match t["do"].as_str().unwrap_or_default() {
-            "run" => {
+        let verb = t["do"].as_str().unwrap_or_default();
+        match verb {
+            "run" | "view" => {
                 if self.read_only != ReadOnly::No {
                     return refuse("this turn only reads: it starts no program".into());
                 }
@@ -154,7 +159,8 @@ impl Serving {
                 if let Some(Verdict::Block { why, .. }) = self.gate.as_ref().map(|g| g.check(&action(&self.doer, Verb::Shell, line, &self.task, &self.site, self.read_only))) {
                     return refuse(format!("not run: the Gate blocks `{line}` ({why})"));
                 }
-                match d.you.run(line, self.site.dir.clone()) {
+                let started = if verb == "run" { d.you.run(line, self.site.dir.clone()) } else { self.view(d, line) };
+                match started {
                     Ok(s) => {
                         opened().push((s.name.clone(), s.born));
                         let (screen, _) = s.wait(&Until::Idle(Duration::from_millis(500)), Duration::from_secs(3));
@@ -172,8 +178,21 @@ impl Serving {
                     None => refuse(format!("`{id}` is no tab this task opened that is still there")),
                 }
             }
-            other => refuse(format!("`{other}` is no terminal request: run or read")),
+            other => refuse(format!("`{other}` is no terminal request: run, view or read")),
         }
+    }
+
+    /// A view this task made, started as the drive tool starts a task's program: the place's walls asked for no network (a box cuts it
+    /// itself), then the memory scope and, where the place cut nothing, the network cut; the task's environment, not the operator's.
+    fn view(&self, d: &DeskTerms, line: &str) -> Result<Arc<Session>, String> {
+        if line.is_empty() {
+            return Err("no command line to run".into());
+        }
+        let argv: Vec<String> = vec!["/bin/sh".into(), "-c".into(), line.into()];
+        let placed = self.walls.wrap(Launch { no_net: true, ..Launch::new(argv.clone(), self.site.dir.clone(), Default::default()) });
+        let place_cuts = placed.argv != argv;
+        let launched = d.walls.argv(&placed.argv, place_cuts)?;
+        d.you.view(argv, launched, self.site.dir.clone(), crate::drivetool::child_env(&self.site))
     }
 
     fn handle(&self, stream: UnixStream) {

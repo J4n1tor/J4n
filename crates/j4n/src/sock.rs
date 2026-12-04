@@ -244,6 +244,7 @@ fn is_term(c: &Client) -> bool {
             | Client::TermOpen { .. }
             | Client::TermClose { .. }
             | Client::TermScroll { .. }
+            | Client::TermLook { .. }
     )
 }
 
@@ -315,15 +316,23 @@ fn moves(s: &Session) -> u64 {
 
 /// The operator's terminal actions: open and close one, type into it, size and scroll it.
 fn term_action(terms: &Terminals, c: Client) -> Server {
-    if let Client::TermOpen { id, argv, cwd } = c {
+    if let Client::TermOpen { id, mut argv, cwd } = c {
         let cwd = if cwd.trim().is_empty() { terms.root.to_path_buf() } else { PathBuf::from(cwd) };
+        // `j4n` is this J4n (its `form` for a question the app has no card for), whatever is on the operator's PATH
+        if let (Some(first), Ok(me)) = (argv.first_mut().filter(|w| *w == "j4n"), std::env::current_exe()) {
+            *first = me.display().to_string();
+        }
         return match terms.you.open(argv, cwd, 0, 0) {
             Ok(s) => Server::Ack { id, said: Said::Term { task: s.task.clone(), session: s.name.clone() } },
             Err(why) => Server::Error { id, code: Code::SaidNo, why },
         };
     }
     let (id, task, session) = match &c {
-        Client::TermInput { id, task, session, .. } | Client::TermResize { id, task, session, .. } | Client::TermClose { id, task, session } | Client::TermScroll { id, task, session, .. } => {
+        Client::TermInput { id, task, session, .. }
+        | Client::TermResize { id, task, session, .. }
+        | Client::TermClose { id, task, session }
+        | Client::TermScroll { id, task, session, .. }
+        | Client::TermLook { id, task, session, .. } => {
             (id.clone(), task.clone(), session.clone())
         }
         _ => return Server::Error { id: Json::Null, code: Code::UnknownAction, why: "not a terminal action".into() },
@@ -361,6 +370,7 @@ fn term_action(terms: &Terminals, c: Client) -> Server {
             s.scroll(lines);
             Ok(())
         }
+        Client::TermLook { look, .. } => s.set_look(&look),
         Client::TermClose { .. } => {
             if task == YOU { terms.you.close(&task, &session) } else { terms.agents.as_ref().is_some_and(|a| a.close(&task, &session)) };
             Ok(())
@@ -380,7 +390,7 @@ fn send(out: &Outbox, mut stream: UnixStream) {
         let Some(mut line) = out.take(Duration::from_secs(1)) else { continue };
         if let Server::Hello(h) = &mut line {
             h.topics.push("term".into());
-            h.actions.extend(["term.input", "term.resize", "term.open", "term.close", "term.scroll"].map(String::from));
+            h.actions.extend(["term.input", "term.resize", "term.open", "term.close", "term.scroll", "term.look"].map(String::from));
         }
         let mut text = line_of(&line);
         text.push('\n');

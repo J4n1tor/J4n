@@ -19,10 +19,10 @@ const PROSE_MAX: f32 = 580.0;
 /// A table in a reply is no wider than this.
 const TABLE_MAX: f32 = 560.0;
 /// The state glyph's column in an item row; the why line starts under the goal, past it and the row's gap.
-const GLYPH_W: f32 = 10.0;
+pub(super) const GLYPH_W: f32 = 10.0;
 
 /// Element ids unique to a turn and a part of it.
-fn eid(turn: &str, part: &str) -> ElementId {
+pub(super) fn eid(turn: &str, part: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("{turn}-{part}")))
 }
 
@@ -35,7 +35,9 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     let t = theme.t;
     let last = ix + 1 == chat.turns.len();
     // A turn no agent answered (a line that steered or answered a task at work, which its own turn shows) has no header.
-    let mut answer = div().flex().flex_col().gap(px(sp::S10)).when(!turn.by.agent.is_empty() || turn.split.is_some(), |d| d.child(header(&t, turn, snap.now)));
+    // A plan's card is the turn's head: the join's agent and time are on its rows.
+    let planned = turn.blocks.iter().any(|b| matches!(b, Block::Plan(_)));
+    let mut answer = div().flex().flex_col().gap(px(sp::S10)).when((!turn.by.agent.is_empty() || turn.split.is_some()) && !planned, |d| d.child(header(&t, turn, snap.now)));
     if let Some(split) = &turn.split {
         answer = answer.child(done_line(&theme, split)).child(items(&theme, turn, split, ix, &snap.open, view));
     }
@@ -52,6 +54,7 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     let project = crate::source::live::attached().unwrap_or_default();
     for (n, piece) in pieces.iter().enumerate() {
         answer = answer.child(match piece {
+            Shown::Block(Block::Plan(card)) => super::plan::card(&theme, &snap.id, turn, card, ix, &snap.open, snap.now, s, store, view),
             Shown::Block(block) => block_el(&t, block, tail.filter(|_| n + 1 == pieces.len())),
             Shown::Steps(run) => steps_feed(&t, run, &project).into_any_element(),
             Shown::Earlier { n, open } => earlier(&t, &turn.key, *n, *open, ix, view).into_any_element(),
@@ -261,8 +264,8 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
             .line_height(relative(ty::PROSE_LINE))
             .child(SharedString::from(text.clone()))
             .into_any_element(),
-        // drawn by the feed, in a column with its neighbours
-        Block::Step(_) => div().into_any_element(),
+        // drawn by the feed, in a column with its neighbours; the plan's card by `plan`
+        Block::Step(_) | Block::Plan(_) => div().into_any_element(),
     }
 }
 
@@ -578,7 +581,7 @@ fn feed_column(t: &Tokens) -> Div {
     div().flex().flex_col().gap(px(sp::S4)).border_l_2().border_color(t.border_subtle).pl(px(sp::S12)).text_size(px(ty::ROW))
 }
 
-fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
+pub(super) fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
     let line_h = (ty::ROW * ty::PROSE_LINE).round();
     let (glyph, colour) = match (step.icon.as_str(), step.failed) {
         (_, true) => ("✗", t.error),

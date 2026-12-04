@@ -333,11 +333,16 @@ fn term_feed(feed: &TermFeed, tx: &UnboundedSender<Incoming>) {
     }
 }
 
+/// At most this many chats of a plan's parts are watched at once.
+const PART_FEEDS: usize = 6;
+
 /// The chat feeds: one per chat on screen, by pane.
 #[derive(Default)]
 struct Feeds {
     left: Option<Feed>,
     right: Option<Feed>,
+    /// The chats of the parts of the plans on screen: their cards draw each part's last steps.
+    parts: Vec<Feed>,
     /// Each feed's writing half, shared with the [`super::Outbox`].
     writers: super::Feeds,
 }
@@ -375,8 +380,26 @@ impl Feeds {
         let open: Vec<&str> = s.chats.open(&s.ui.closed).map(|c| c.id.as_str()).collect();
         let left = open.get(s.ui.tab).copied().unwrap_or(s.shell.thread.as_str());
         let right = (s.ui.split && s.ui.split_tab != s.ui.tab).then(|| open.get(s.ui.split_tab).copied()).flatten().filter(|r| *r != left);
+        // a part's feed that is no longer wanted ends first: a pane's new feed of the same chat keeps its writing half
+        let mut want: Vec<String> = Vec::new();
+        for chat in [Some(left), right].into_iter().flatten() {
+            for c in s.chats.part_chats(chat, PART_FEEDS) {
+                if c.as_str() != left && Some(c.as_str()) != right && !want.contains(&c) {
+                    want.push(c);
+                }
+            }
+        }
+        want.truncate(PART_FEEDS);
+        let (kept, gone): (Vec<Feed>, Vec<Feed>) = std::mem::take(&mut self.parts).into_iter().partition(|f| want.contains(&f.thread));
+        gone.into_iter().for_each(Feed::end);
+        self.parts = kept;
         Self::keep(&mut self.left, Some(left).filter(|l| !l.is_empty()), tx, &self.writers);
         Self::keep(&mut self.right, right, tx, &self.writers);
+        for chat in want {
+            if !self.parts.iter().any(|f| f.thread == chat) {
+                self.parts.push(Feed::start(chat, tx.clone(), self.writers.clone()));
+            }
+        }
     }
 
     fn keep(feed: &mut Option<Feed>, want: Option<&str>, tx: &UnboundedSender<Incoming>, writers: &super::Feeds) {

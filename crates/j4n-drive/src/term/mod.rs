@@ -15,6 +15,7 @@
 
 pub mod class;
 pub mod keys;
+pub mod marks;
 pub mod wall;
 
 use alacritty_terminal::event::{Event, EventListener};
@@ -268,6 +269,7 @@ impl EventListener for Sink {
 struct Emu {
     term: Term<Sink>,
     parser: Processor,
+    marks: marks::Marks,
 }
 
 /// The last move a send made, for the `term` topic's strip: who chose it and how.
@@ -308,6 +310,10 @@ pub struct Session {
     pub typed: AtomicU64,
     /// The order of the starts in this process: the `term` topic follows the newest.
     pub born: u64,
+    /// How the app draws it: `raw`, `blocks` or `compact` (the last two need the shell's marks).
+    look: Mutex<String>,
+    /// A view a task made for the operator ([`Terms::view`]): its program runs walled.
+    pub view: AtomicBool,
 }
 
 /// ANSI 16 of a colour: named colours as they are, the 256-colour cube and RGB to the nearest; the default colours are none.
@@ -382,6 +388,10 @@ impl Session {
     /// What a picker calls the session: its program with its arguments, a shell by its name alone.
     pub fn title(&self) -> String {
         let prog = self.argv.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+        // a question J4n opened as a form: its spec is no title
+        if prog == "j4n" && self.argv.get(1).is_some_and(|w| w == "form") {
+            return "j4n form".into();
+        }
         if matches!(prog.as_str(), "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu") {
             // a command line run through the shell ([`Terms::run`]) is called by its line
             return match self.argv.get(1..3) {
@@ -390,6 +400,17 @@ impl Session {
             };
         }
         std::iter::once(prog).chain(self.argv.iter().skip(1).cloned()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Draw it as `raw`, `blocks` or `compact`.
+    pub fn set_look(&self, look: &str) -> Result<(), String> {
+        if !matches!(look, "raw" | "blocks" | "compact") {
+            return Err(format!("`{look}` is no look of a terminal: raw, blocks or compact"));
+        }
+        *lock(&self.look) = look.to_string();
+        *lock(&self.seq) += 1;
+        self.changed.notify_all();
+        Ok(())
     }
 
     /// Whether the operator typed into this session: code's sends are refused from then on.
@@ -407,6 +428,16 @@ impl Session {
         v["paste"] = json!(sc.paste);
         v["task"] = json!(self.task);
         v["session"] = json!(self.name);
+        let look = lock(&self.look).clone();
+        // the blocks go only to a client that draws them: the value is sent again at each change of the screen
+        let marks = {
+            let emu = lock(&self.emu);
+            emu.marks.json(&emu.term, look != "raw")
+        };
+        if let (Some(o), Json::Object(m)) = (v.as_object_mut(), marks) {
+            o.extend(m);
+        }
+        v["look"] = json!(look);
         // the argv as the screen is: after the Redactor, since a client of the socket shows it
         v["argv"] = json!(self.argv.iter().map(|w| self.red.scrub(w)).collect::<Vec<_>>());
         let lm = lock(&self.last_move).clone();
@@ -659,24 +690,66 @@ pub struct Terms {
     reaper: std::sync::Once,
     /// The size the app's pane last gave a session: a new one starts at it, so a program draws once for the pane it is shown in.
     pane: Mutex<(u16, u16)>,
+    /// Where the rc files that add the prompt marks to an operator's shell are written; none: the shell starts without them.
+    rc: Mutex<Option<PathBuf>>,
 }
 
 impl Terms {
     pub fn new(walls: wall::Walls, red: Redactor, idle: Duration) -> Arc<Terms> {
-        Arc::new(Terms { sessions: Mutex::default(), idle, walls, red, reaper: std::sync::Once::new(), per_task: PER_TASK, cap: PER_PROCESS, reaps: true, pane: Mutex::default() })
+        Arc::new(Terms { sessions: Mutex::default(), idle, walls, red, reaper: std::sync::Once::new(), per_task: PER_TASK, cap: PER_PROCESS, reaps: true, pane: Mutex::default(), rc: Mutex::default() })
     }
 
     /// The operator's own terminals: the task [`YOU`], at most [`PER_YOU`], none closed for being idle, started with no walls by
     /// [`Terms::open`]. Apart from the agents' sessions: a task's verbs never see them.
     pub fn operator(red: Redactor) -> Arc<Terms> {
         let walls = wall::Walls { mem: None, path: None, manager: Vec::new() };
-        Arc::new(Terms { sessions: Mutex::default(), idle: Duration::MAX, walls, red, reaper: std::sync::Once::new(), per_task: PER_YOU, cap: PER_YOU, reaps: false, pane: Mutex::default() })
+        Arc::new(Terms { sessions: Mutex::default(), idle: Duration::MAX, walls, red, reaper: std::sync::Once::new(), per_task: PER_YOU, cap: PER_YOU, reaps: false, pane: Mutex::default(), rc: Mutex::default() })
     }
 
-    /// Start a terminal of the operator's: `argv` (none: the operator's login shell, `$SHELL -l`) in `cwd`, in the operator's own
-    /// environment with the terminal's names set, as the lowest free name `1`…`6`.
+    /// The folder the rc files of the operator's shells are written to: from then on a bash or a zsh started with no program speaks the
+    /// prompt marks, so the app can draw it as blocks.
+    pub fn marks_in(&self, dir: PathBuf) {
+        *lock(&self.rc) = Some(dir);
+    }
+
+    /// The operator's login shell (`$SHELL`), with the prompt marks where it is a bash or a zsh and the rc folder is set: bash reads the
+    /// J4n rc (the login files, then the marks) in place of its own, zsh starts from a `ZDOTDIR` of J4n's that hands it back.
+    fn shell(&self, env: &mut Vec<(String, String)>) -> Vec<String> {
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        let login = vec![shell.clone(), "-l".into()];
+        let Some(dir) = lock(&self.rc).clone() else { return login };
+        let write = |name: &str, text: &str| std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(name), text)).is_ok();
+        match shell.rsplit('/').next().unwrap_or_default() {
+            "bash" if write("bashrc", marks::BASHRC) => vec![shell, "--rcfile".into(), dir.join("bashrc").display().to_string(), "-i".into()],
+            "zsh" if marks::zsh().iter().all(|(name, text)| write(&format!("zsh/{name}"), text)) => {
+                let theirs = env.iter().find(|(k, _)| k == "ZDOTDIR").map(|(_, v)| v.clone());
+                env.retain(|(k, _)| k != "ZDOTDIR");
+                env.push(("ZDOTDIR".into(), dir.join("zsh").display().to_string()));
+                env.extend(theirs.map(|v| ("J4N_ZDOTDIR".to_string(), v)));
+                login
+            }
+            _ => login,
+        }
+    }
+
+    /// Start a terminal of the operator's: `argv` (none: the operator's login shell, with the prompt marks where it can have them) in
+    /// `cwd`, in the operator's own environment with the terminal's names set, as the lowest free name `1`…`6`.
     pub fn open(self: &Arc<Self>, argv: Vec<String>, cwd: PathBuf, cols: u16, rows: u16) -> Result<Arc<Session>, String> {
-        let argv = if argv.iter().all(|w| w.trim().is_empty()) { vec![std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into()), "-l".into()] } else { argv };
+        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "COLUMNS" | "LINES" | "J4N_IN_TASK")).collect();
+        env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
+        let argv = if argv.iter().all(|w| w.trim().is_empty()) { self.shell(&mut env) } else { argv };
+        self.place(argv.clone(), argv, cwd, (cols, rows), env)
+    }
+
+    /// Start a view a task made for the operator in a terminal of the operator's: `argv` as the picker names it, `launched` as the task's
+    /// walls made it, in `env` (the task's, not the operator's).
+    pub fn view(self: &Arc<Self>, argv: Vec<String>, launched: Vec<String>, cwd: PathBuf, env: Vec<(String, String)>) -> Result<Arc<Session>, String> {
+        let s = self.place(argv, launched, cwd, (0, 0), env)?;
+        s.view.store(true, Ordering::SeqCst);
+        Ok(s)
+    }
+
+    fn place(self: &Arc<Self>, argv: Vec<String>, launched: Vec<String>, cwd: PathBuf, (cols, rows): (u16, u16), env: Vec<(String, String)>) -> Result<Arc<Session>, String> {
         if !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
@@ -687,11 +760,9 @@ impl Terms {
         let name = name.ok_or_else(|| format!("at most {} terminals are open at once; close one first", self.per_task))?;
         // an ended terminal of that name gives its place to the new one
         self.close(YOU, &name);
-        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "COLUMNS" | "LINES" | "J4N_IN_TASK")).collect();
-        env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
         let (cols, rows) = if cols == 0 || rows == 0 { *lock(&self.pane) } else { (cols, rows) };
-        let spec = Spec { task: YOU.into(), name, argv: argv.clone(), cwd, cols, rows, env, project: false };
-        self.start(&spec, argv).map(|(s, _)| s)
+        let spec = Spec { task: YOU.into(), name, argv, cwd, cols, rows, env, project: false };
+        self.start(&spec, launched).map(|(s, _)| s)
     }
 
     /// Start the command line `line` in a terminal of the operator's, through their shell (`$SHELL -c`), in `cwd`: the line runs as it
@@ -715,7 +786,7 @@ impl Terms {
         let mut v = self.all();
         v.sort_by_key(|s| s.born);
         v.iter()
-            .map(|s| json!({ "id": Session::key(&s.task, &s.name), "task": s.task, "session": s.name, "title": s.red.scrub(&s.title()), "kind": if s.task == YOU { "you" } else { "agent" }, "alive": s.exited().is_none() }))
+            .map(|s| json!({ "id": Session::key(&s.task, &s.name), "task": s.task, "session": s.name, "title": s.red.scrub(&s.title()), "kind": if s.view.load(Ordering::SeqCst) { "view" } else if s.task == YOU { "you" } else { "agent" }, "alive": s.exited().is_none() }))
             .collect()
     }
 
@@ -887,7 +958,7 @@ fn spawn(spec: &Spec, launched: Vec<String>, red: Redactor) -> Result<Arc<Sessio
         project: spec.project,
         pid,
         master: Mutex::new(file),
-        emu: Mutex::new(Emu { term, parser: Processor::new() }),
+        emu: Mutex::new(Emu { term, parser: Processor::new(), marks: marks::Marks::default() }),
         sink,
         seq: Mutex::new(0),
         changed: Condvar::new(),
@@ -900,6 +971,8 @@ fn spawn(spec: &Spec, launched: Vec<String>, red: Redactor) -> Result<Arc<Sessio
         stall: Mutex::new((0, 0)),
         typed: AtomicU64::new(0),
         born: BORN.fetch_add(1, Ordering::SeqCst),
+        look: Mutex::new("raw".into()),
+        view: AtomicBool::new(false),
     });
     // the reaper of the child: its exit code, and the wake of every waiter
     {
@@ -930,8 +1003,15 @@ fn spawn(spec: &Spec, launched: Vec<String>, red: Redactor) -> Result<Arc<Sessio
                 let Some(s) = s.upgrade() else { break };
                 let replies = {
                     let mut emu = lock(&s.emu);
-                    let Emu { term, parser } = &mut *emu;
-                    parser.advance(term, &buf[..n]);
+                    let Emu { term, parser, marks } = &mut *emu;
+                    // the bytes up to each prompt mark first, so the mark is taken where the cursor is at it
+                    let mut at = 0;
+                    for (end, m) in marks.scan.feed(&buf[..n]) {
+                        parser.advance(term, &buf[at..end]);
+                        marks.take(m, term, &s.red);
+                        at = end;
+                    }
+                    parser.advance(term, &buf[at..n]);
                     std::mem::take(&mut *lock(&s.sink.0))
                 };
                 if !replies.is_empty() && !s.closed.load(Ordering::SeqCst) {

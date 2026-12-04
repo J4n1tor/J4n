@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What a doer with a shell is told while the app is attached; `{layout}` is [`Desk::line`].
-pub const TELL: &str = "The operator watches J4n's desktop app. Layout now: {layout}. To run a program for the operator to see or use (a game, a server, a TUI, a long command), run `j4n term run '<command>'` from your shell: it opens a tab in the app's Terminal panel in this folder and prints the tab's id and first lines (`j4n term read <id>` shows its screen later). Never open terminal windows (foot, xterm, kitty, gnome-terminal) or tmux/screen for the operator.";
+pub const TELL: &str = "The operator watches J4n's desktop app. Layout now: {layout}. To run a program for the operator to see or use (a game, a server, a TUI, a long command), run `j4n term run '<command>'` from your shell: it opens a tab in the app's Terminal panel in this folder and prints the tab's id and first lines (`j4n term read <id>` shows its screen later). To show the operator something the app cannot (a picker, a table to browse), write a small script and run it with `j4n term view '<command>'`: it runs walled, with no network. Never open terminal windows (foot, xterm, kitty, gnome-terminal) or tmux/screen for the operator.";
 
 static CONN: AtomicU64 = AtomicU64::new(1);
 

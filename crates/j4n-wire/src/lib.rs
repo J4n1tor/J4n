@@ -156,6 +156,14 @@ pub enum Client {
         #[serde(default)] session: String,
         #[serde(default)] lines: i32,
     },
+    /// Draw a session as `raw`, `blocks` or `compact` (the last two from the shell's prompt marks); the session keeps it.
+    #[serde(rename = "term.look")]
+    TermLook {
+        #[serde(default)] id: Json,
+        #[serde(default)] task: String,
+        #[serde(default)] session: String,
+        #[serde(default)] look: String,
+    },
     /// Where the app shows its panels now, sent when it connects and when they move: J4n tells its doers and its read of a line, while
     /// the connection that said it is open.
     Layout {

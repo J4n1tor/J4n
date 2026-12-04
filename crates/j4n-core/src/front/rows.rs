@@ -167,8 +167,14 @@ pub struct Rows {
     /// The approvals put to the operator, by the question's task: the lane that asked and what the approval is for (the command, the path). In the
     /// group view the answer of one is a word on the asker's step.
     approvals: HashMap<String, (String, String)>,
-    /// The rows the group view leaves out, by key: an approval answered, whose word stands on its step.
+    /// The rows left out, by key: in the group view an approval answered, whose word stands on its step; the rows that said a plan as it came, once its card is made.
     dropped: std::collections::HashSet<String>,
+    /// The rows that say the plan of the line as it comes (`chat.note` with `of: plan`), until its card takes their place.
+    plan_notes: Vec<String>,
+    /// The tasks that worked each part of a plan, by the part's chat, in the order they were routed (a part sent back runs again as a task of its own).
+    routed: HashMap<String, Vec<String>>,
+    /// The rows of the plans' cards.
+    cards: Vec<usize>,
     /// An approval's word that waits, by its lane, for the command it is about: a doer that names its call by a description reports the command apart.
     held: HashMap<String, (String, &'static str, usize)>,
     /// The group view: the lanes that still worked when a newer line was typed, by key, and the line they now hang from.
@@ -334,7 +340,7 @@ impl Rows {
         out
     }
 
-    /// `rows`, as [`rows`](Rows::rows) gave them, with what each is as data, for a client that words it itself: `kind` (`turn`, `lane`,
+    /// `rows`, as [`rows`](Rows::rows) gave them, with what each is as data, for a client that words it itself: `kind` (`turn`, `lane`, `plan`,
     /// `step`, `message` or `note`) and `at_ms` on every row; the `task` on a lane and on what hangs from it; and on a lane its `doer`, `model`,
     /// `state` and `usd_micros`. What the data held stays.
     pub fn typed(&self, rows: &mut [Row]) {
@@ -351,6 +357,7 @@ impl Rows {
             let kind = match lane {
                 Some(_) => "lane",
                 None if d.get("message").is_some() => "message",
+            None if d.get("plan_card").is_some() => "plan",
                 None if r.parent.is_none() && r.by == By::Operator => "turn",
                 None if r.parent.is_none() || r.by == By::Core => "note",
                 None => "step",
@@ -727,6 +734,17 @@ impl Rows {
             }
             "chat.message" | "chat.message.delivered" => self.mail(ev),
             "chat.ended" | "chat.checked" | "chat.merged" | "chat.plan" => self.orchestrated(ev),
+            "orchestrate.plan" => self.planned(ev),
+            // the operator stopped the plan: its card says so, and its stop is gone
+            "plan.stopped" => {
+                if let Some(card) = self.cards.last().and_then(|at| self.rows[*at].data.as_mut()).and_then(|c| c.get_mut("plan_card")) {
+                    card["stopped"] = Json::from(true);
+                }
+            }
+            "plan.routed" | "second.wire" => {
+                self.routed(ev);
+                self.noted(ev);
+            }
             "orchestrate.looked" if self.group.is_some() => self.looked(ev),
             // what the read came to is said by its head in the group view; the note says it to every other reader
             "chat.note" if self.group.is_some() && s(d, "read") == "read" && std::mem::take(&mut self.read_said) => {}
@@ -819,6 +837,92 @@ impl Rows {
         let r = &mut self.rows[at];
         (r.cells, r.by) = (cells, By::Core);
         r.detail = if why.is_empty() { Vec::new() } else { vec![cell(clip(why, LINE_MAX), Tone::Dim)] };
+    }
+
+    /// The plan the intake's planner wrote (`orchestrate.plan`): one row in the place of the rows that said it as it came, its words a line each under it
+    /// for a reader of words, and the whole plan as data (`plan_card`) for a screen that draws it: who planned, the roadmap, the tips and the rest, each
+    /// part with its chat and the tasks that worked it, and who joins the parts. A plan that came to nothing has no card: its note says why.
+    fn planned(&mut self, ev: &Ev) {
+        let d = &ev.data;
+        if d.get("error").is_some() {
+            return;
+        }
+        let list = |k: &str| d.get(k).and_then(Json::as_array).cloned().unwrap_or_default();
+        let chats: HashMap<String, String> = list("started").iter().map(|c| (s(c, "id").to_string(), s(c, "chat").to_string())).collect();
+        let on = |v: &Json| ["doer", "model", "effort"].iter().map(|k| s(v, k)).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ");
+        let mut lines = Vec::new();
+        let roadmap: Vec<String> = list("roadmap").iter().filter_map(Json::as_str).enumerate().map(|(n, r)| format!("{} {}", n + 1, clip(r, 40))).collect();
+        if !roadmap.is_empty() {
+            lines.push(roadmap.join(" → "));
+        }
+        let parts: Vec<Json> = list("parts")
+            .iter()
+            .map(|p| {
+                let chat = chats.get(s(p, "id")).cloned().unwrap_or_default();
+                lines.push(format!("{}  {}  {}", s(p, "id"), on(p), clip(s(p, "goal"), 90)));
+                let tasks = self.routed.get(&chat).cloned().unwrap_or_default();
+                serde_json::json!({ "id": s(p, "id"), "goal": s(p, "goal"), "doer": s(p, "doer"), "model": s(p, "model"), "effort": s(p, "effort"), "mode": s(p, "mode"), "chat": chat, "tasks": tasks })
+            })
+            .collect();
+        let tips: Vec<&str> = d.get("tips").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+        if !tips.is_empty() {
+            lines.push(clip(&format!("tips · {}", tips.join(" · ")), LINE_MAX));
+        }
+        if !s(d, "advice").is_empty() {
+            lines.push(clip(&format!("advice · {}", s(d, "advice")), LINE_MAX));
+        }
+        let planner = d.get("planner").cloned().unwrap_or_default();
+        let head = match on(&planner) {
+            w if w.is_empty() => "plan".to_string(),
+            w => format!("plan · {w}"),
+        };
+        let (doer, model) = self.bound.clone().unwrap_or_default();
+        let card = serde_json::json!({
+            "planner": { "doer": s(&planner, "doer"), "model": s(&planner, "model"), "effort": s(&planner, "effort"), "ms": planner.get("ms"), "usd": planner.get("usd") },
+            "roadmap": list("roadmap"), "map": d.get("map"), "tips": list("tips"), "advice": s(d, "advice"), "risks": list("risks"),
+            "questions": list("questions").iter().map(|q| serde_json::json!({ "q": s(q, "q"), "answer": q.get("answer") })).collect::<Vec<_>>(),
+            "parts": parts, "stays": list("stays"), "join": { "doer": doer, "model": model, "task": null }, "tell_waits": d.get("tell_waits").and_then(Json::as_bool).unwrap_or(false),
+        });
+        let (turn, key) = (self.turn_key(ev), self.key(ev));
+        let mut r = row(&key, &turn, By::Core, vec![Cell::with_icon("round", head, Tone::Plain), cell("", Tone::Dim), cell(time_of_day(ev.at_ms, self.zone), Tone::Dim)]);
+        r.detail = lines.into_iter().map(|l| cell(l, Tone::Dim)).collect();
+        r.data = Some(stamped(serde_json::json!({ "plan_card": card }), ev.at_ms));
+        let at = self.push(r);
+        self.cards.push(at);
+        self.dropped.extend(std::mem::take(&mut self.plan_notes));
+    }
+
+    /// A part of a plan given to a task (`plan.routed`: its first, or the task that works it again after it was sent back), and the turn that joins the
+    /// parts (`second.wire`): the cards say them.
+    fn routed(&mut self, ev: &Ev) {
+        let d = &ev.data;
+        let task = s(d, "task");
+        if task.is_empty() {
+            return;
+        }
+        if ev.kind == "second.wire" {
+            // the parts that were stopped are held, not laid in: the card does not say them done
+            let held: Vec<&str> = d.get("held").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+            if let Some(card) = self.cards.last().and_then(|at| self.rows[*at].data.as_mut()).and_then(|c| c.get_mut("plan_card")) {
+                card["join"]["task"] = Json::from(task);
+                for p in card["parts"].as_array_mut().into_iter().flatten() {
+                    p["held"] = Json::from(p.get("chat").and_then(Json::as_str).is_some_and(|c| held.contains(&c)));
+                }
+            }
+            return;
+        }
+        let chat = s(d, "id");
+        let tasks = self.routed.entry(chat.to_string()).or_default();
+        if !tasks.iter().any(|t| t == task) {
+            tasks.push(task.to_string());
+        }
+        let tasks = Json::from(tasks.clone());
+        for at in &self.cards {
+            let parts = self.rows[*at].data.as_mut().and_then(|c| c.pointer_mut("/plan_card/parts")).and_then(Json::as_array_mut);
+            for p in parts.into_iter().flatten().filter(|p| p.get("chat").and_then(Json::as_str) == Some(chat)) {
+                p["tasks"] = tasks.clone();
+            }
+        }
     }
 
     /// What the orchestrator says of its chats: a chat's turn that ended, as a preview of its answer (the row is the door: `⏎` goes in), the word
@@ -986,6 +1090,15 @@ impl Rows {
         }
         if ev.kind == "chat.note" && s(&ev.data, "read") == "reading" {
             self.reading = Some(at);
+        }
+        // a row that says the plan in words gives way to its card: at once when the card of its turn is made, else when it comes
+        if ev.kind == "chat.note" && s(&ev.data, "of") == "plan" {
+            let key = self.rows[at].key.clone();
+            if self.cards.last().is_some_and(|c| self.rows[*c].parent == self.rows[at].parent) {
+                self.dropped.insert(key);
+            } else {
+                self.plan_notes.push(key);
+            }
         }
         // a note that leads somewhere carries its act: the screen does it on `⏎` while the row is the newest
         if let Some(act) = ev.data.get("act").and_then(|a| serde_json::from_value::<j4n_proto::Act>(a.clone()).ok()) {

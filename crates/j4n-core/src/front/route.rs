@@ -26,6 +26,12 @@ fn chat_piece(item: &Item) -> bool {
     item.chat_part()
 }
 
+/// An open plan that runs in chats (a split, or a plan of the intake): a stop stops it as one. A stop in a plan of the main lane's own items stops
+/// the turn, and its item is the next one again.
+fn split(plan: &Plan) -> bool {
+    plan.open() && plan.items.iter().any(|i| i.chat)
+}
+
 /// The words an item is given to work on.
 fn text_of(item: &Item) -> String {
     let back = if item.state == "sent-back" { format!("\nSent back ({} of {}): {}", item.sends, crate::branch::SENDS, item.result) } else { String::new() };
@@ -84,7 +90,7 @@ impl Front {
         let switch = self.lanes_now();
         let Some(keeper) = self.0.keeper.as_ref().filter(|_| switch != Switch::Single || self.part_run(thread) || self.planned(thread)) else { return };
         let _one = self.0.plan_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(plan) = keeper.plan(thread).filter(|p| p.open() && p.asked.is_none() && p.pending.is_none()) else { return };
+        let Some(plan) = keeper.plan(thread).filter(|p| p.open() && p.asked.is_none() && p.pending.is_none() && p.stopped.is_none()) else { return };
         let Some(b) = self.binding(thread) else { return };
         let busy = self.settled(thread).is_none();
         let ctx = Ctx { switch, rules: self.0.cfg().branches.clone(), written: self.written(&plan), asked: self.0.tasks.book().open_asks().iter().any(|a| a.thread == thread) };
@@ -123,6 +129,59 @@ impl Front {
             }
             self.inline_start(thread, item, &verdict, &b);
         }
+    }
+
+    /// The thread whose plan `task` works for: an item's task or its check or review, a task of one of the plan's chats, or a turn of the
+    /// thread itself while its plan is open; once the plan is stopped, a task of the thread or its chats queued before the stop.
+    pub(super) fn plan_holding(&self, task: &str) -> Option<String> {
+        let keeper = self.0.keeper.as_ref()?;
+        let row = self.0.tasks.book().get(task)?;
+        let here = row.spec.thread.clone()?;
+        // a chat of a plan is an item of its thread's plan by its own id; a plan that names the task or its chat comes before the thread's own
+        let find = |named: bool| {
+            keeper.threads().into_iter().find(|top| {
+                let Some(plan) = keeper.plan(top) else { return false };
+                let mine = if named { plan.gone.contains(&here) || plan.items.iter().any(|i| i.id == here || i.task == task || i.side == task) } else { *top == here };
+                // once stopped, a task of the thread or its chats from before the stop is one the stop already ended
+                match plan.stopped {
+                    Some(at) => mine && row.queued_ms <= at,
+                    None => mine && split(&plan),
+                }
+            })
+        };
+        find(true).or_else(|| find(false))
+    }
+
+    /// Stop the open plan of `thread` that runs in chats as one: what is open in it is dropped (the parts not started, the checks and reviews, the join), each of its tasks
+    /// that runs is stopped by `ctl`, and one row says how many parts were stopped. `None`: no plan works here. A stopped plan starts nothing again.
+    pub(super) fn plan_stop(&self, thread: &str, ctl: crate::task::Ctl) -> Option<usize> {
+        let keeper = self.0.keeper.as_ref()?;
+        let (parts, tasks) = {
+            let _one = self.0.plan_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let plan = keeper.plan(thread).filter(|p| split(p) && p.stopped.is_none())?;
+            let open: Vec<&Item> = plan.items.iter().filter(|i| !i.done()).collect();
+            let chats: BTreeSet<&str> = open.iter().map(|i| i.id.as_str()).collect();
+            let book = self.0.tasks.book();
+            let mut tasks: Vec<String> = book
+                .open()
+                .into_iter()
+                .filter(|r| r.spec.doer != crate::task::HUMAN)
+                .filter(|r| {
+                    let at = r.spec.thread.as_deref().unwrap_or_default();
+                    at == thread || open.iter().any(|i| i.task == r.id || i.side == r.id) || chats.contains(at)
+                })
+                .map(|r| r.id)
+                .collect();
+            tasks.sort();
+            let parts: Vec<String> = open.iter().map(|i| i.id.clone()).collect();
+            self.write(thread, "plan.stopped", Actor::Operator, json!({ "parts": parts, "tasks": tasks }));
+            (parts.len(), tasks)
+        };
+        self.note(thread, &format!("plan stopped: {parts} part{} stopped", if parts == 1 { "" } else { "s" }), "warn");
+        for t in &tasks {
+            let _ = self.0.tasks.ctl(t, ctl.clone(), Actor::Operator);
+        }
+        Some(parts)
     }
 
     fn routed(&self, thread: &str, item: &Item, place: &str, verdict: &Verdict, task: &str, extra: Json) {

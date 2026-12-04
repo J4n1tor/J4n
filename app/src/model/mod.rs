@@ -77,6 +77,7 @@ impl Store {
             Server::Value { .. } | Server::Same { .. } => {}
             Server::Asks { open, .. } => {
                 approval::from_asks(self, &open);
+                term_browser::route_forms(&mut self.term, &open);
                 self.announce(crate::now_ms());
             }
             Server::Events { events, .. } => tasks::from_events(self, &events),

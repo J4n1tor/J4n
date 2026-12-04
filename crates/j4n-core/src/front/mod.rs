@@ -1106,6 +1106,17 @@ impl Front {
             j4n_proto::Control::Abort => (Ctl::Abort, Said::Command("stop".into())),
             j4n_proto::Control::Kill => (Ctl::Kill, Said::Command("kill".into())),
         };
+        // a stop of a task of a plan stops the whole plan; the stops that follow it for the plan's other tasks find them over or stopping, and
+        // a task the plan's stop did not reach is stopped as it is
+        if matches!(ctl, Ctl::Abort | Ctl::Kill)
+            && let Some(top) = self.plan_holding(task)
+        {
+            self.plan_stop(&top, ctl.clone());
+            if self.0.tasks.book().get(task).is_some_and(|r| !r.state.is_terminal()) {
+                let _ = self.0.tasks.ctl(task, ctl, Actor::Operator);
+            }
+            return said;
+        }
         match self.0.tasks.ctl(task, ctl, Actor::Operator) {
             Ok(()) => said,
             Err(p) => self.refuse(thread, p.msg),
@@ -2113,6 +2124,11 @@ impl Front {
             "stop" | "kill" => {
                 // a line that waits for a reflex's judge or the operator's yes is dropped too
                 let dropped = self.reflex_drop(thread);
+                // the thread's open plan is stopped as one: its parts, its checks and reviews, and its join
+                if self.plan_stop(thread, if cmd.name == "stop" { Ctl::Abort } else { Ctl::Kill }).is_some() {
+                    self.cool_stale(Some(thread));
+                    return said;
+                }
                 let Some(row) = running else {
                     if dropped {
                         return said;

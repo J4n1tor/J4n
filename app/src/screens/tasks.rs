@@ -70,7 +70,7 @@ pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, cx: &mut App) {
 }
 
 /// Brings a chat to the front as the tab in focus, opening its tab again if it was closed.
-fn show_chat(s: &mut Store, id: &str) {
+pub(crate) fn show_chat(s: &mut Store, id: &str) {
     s.ui.closed.retain(|c| c != id);
     let at = s.chats.open(&s.ui.closed).position(|c| c.id == id);
     if let Some(n) = at {

@@ -99,7 +99,7 @@ fn fail(why: impl Into<String>) -> ToolOut {
 }
 
 /// The child's whole environment: a terminal, no pager and no editor (both are ways to a shell), and no key of J4n's.
-fn child_env(site: &Site) -> Vec<(String, String)> {
+pub(crate) fn child_env(site: &Site) -> Vec<(String, String)> {
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
     let mut env: Vec<(String, String)> = [("PATH", path.as_str()), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("COLORTERM", ""), ("PAGER", "cat"), ("GIT_PAGER", "cat"), ("MANPAGER", "cat"), ("EDITOR", "false"), ("VISUAL", "false")].iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     if let Ok(h) = std::env::var("HOME") {

@@ -1,4 +1,4 @@
-< {"actions":["say","answer","control","set","run","enter","leave","window","watch","unwatch","layout","bye","term.input","term.resize","term.open","term.close","term.scroll"],"api":"#","head":"#","name":"j#n","project":"project","t":"hello","thread":"main","topics":["chat","chats","asks","tasks","usage","settings","busy","log","bind","term"],"version":"#.#.#"}
+< {"actions":["say","answer","control","set","run","enter","leave","window","watch","unwatch","layout","bye","term.input","term.resize","term.open","term.close","term.scroll","term.look"],"api":"#","head":"#","name":"j#n","project":"project","t":"hello","thread":"main","topics":["chat","chats","asks","tasks","usage","settings","busy","log","bind","term"],"version":"#.#.#"}
 > {"id":"#","t":"watch","topic":"chat"}
 > {"id":"#","t":"watch","topic":"asks"}
 > {"id":"#","t":"watch","topic":"busy"}

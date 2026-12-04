@@ -171,7 +171,7 @@ impl Feed {
             }
             Client::Other => return (vec![error(Json::Null, Code::UnknownAction, "this J4n has no such action")], false),
             // served by the data socket beside the feed
-            Client::TermInput { id, .. } | Client::TermResize { id, .. } | Client::TermOpen { id, .. } | Client::TermClose { id, .. } | Client::TermScroll { id, .. } => {
+            Client::TermInput { id, .. } | Client::TermResize { id, .. } | Client::TermOpen { id, .. } | Client::TermClose { id, .. } | Client::TermScroll { id, .. } | Client::TermLook { id, .. } => {
                 return (vec![error(id, Code::UnknownAction, "the terminals are served on the data socket")], false);
             }
             Client::Watch { id, topic: Topic::Busy, thread, .. } => return (self.watch_busy(id, thread), false),

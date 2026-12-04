@@ -320,3 +320,5 @@ fn the_operators_terminals_are_their_own_in_full_colour_and_scroll_back() {
     assert_eq!(you.open(vec![], dir.clone(), 0, 0).unwrap().name, "1", "a closed name is taken again, by the operator's shell");
     you.end(j4n_drive::term::YOU);
 }
+
+mod looks;

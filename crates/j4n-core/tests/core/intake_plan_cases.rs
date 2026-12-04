@@ -2,8 +2,9 @@
 //! plan is shown as rows and kept in the Log (`orchestrate.plan`), its questions are put before any part starts, and the parts start at once as chats with no
 //! yes card, each on the doer, model and effort the planner picked. Their ends gather in the thread the line was typed in. Doers are scripted.
 
-use crate::branch_validate::{CLEAN, Held, Rig3, checker, doer};
+use crate::branch_validate::{CLEAN, Held, Rig3, caps, checker, doer};
 use crate::front_cases::{Fx, chatty, fx_placed};
+use crate::scripted::{Beat, Scripted};
 use j4n_core::front::{Cfg, Said};
 use serde_json::{Value, json};
 
@@ -194,4 +195,66 @@ fn intake_plan_written_by_the_strong_read_starts_its_parts_with_no_second_planne
     assert_eq!((e["planner"]["by"].as_str(), e["planner"]["doer"].as_str(), e["started"].as_array().map(Vec::len)), (Some("read"), Some("strong"), Some(2)), "{e}");
     assert!(f.notes().iter().any(|n| n.starts_with("plan · strong")), "{:?}", f.notes());
     assert_eq!(events(&f, "intake.decided")[0]["pick"], "plan");
+}
+
+/// A plan of two parts that work until they are stopped, `stop` stops it, and the plan is stepped on: nothing of it starts again.
+fn stopped_plan(stop: impl Fn(&Fx, &[j4n_core::task::Row])) -> Fx {
+    let pi = Scripted::with_caps("pi", caps(), vec![vec![Beat::Session("pi-s".into()), Beat::Forever]; 6]);
+    let answer = plan(vec![part("api", &["api/app.py"], "high"), part("cli", &["cli/main.go"], "low")], json!({}));
+    let held = Held::new();
+    let f = fx_placed(vec![chatty("claude", &[&answer, "joined", "joined"]), pi, chatty("cheap", &[READ])], None, vec![held.place()], intake);
+    assert_eq!(f.say(LINE), Said::Nothing, "{}", f.rig.dump());
+    let chats = chat_tasks(&f);
+    assert_eq!(chats.len(), 2, "{}", f.rig.dump());
+    for c in &chats {
+        f.rig.until(&c.id, "ran", |r| r.state == j4n_core::task::State::Running);
+    }
+    stop(&f, &chats);
+    for c in &chats {
+        f.rig.finished(&c.id);
+    }
+    let before = f.tasks().len();
+    for _ in 0..4 {
+        f.front.plan_step("main");
+    }
+    assert_eq!(f.tasks().len(), before, "no part, check, review or join starts again: {}", f.rig.dump());
+    assert!(f.tasks().iter().all(|r| r.state.is_terminal()), "{}", f.rig.dump());
+    let stopped = events(&f, "plan.stopped");
+    assert_eq!(stopped.len(), 1, "{}", f.rig.dump());
+    assert_eq!(stopped[0]["parts"].as_array().map(Vec::len), Some(2), "{}", stopped[0]);
+    assert_eq!(f.notes().iter().filter(|n| n.as_str() == "plan stopped: 2 parts stopped").count(), 1, "{:?}", f.notes());
+    let kept = f.keeper.plan("main").expect("the plan");
+    assert!(kept.stopped.is_some() && kept.items.is_empty() && !kept.open(), "{kept:?}");
+    f
+}
+
+#[test]
+fn a_stop_from_the_plan_card_stops_the_whole_plan_and_nothing_of_it_starts_again() {
+    stopped_plan(|f, chats| {
+        // the card sends a stop for each task it shows: the first stops the plan, the next finds its task stopped
+        for c in chats {
+            assert_eq!(f.front.control("main", &c.id, j4n_proto::Control::Abort), Said::Command("stop".into()), "{}", f.rig.dump());
+        }
+    });
+}
+
+#[test]
+fn stop_typed_while_a_plan_runs_stops_the_whole_plan() {
+    let f = stopped_plan(|f, _| assert!(matches!(f.say(":stop"), Said::Command(_)), "{}", f.rig.dump()));
+    assert!(f.rig.of_kind("chat.note").iter().all(|e| e.data["tone"] != "error"), "{:?}", f.notes());
+}
+
+#[test]
+fn intake_plan_leaves_out_a_part_with_no_goal_and_starts_the_rest() {
+    let empty = json!({ "goal": "", "done": "", "mode": "read", "doer": "pi" });
+    let f = rig(&plan(vec![part("api", &["api/app.py"], "high"), part("cli", &["cli/main.go"], "low"), empty.clone()], json!({})), |_| {});
+    assert_eq!(f.say(LINE), Said::Nothing, "{}", f.rig.dump());
+    assert_eq!(chat_tasks(&f).len(), 2, "{}", f.rig.dump());
+    assert!(f.notes().iter().any(|n| n == "the planner gave part 3 no goal; left out"), "{:?}", f.notes());
+    assert_eq!(events(&f, "orchestrate.plan")[0]["parts"].as_array().map(Vec::len), Some(2));
+    // with no part left, the line goes on as one task
+    let f = rig(&plan(vec![empty], json!({})), |_| {});
+    assert!(matches!(f.say(LINE), Said::Started { .. }), "{}", f.rig.dump());
+    assert!(chat_tasks(&f).is_empty());
+    assert!(f.notes().iter().any(|n| n.starts_with("no plan: no part has a goal (part-1)")), "{:?}", f.notes());
 }

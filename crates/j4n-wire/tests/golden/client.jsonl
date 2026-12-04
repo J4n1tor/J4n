@@ -34,5 +34,6 @@
 {"t":"term.open","id":32,"argv":["htop"],"cwd":"/home/user/project"}
 {"t":"term.close","id":33,"task":"you","session":"2"}
 {"t":"term.scroll","id":34,"task":"you","session":"1","lines":12}
+{"t":"term.look","id":35,"task":"you","session":"1","look":"blocks"}
 {"t":"layout","chat":"left","panels":[{"id":"terminal","place":"bottom","open":true}]}
 {"t":"bye"}

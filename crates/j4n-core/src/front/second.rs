@@ -195,7 +195,9 @@ impl Front {
     pub(super) fn second_step(&self, thread: &str) {
         // nothing runs on the thread; Main's newest turn of work is the one looked at, not an approval or a check that came after it
         let Some(Some(_)) = self.settled(thread) else { return };
-        let main = |r: &Row| r.spec.thread.as_deref() == Some(thread) && r.spec.parent.is_none() && r.spec.doer != crate::task::HUMAN && r.spec.role.as_deref() == Some("work");
+        // a turn of a plan the operator stopped is not reviewed: the stop drops what was queued after it
+        let stopped = self.0.keeper.as_ref().and_then(|k| k.plan(thread)).and_then(|p| p.stopped);
+        let main = |r: &Row| r.spec.thread.as_deref() == Some(thread) && r.spec.parent.is_none() && r.spec.doer != crate::task::HUMAN && r.spec.role.as_deref() == Some("work") && stopped.is_none_or(|at| r.queued_ms > at);
         let reviews = |of: &str| self.0.tasks.book().rows().into_iter().rev().filter(|r| r.spec.parent.as_deref() == Some(of) && r.spec.role.as_deref() == Some("review") && r.spec.input.get("item").and_then(Json::as_str) == Some(ITEM)).collect::<Vec<_>>();
         // the newest that changed something: a turn that only answered (a decision asked of Main while the review ran) does not hide that review's end
         let Some(row) = self.0.tasks.book().rows().into_iter().rev().filter(main).find(|r| !r.state.is_terminal() || !changed(r).is_empty()) else { return };

@@ -2,7 +2,10 @@
 //!
 //! Terminal, live: the `term` topic's session drawn as its screen (rows of text, each one styled text in full colour), the
 //! sessions as tabs in the header with `+` for a new terminal of the operator's own, every key to the program but the app's two
-//! (Ctrl+Space, the prefix; Ctrl+` hides the panel), Ctrl+Shift+V pastes, the wheel and Shift+PgUp/PgDn scroll back. From a
+//! (Ctrl+Space, the prefix; Ctrl+` hides the panel), Ctrl+Shift+V pastes, the wheel and Shift+PgUp/PgDn scroll back. A shell that
+//! speaks the prompt marks can be drawn as blocks (a card per command) or compact (a line per command, a click unfolds it), switched
+//! in the header or with Ctrl+Space then L; a full-screen program shows as its screen while it runs. A question the app has no card
+//! for opens as a `j4n form` tab. From a
 //! fixture: command blocks (the prompt line, the output in the palette's ANSI 16, the foot `exit n · 80ms · by`), a held line
 //! dashed with its card letter, and in the header who has the keys with `take over Ctrl+Space`.
 //!
@@ -14,7 +17,7 @@ mod ansi;
 
 use super::{Registry, Slot};
 use crate::model::approval::CardKind;
-use crate::model::term_browser::{BrowserModel, TermBlock, TermScreen};
+use crate::model::term_browser::{BrowserModel, Look, ShellBlock, TermBlock, TermScreen};
 use crate::model::{Note, Store};
 use crate::parts::{Dot, Grp, GrpItem, GrpTone, MONO_FONT, Press, age, agent_dot, caps, empty_state, kc, model_label, place, r, sp, status_dot, ty, with_key};
 use crate::shell::keys::{BackToInput, OpenPalette, PopOut};
@@ -138,6 +141,10 @@ struct TermView {
     sized: Option<(String, String, u16, u16)>,
     /// Wheel movement not yet a whole line, in pixels.
     wheel: f32,
+    /// The compact lines unfolded, by session and block number.
+    unfolded: std::collections::HashSet<(String, usize)>,
+    /// What the blocks list showed last (the session, its blocks, the live rows): it is kept at its foot when that changes.
+    tail: (String, usize, usize),
     _watch: Subscription,
 }
 
@@ -146,6 +153,12 @@ impl TermView {
         let scroll = ScrollHandle::new();
         scroll.scroll_to_bottom();
         let watch = cx.observe(&store, |this: &mut TermView, store, cx| {
+            // the questions that wait for a form tab: opened here, where the outbox is
+            if !store.read(cx).term.to_open.is_empty() && cx.global::<Outbox>().is_live() {
+                for argv in store.update(cx, |s, _| std::mem::take(&mut s.term.to_open)) {
+                    cx.global::<Outbox>().send(j4n_wire::Client::TermOpen { id: crate::source::next_id(), argv, cwd: String::new() });
+                }
+            }
             let n = store.read(cx).term.blocks.len();
             if n != this.blocks {
                 this.blocks = n;
@@ -168,7 +181,20 @@ impl TermView {
         })
         .detach();
         let blocks = store.read(cx).term.blocks.len();
-        TermView { store, focus: cx.focus_handle(), scroll, blocks, line: String::new(), armed: false, seen: Rc::default(), sized: None, wheel: 0.0, _watch: watch }
+        TermView {
+            store,
+            focus: cx.focus_handle(),
+            scroll,
+            blocks,
+            line: String::new(),
+            armed: false,
+            seen: Rc::default(),
+            sized: None,
+            wheel: 0.0,
+            unfolded: Default::default(),
+            tail: Default::default(),
+            _watch: watch,
+        }
     }
 
     /// Ctrl+Space in the terminal: the agent's keys come to the operator; when they are the operator's already, it arms the
@@ -194,6 +220,12 @@ impl TermView {
                 "escape" => window.dispatch_action(Box::new(BackToInput), cx),
                 "k" => window.dispatch_action(Box::new(OpenPalette), cx),
                 "o" => window.dispatch_action(Box::new(PopOut), cx),
+                "l" => {
+                    if let Some(sc) = self.store.read(cx).term.screen.clone() {
+                        let at = Look::ALL.iter().position(|(l, _)| *l == sc.picked()).unwrap_or(0);
+                        set_look(&sc, Look::ALL[(at + 1) % Look::ALL.len()].0, cx);
+                    }
+                }
                 _ => {}
             }
             cx.notify();
@@ -347,6 +379,11 @@ impl Render for TermView {
             self.follow_pane(window, cx);
         }
         let term = &self.store.read(cx).term;
+        if let Some(sc) = term.screen.clone().filter(|sc| sc.drawn() != Look::Raw) {
+            let seen = self.seen.clone();
+            let sizer = canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
+            return self.shell_blocks(&theme, &sc, focused, body.relative().child(sizer), cx);
+        }
         if let Some(sc) = &term.screen {
             let seen = self.seen.clone();
             let sizer = canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
@@ -381,7 +418,7 @@ impl Render for TermView {
         let now = crate::now_ms();
         body.track_scroll(&self.scroll).overflow_y_scroll().children(term.blocks.iter().enumerate().map(|(n, b)| match b.held {
             Some(letter) => held_line(&t, b, letter),
-            None => block(&theme, n, b, now),
+            None => block(&theme, n, b, now, true),
         }))
         .child(prompt(&t, &self.line, term.keys.is_none(), focused))
         .when(self.armed, |d| {
@@ -390,8 +427,145 @@ impl Render for TermView {
     }
 }
 
-/// One command: the prompt line, its output, and the foot `exit n · 80ms · by` (a failed exit in `error`).
-fn block(theme: &Theme, n: usize, b: &TermBlock, now: u64) -> AnyElement {
+impl TermView {
+    /// A shell drawn from its marks: the commands that ended (a card each, or a line each in compact, a click unfolding it), then the
+    /// live part of the screen: the command that runs in a card of its own, or the prompt with its cursor. Kept at the foot as it grows.
+    fn shell_blocks(&mut self, theme: &Theme, sc: &TermScreen, focused: bool, body: gpui::Stateful<gpui::Div>, cx: &mut Context<TermView>) -> gpui::Stateful<gpui::Div> {
+        let t = theme.t;
+        let now = crate::now_ms();
+        let first = sc.count.saturating_sub(sc.blocks.len());
+        let live = sc.live.clone().unwrap_or_default();
+        // the live rows: from where the prompt or the output starts to the cursor or the last row with text, whichever is lower
+        let last = sc.rows.iter().rposition(|r| !r.is_empty()).unwrap_or(0).max(sc.cursor.0).min(sc.rows.len().saturating_sub(1));
+        let rows: Vec<AnyElement> = (live.from.min(last)..=last).filter(|n| *n < sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)).collect();
+        let tail = (sc.id(), sc.count, rows.len() + usize::from(live.cmd.is_some()));
+        if tail != self.tail {
+            self.tail = tail;
+            self.scroll.scroll_to_bottom();
+        }
+        let compact = sc.drawn() == Look::Compact;
+        // the list scrolls inside the pane, apart from the sizer, which measures the pane itself
+        let mut list = div().id("term-list").flex().flex_col().size_full().gap(px(if compact { sp::S2 } else { sp::S8 })).track_scroll(&self.scroll).overflow_y_scroll().font_family(MONO_FONT).line_height(px(GRID_ROW));
+        for (i, b) in sc.blocks.iter().enumerate() {
+            let key = (sc.id(), first + i);
+            list = list.child(if compact {
+                let open = self.unfolded.contains(&key);
+                let line = compact_line(&t, b, open, first + i).on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.unfolded.remove(&key) {
+                        this.unfolded.insert(key.clone());
+                    }
+                    cx.notify();
+                }));
+                div().flex().flex_col().flex_none().child(line).when(open, |d| d.child(unfolded(&t, b))).into_any_element()
+            } else {
+                block(theme, first + i, &as_block(b), now, false)
+            });
+        }
+        list = list.child(match live.cmd {
+            Some(cmd) => {
+                let running = TermBlock { cmd, started_ms: live.at_ms, ..TermBlock::default() };
+                live_block(theme, &running, rows, now)
+            }
+            // the prompt lines up with the cards' text, or with the compact lines'
+            None => div().flex().flex_col().flex_none().px(px(if compact { sp::S6 } else { sp::S2 })).children(rows).into_any_element(),
+        });
+        body.overflow_hidden().child(list)
+    }
+}
+
+/// A block as the card draws it: the lines past those sent said as one line.
+fn as_block(b: &ShellBlock) -> TermBlock {
+    let mut output = b.out.clone();
+    if b.more > 0 {
+        output.push(format!("… {} more lines", b.more));
+    }
+    TermBlock { cmd: b.cmd.clone(), output, exit: b.exit, ms: b.ms, started_ms: b.at_ms, ..TermBlock::default() }
+}
+
+/// A command in one line: `$ command`, its exit status (a failed one in `error`) and its time.
+fn compact_line(t: &Tokens, b: &ShellBlock, open: bool, n: usize) -> gpui::Stateful<gpui::Div> {
+    let hover = t.text;
+    let code = b.exit.unwrap_or(0);
+    div()
+        .id(("term-line", n))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(sp::S6))
+        .h(px(GRID_ROW + 4.0))
+        .px(px(sp::S6))
+        .rounded(px(r::BUTTON))
+        .whitespace_nowrap()
+        .text_color(t.text_muted)
+        .when(open, |d| d.bg(t.raised))
+        .press_with(t, move |st| st.text_color(hover))
+        .child(div().flex_none().text_color(t.text_faint).child(if open { "▾" } else { "▸" }))
+        .child(div().flex_1().min_w(px(0.0)).overflow_hidden().text_color(t.text).child(SharedString::from(b.cmd.clone())))
+        .child(div().flex_none().text_size(px(ty::CAPS)).text_color(if code == 0 { t.ok } else { t.error }).child(SharedString::from(format!("exit {code}"))))
+        .child(div().flex_none().text_size(px(ty::CAPS)).text_color(t.text_faint).child(SharedString::from(span(b.ms))))
+}
+
+/// A compact line's output, unfolded under it.
+fn unfolded(t: &Tokens, b: &ShellBlock) -> AnyElement {
+    let lines = as_block(b).output;
+    div()
+        .flex()
+        .flex_col()
+        .ml(px(sp::S10))
+        .pl(px(sp::S8))
+        .py(px(sp::S2))
+        .border_l_1()
+        .border_color(t.border_subtle)
+        .text_color(t.text)
+        .when(lines.is_empty(), |d| d.text_color(t.text_faint).child("no output"))
+        .children(lines.iter().map(|l| grid_line(t, l)))
+        .into_any_element()
+}
+
+/// The command that runs: its line, the live rows of the screen as its output, and the foot `running · 3s`.
+fn live_block(theme: &Theme, b: &TermBlock, rows: Vec<AnyElement>, now: u64) -> AnyElement {
+    let t = &theme.t;
+    let head = div()
+        .flex()
+        .gap(px(sp::S6))
+        .px(px(sp::S8))
+        .pt(px(sp::S6))
+        .child(div().flex_none().text_color(t.text_faint).child("$"))
+        .child(div().min_w(px(0.0)).text_color(t.text).child(SharedString::from(b.cmd.clone())));
+    let foot = div()
+        .flex()
+        .items_center()
+        .gap(px(sp::S6))
+        .h(px(FOOT_H))
+        .px(px(sp::S8))
+        .border_t_1()
+        .border_color(t.border_subtle)
+        .text_size(px(ty::CAPS))
+        .whitespace_nowrap()
+        .child(status_dot(theme, ("term-live", 0usize), Dot::Runs, DOT))
+        .child(div().text_color(t.running).child("running"))
+        .child(div().text_color(t.text_faint).child("·"))
+        .child(div().text_color(t.text_muted).child(SharedString::from(age(now.saturating_sub(b.started_ms)))));
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .border_1()
+        .border_color(t.border_subtle)
+        .rounded(px(r::BUTTON))
+        .child(head)
+        .child(div().flex().flex_col().px(px(sp::S8)).pb(px(sp::S6)).children(rows))
+        .child(foot)
+        .into_any_element()
+}
+
+/// Ask J4n to draw the shown session as `look` (`term.look`; the session keeps it).
+fn set_look(sc: &TermScreen, look: Look, cx: &mut App) {
+    cx.global::<Outbox>().send(j4n_wire::Client::TermLook { id: crate::source::next_id(), task: sc.task.clone(), session: sc.session.clone(), look: look.word().into() });
+}
+
+/// One command: the prompt line, its output, and the foot `exit n · 80ms · by` (a failed exit in `error`); `who` names who ran it.
+fn block(theme: &Theme, n: usize, b: &TermBlock, now: u64, who: bool) -> AnyElement {
     let t = &theme.t;
     let line = div()
         .flex()
@@ -434,7 +608,9 @@ fn block(theme: &Theme, n: usize, b: &TermBlock, now: u64) -> AnyElement {
             .child(dot())
             .child(div().text_color(t.text_muted).child(SharedString::from(age(now.saturating_sub(b.started_ms))))),
     };
-    foot = foot.child(dot()).child(by(t, b));
+    if who {
+        foot = foot.child(dot()).child(by(t, b));
+    }
 
     div()
         .flex()
@@ -666,7 +842,11 @@ fn session_tabs(store: &Entity<Store>, t: &Tokens, sc: &TermScreen) -> AnyElemen
     let mut tabs = div().flex().flex_none().items_center().gap(px(sp::S4));
     for (n, s) in sc.sessions.iter().enumerate() {
         let on = s.id == shown;
-        let label = if s.kind == "you" { s.title.clone() } else { format!("{} · {}", s.task, s.title) };
+        let label = match s.kind.as_str() {
+            "you" => s.title.clone(),
+            "view" => format!("view · {}", s.title),
+            _ => format!("{} · {}", s.task, s.title),
+        };
         let colour = if on { t.text } else if s.alive { t.text_muted } else { t.text_faint };
         let (hover, store, id) = (t.text, store.clone(), s.id.clone());
         let tab = div()
@@ -706,6 +886,28 @@ fn session_tabs(store: &Entity<Store>, t: &Tokens, sc: &TermScreen) -> AnyElemen
     tabs.child(add).into_any_element()
 }
 
+/// How the shown session is drawn: raw, blocks or compact, the picked one filled. Blocks need the shell's marks; without them, or while
+/// a full-screen program runs, the screen shows as it is, and the switch says why.
+fn look_switch(t: &Tokens, sc: &TermScreen) -> AnyElement {
+    let picked = sc.picked();
+    let why = match () {
+        _ if picked == Look::Raw => None,
+        _ if !sc.marks => Some("no prompt marks"),
+        _ if sc.alt => Some("full screen"),
+        _ => None,
+    };
+    let items = Look::ALL.iter().map(|(l, w)| GrpItem::new(*w, None, if *l == picked { GrpTone::On } else { GrpTone::Plain })).collect();
+    let sc2 = sc.clone();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(sp::S8))
+        .when_some(why, |d, w| d.child(div().text_color(t.text_faint).child(w)))
+        .child(Grp::new("term-look", t, items).on_pick(move |n, _, cx| set_look(&sc2, Look::ALL[n].0, cx)))
+        .into_any_element()
+}
+
 /// The prompt where the next line goes; its cursor is `accent` while the operator has the keys, and hollow while the terminal
 /// is not focused.
 fn prompt(t: &Tokens, line: &str, yours: bool, focused: bool) -> AnyElement {
@@ -738,10 +940,13 @@ fn term_head(store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let row = div().flex().items_center().gap(px(sp::S6)).w_full().min_w(px(0.0)).text_size(px(ty::ROW)).whitespace_nowrap();
     if let Some(sc) = &term.screen {
         let row = row.child(session_tabs(store, t, sc));
-        // a task's session says who drives it; the operator's own says only how far it is scrolled back
+        // a task's session says who drives it; the operator's own says how far it is scrolled back, and how it is drawn
         return match sc.yours() {
-            true if sc.offset > 0 => row.child(div().flex_1()).child(div().flex_none().text_color(t.text_faint).child(SharedString::from(format!("{} lines back", sc.offset)))),
-            true => row,
+            true => row
+                .child(div().flex_1())
+                .when(sc.offset > 0 && sc.drawn() == Look::Raw, |r| r.child(div().flex_none().text_color(t.text_faint).child(SharedString::from(format!("{} lines back", sc.offset)))))
+                // a shell that speaks the marks can be drawn as blocks; another program shows as its screen
+                .when(sc.marks || sc.picked() != Look::Raw, |r| r.child(look_switch(t, sc))),
             false => row.child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(move_strip(t, sc))),
         }
         .into_any_element();

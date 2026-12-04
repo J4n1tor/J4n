@@ -717,3 +717,62 @@ fn an_edit_says_its_lines_and_a_shell_line_its_time() {
     let shell = rows.iter().rev().find(|r| r.cells.first().is_some_and(|c| c.icon == "run")).expect("the shell row");
     assert_eq!(shell.data, Some(json!({ "took_ms": 4_500 })), "{shell:?}");
 }
+
+#[test]
+fn a_plan_is_one_row_in_the_place_of_the_rows_that_said_it_with_each_part_its_chat_and_tasks_and_who_joins_them() {
+    let mut f = Feed::new();
+    f.say("build an api and a cli");
+    f.ev("thread.bound", None, Actor::Core, json!({ "doer": "claude", "model": "sonnet" }));
+    f.ev("chat.note", None, Actor::Core, json!({ "text": "planning · claude · opus · high …", "tone": "dim", "of": "plan" }));
+    f.ev("chat.note", None, Actor::Core, json!({ "text": "plan · claude · opus · high · 31s", "tone": "accent", "of": "plan" }));
+    f.ev("plan.routed", None, Actor::Core, json!({ "id": "c1", "task": "t4", "place": "piece" }));
+    f.ev("plan.routed", None, Actor::Core, json!({ "id": "c2", "task": "t5", "place": "piece" }));
+    f.ev(
+        "orchestrate.plan",
+        None,
+        Actor::Core,
+        json!({ "planner": { "doer": "claude", "model": "opus", "effort": "high", "ms": 31000, "usd": 0.31 }, "roadmap": ["api", "cli", "join"], "map": "api/, cli/",
+                "tips": ["keep the API schema first"], "advice": "parts in parallel", "risks": ["no go"], "questions": [],
+                "parts": [{ "id": "api", "goal": "build the api", "doer": "claude", "model": "sonnet", "effort": "medium", "mode": "write" },
+                          { "id": "cli", "goal": "build the cli", "doer": "pi", "model": "ds-flash", "effort": "low", "mode": "write" }],
+                "started": [{ "id": "api", "chat": "c1" }, { "id": "cli", "chat": "c2" }], "stays": [] }),
+    );
+    f.ev("chat.note", None, Actor::Core, json!({ "text": "started c1, c2 · their ends gather here", "tone": "accent", "of": "plan" }));
+    // a part sent back runs again as another task, and the join is a turn of the thread's own doer
+    f.ev("plan.routed", None, Actor::Core, json!({ "id": "c2", "task": "t9", "via": "delegate" }));
+    f.ev("second.wire", None, Actor::Core, json!({ "laid": ["c1"], "held": ["c2"], "task": "t12" }));
+    let mut r = Rows::new();
+    r.zone = Some(0);
+    f.all.iter().for_each(|ev| r.put(ev));
+    let mut rows = r.rows();
+    r.typed(&mut rows);
+    assert!(!rows.iter().any(|row| row.cells.iter().any(|c| c.text.starts_with("planning") || c.text.starts_with("started") || c.text.starts_with("plan · claude · opus · high · 31s"))), "the plan's rows give way to its card: {rows:?}");
+    let card = rows.iter().find(|row| row.data.as_ref().and_then(|d| d.get("kind")) == Some(&json!("plan"))).expect("a plan row");
+    assert_eq!((card.parent.as_deref(), icon(card), texts(card)[0].as_str()), (Some("s1"), "round", "plan · claude · opus · high"));
+    let details: Vec<&str> = card.detail.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(details, ["1 api → 2 cli → 3 join", "api  claude · sonnet · medium  build the api", "cli  pi · ds-flash · low  build the cli", "tips · keep the API schema first", "advice · parts in parallel"]);
+    let data = &card.data.as_ref().expect("data")["plan_card"];
+    assert_eq!((data["planner"]["ms"].as_u64(), data["tips"][0].as_str(), data["risks"][0].as_str()), (Some(31000), Some("keep the API schema first"), Some("no go")));
+    assert_eq!(data["parts"][0]["chat"], "c1");
+    assert_eq!(data["parts"][0]["tasks"], json!(["t4"]));
+    assert_eq!(data["parts"][1]["tasks"], json!(["t5", "t9"]), "the task that works a part again is added to it");
+    assert_eq!((data["join"]["doer"].as_str(), data["join"]["task"].as_str()), (Some("claude"), Some("t12")));
+    assert_eq!((data["parts"][0]["held"].as_bool(), data["parts"][1]["held"].as_bool()), (Some(false), Some(true)), "a part stopped and held is said so");
+    assert!(data.get("stopped").is_none());
+    // the operator stops the plan: its card says so
+    f.ev("plan.stopped", None, Actor::Operator, json!({ "parts": ["c2"], "tasks": ["t9"] }));
+    let rows = f.rows();
+    let card = rows.iter().find_map(|row| row.data.as_ref().and_then(|d| d.get("plan_card"))).expect("a plan row");
+    assert_eq!(card["stopped"], true);
+}
+
+#[test]
+fn a_plan_that_came_to_nothing_has_no_card_and_its_rows_stand() {
+    let mut f = Feed::new();
+    f.say("build it");
+    f.ev("chat.note", None, Actor::Core, json!({ "text": "planning · claude · opus · high …", "tone": "dim", "of": "plan" }));
+    f.ev("orchestrate.plan", None, Actor::Core, json!({ "line": "build it", "planner": {}, "error": "no JSON" }));
+    let rows = f.rows();
+    assert!(rows.iter().any(|row| row.cells[0].text.starts_with("planning")), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.data.as_ref().is_some_and(|d| d.get("plan_card").is_some())));
+}

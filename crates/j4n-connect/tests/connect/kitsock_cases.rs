@@ -918,7 +918,7 @@ fn j4n_term_run_opens_a_tab_of_the_operator_s_terminals_in_the_task_s_folder_whi
         let you = you.clone();
         move || you.list()
     }));
-    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone() };
+    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone(), walls: no_scope() };
     let run = json!({ "do": "run", "line": "echo from-the-tab-$((40+2)); pwd; sleep 5" });
     // no app attached: the socket is not opened for a doer with no kit, so there is nothing to ask
     let r = term_rig(terms.clone(), run.clone());
@@ -937,6 +937,34 @@ fn j4n_term_run_opens_a_tab_of_the_operator_s_terminals_in_the_task_s_folder_whi
     let r = term_rig(terms, json!({ "do": "read", "id": "you/1" }));
     assert!(term_turn(&r, Mode::Write).contains("no tab this task opened"), "{}", r.dump());
     assert_eq!(you.list().len(), 1);
+}
+
+/// The walls of a test's views: the network cut, and no memory scope (a test runs no transient unit).
+fn no_scope() -> j4n_drive::term::wall::Walls {
+    j4n_drive::term::wall::Walls { mem: None, path: None, manager: Vec::new() }
+}
+
+/// `j4n term view` opens a tab as `run` does, but walled as the task's own programs are: the network cut, the task's environment.
+#[test]
+fn j4n_term_view_opens_a_walled_tab_with_no_network() {
+    let you = j4n_drive::term::Terms::operator(Redactor::new());
+    let desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    desk.said(1, "left".into(), Vec::new());
+    let near = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = near.local_addr().unwrap().port();
+    let line = format!("python3 -c 'import socket\ntry:\n socket.create_connection((\"127.0.0.1\", {port}), timeout=2); print(\"net-open\")\nexcept OSError: print(\"net-cut\")'; sleep 5");
+    let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope() };
+    let r = term_rig(terms, json!({ "do": "view", "line": line }));
+    let said = term_turn(&r, Mode::Write);
+    assert!(said.starts_with("true opened tab 1"), "{said}");
+    let s = you.get(j4n_drive::term::YOU, "1").expect("the tab");
+    let (screen, _) = s.wait(&j4n_drive::term::Until::parse("text(net-)").unwrap(), Duration::from_secs(5));
+    assert!(screen.rows.iter().any(|r| r.contains("net-cut")), "{:?}", screen.rows);
+    assert_eq!(you.list()[0]["kind"], json!("view"));
+    you.end(j4n_drive::term::YOU);
 }
 
 /// The shell line that carries `j4n term run` is asked about like any program the doer runs, and never granted past once: a yes to one
