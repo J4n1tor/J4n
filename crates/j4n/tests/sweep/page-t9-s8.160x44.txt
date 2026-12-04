@@ -7,7 +7,7 @@
 │   several logins of one harness kept apart: each account has a folder, a browser window and, if it needs one, a proxy of its own
 │   experimental
 ├ agent       on   0.0.0  widens  2 connectors, 2 flows
-├ base        on   0.0.0  widens  25 ask points, 2 boxes, 21 checks, 3 claims, 32 commands, 3 compact modes, 4 connectors, 3 cost sources, 7 failures, 3 flows,…
+├ base        on   0.0.0  widens  25 ask points, 2 boxes, 21 checks, 4 claims, 32 commands, 3 compact modes, 4 connectors, 3 cost sources, 7 failures, 3 flows,…
 ├ code        on   0.0.0          3 flows, 3 phrases
 ├ connect     on   0.0.0  widens  1 ask point, 3 commands, 4 connectors, 3 events, 2 flows, 1 kind, 2 pages, 1 phrase, 1 rule, 2 settings, 5 sniffs, 2 views
 ├ contribute  on   0.0.0  widens  2 commands, 2 events, 2 folds, 3 pages, 1 rule, 1 setting, 2 views
@@ -17,7 +17,7 @@
 ├ habits      on   0.0.0  widens  1 command, 1 flow, 8 folds, 1 page, 7 rules, 8 settings, 1 view
 ├ inbox       on   0.0.0          1 command, 1 event, 3 folds, 5 inbox rules, 1 kind, 1 page, 5 settings, 1 view
 ├ jev         on   0.0.0  widens  3 connectors, 2 models
-├ kit         on   0.0.0  widens  1 command, 1 event, 1 flow, 2 gates, 1 need, 1 page, 1 rule, 7 settings, 1 view
+├ kit         on   0.0.0  widens  1 command, 1 event, 1 flow, 2 gates, 2 needs, 1 page, 1 rule, 7 settings, 1 view
 ├ lanes       on   0.0.0          3 branches, 1 kind
 ├ ledger      on   0.0.0  widens  1 command, 2 events, 1 fold, 1 need, 1 page, 1 rule, 3 settings, 1 view
 ├ offload     on   0.1.0          6 chores, 1 command, 1 kind, 2 needs, 9 settings

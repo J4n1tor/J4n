@@ -1,0 +1,76 @@
+# X7, the flagship (X-DEMOS §2.9, DEMO-GAME DG6): one line, and claude · haiku writes an original turn-based terminal game with its
+# tests (the `tui-game` skill of the pack `drive`), runs it on a terminal the core holds, and Jev plays it through `j4n.tick`.
+# The folder is trusted by the operator beforehand (P6): `take.py prepare x7-game.toml` makes it and prints the one command; `run`
+# refuses a folder whose trust mark does not hold. Dry takes and rehearsals use folders of their own (`prepare --dry`). After Return nobody presses anything: no card is pressed by this spec.
+demo = "x7-game"
+version = 1
+doer = "claude"
+model = "haiku"
+doers = ["claude"]
+private = "on"
+palette = "tidewater"
+# trusted: every task goes behind the sealed box anyway (box.all = sealed from the mark); the line's own task is placed there too
+place = "sealed"
+tail = 6
+watch = ["chats", "tasks"]
+fail_on = 'task\.stopped'
+# the packs the take needs, on in the demo home for the take only
+enable = ["kit", "drive", "skills"]
+
+[settings]
+"chats.on" = false
+# the demo home says `on`; here the mark is what turns it on (the trust layer), so the caption's "trusted beforehand" is the cause
+"approval.inside" = "auto"
+"kit.mode" = "on"
+# the skill carries the files the doer copies (about 2,300 tokens), past the default 1,200
+"skills.tokens" = 3000
+
+[project]
+trusted = true
+
+[[step]]
+hold = 2.0
+
+[[step]]
+type = "make a small original turn-based terminal game here, with tests, then run it in the terminal and play it"
+
+[[step]]
+key = "Return"
+clock = true
+
+[[step]]
+log = 'chat\.say'
+name = "line taken"
+within = 10
+
+# the skill rides in the task's input (`task.queued` of the line's task)
+[[step]]
+log = 'task\.queued'
+where = { spec = "'id': 'tui-game'" }
+name = "the tui-game skill given"
+optional = true
+within = 20
+
+[[step]]
+log = 'task\.started'
+name = "the task starts"
+within = 20
+
+# the windows are wide for dry takes (haiku writes the game, its tests, the contract test and drive.py first); tightened from timings
+[[step]]
+log = 'run\.shell'
+where = { cmd = 'test', exit = '^0$' }
+name = "the tests green"
+within = 600
+
+# the cell whose host rows hold a move Jev picked, sent to the game (what the claim `played` reads)
+[[step]]
+log = 'py\.cell'
+where = { host = "term_send.*'by': 'jev'|'by': 'jev'.*term_send" }
+name = "Jev played"
+within = 600
+
+[[step]]
+log = 'task\.settled'
+name = "the task settles"
+within = 300

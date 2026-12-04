@@ -443,6 +443,9 @@ fn j4ns_own_rules_and_trust_are_own_and_its_folders_are_config() {
         "own",
         &[
             "j4n trust",
+            "j4n trust-folder",
+            "j4n-next trust-folder --no-jev",
+            "cd /tmp/p && j4n untrust-folder",
             "j4n project trust --yes",
             "J4N Trust",
             "j4n grant x",

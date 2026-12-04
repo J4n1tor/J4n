@@ -71,6 +71,7 @@ pub mod screen;
 pub mod serve;
 pub mod setup;
 pub mod window;
+pub mod trustcard;
 pub mod welcome;
 pub mod needs;
 pub mod hand;
@@ -558,6 +559,8 @@ struct Core {
     needs: needs::Held,
     /// The Setup card: held while it waits for its answer.
     welcome: std::sync::Mutex<Option<j4n_proto::AskView>>,
+    /// The trust card while it waits (`trustcard`).
+    trust: std::sync::Mutex<Option<j4n_proto::AskView>>,
     /// The splits that wait for the operator's yes, by thread, and the number of the next question.
     splits: std::sync::Mutex<std::collections::BTreeMap<String, split::Held>>,
     split_n: std::sync::atomic::AtomicU64,
@@ -637,7 +640,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -1037,7 +1040,7 @@ impl Front {
     /// The operator's answer to a question, from a button or a key.
     pub fn reply(&self, thread: &str, ask: &str, reply: j4n_proto::Reply) -> Said {
         use j4n_proto::Reply;
-        if let Some(said) = self.route_reply(ask, &reply).or_else(|| self.cool_reply(ask, &reply)).or_else(|| self.mail_reply(ask, &reply)).or_else(|| self.welcome_reply(ask, &reply)).or_else(|| self.need_reply(thread, ask, &reply)).or_else(|| self.hand_reply(thread, ask, &reply)).or_else(|| self.split_reply(ask, &reply)) {
+        if let Some(said) = self.route_reply(ask, &reply).or_else(|| self.cool_reply(ask, &reply)).or_else(|| self.mail_reply(ask, &reply)).or_else(|| self.welcome_reply(ask, &reply)).or_else(|| self.trust_reply(ask, &reply)).or_else(|| self.need_reply(thread, ask, &reply)).or_else(|| self.hand_reply(thread, ask, &reply)).or_else(|| self.split_reply(ask, &reply)) {
             return said;
         }
         let answer = match reply {

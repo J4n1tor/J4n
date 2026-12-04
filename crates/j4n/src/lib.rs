@@ -58,6 +58,7 @@ pub fn run(args: Vec<String>) -> i32 {
             }
         },
         Cmd::Answer { by, gate } => answer(by.as_deref(), gate),
+        Cmd::Trust { give, jev, status } => trust_folder(give, jev, status),
         Cmd::Look { doer, model, line, forced } => look(doer.as_deref(), model.as_deref(), &line, &forced),
         Cmd::Py { task, code, timeout } => py(task.as_deref(), &code, timeout),
         Cmd::Relay(argv) => relay::run(&argv),
@@ -127,6 +128,7 @@ fn serve(opts: &cli::Opts) -> i32 {
     let status = match served {
         Ok(served) => {
             world.front.drive();
+            world.front.trust_card_open();
             eprintln!("j4n: serving this project on {}", served.sock().display());
             while sock::left().is_none() {
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -174,6 +176,67 @@ fn lab_run(a: &cli::LabArgs) -> i32 {
 fn opens_task_log() -> bool {
     let theirs = std::env::var_os(j4n_connect::kitsock::IN_TASK).map(std::path::PathBuf::from).and_then(|p| p.canonicalize().ok());
     theirs.is_some() && theirs == std::env::current_dir().ok().and_then(|d| d.join(".j4n").canonicalize().ok())
+}
+
+/// `j4n trust-folder` / `untrust-folder`: the operator's trust of the folder it is typed in, written or taken back; `--status` reads it.
+/// A task's shell (the kit's doers) and a box are refused: trust is the operator's word, typed where J4n is started.
+fn trust_folder(give: bool, jev: bool, status: bool) -> i32 {
+    use j4n_core::gate::project;
+    let setup = match wire::Setup::from_env() {
+        Ok(s) => s,
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            return 1;
+        }
+    };
+    let (home, root) = (setup.home, setup.root);
+    if status {
+        return match project::check(&home, &root) {
+            Ok(Some(m)) => {
+                println!("trusted: {} (Jev's line {})", root.display(), if m.jev { "on" } else { "off" });
+                0
+            }
+            Ok(None) => {
+                println!("not trusted: {}", root.display());
+                1
+            }
+            Err(why) => {
+                println!("not trusted: {}: {why}", root.display());
+                1
+            }
+        };
+    }
+    if std::env::var_os(j4n_connect::kitsock::IN_TASK).is_some() || std::env::var_os("J4N_BOXED").is_some() {
+        eprintln!("j4n: trust is the operator's word, typed where J4n is started; it is not given from a task's shell or a box");
+        return 1;
+    }
+    if !give {
+        return match project::untrust(&home, &root) {
+            Ok(was) => {
+                println!("{}: {}", root.display(), if was { "not trusted any more, from the next start here" } else { "was not trusted" });
+                0
+            }
+            Err(why) => {
+                eprintln!("j4n: {why}");
+                1
+            }
+        };
+    }
+    println!("{}", project::card_words(&root));
+    if jev {
+        println!("{}", project::JEV_LINE);
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    match project::trust(&home, &root, jev, now) {
+        Ok(_) => {
+            println!("trusted: {} (from the next start here; `j4n untrust-folder` takes it back)", root.display());
+            0
+        }
+        Err(why) => {
+            eprintln!("j4n: not trusted: {why}");
+            1
+        }
+    }
 }
 
 /// `j4n answer`: a line of JSON out for each line in. The Gate's matcher needs no world; a question is put to the chain of its point
@@ -382,6 +445,7 @@ pub fn attach(world: &wire::World, new_folder: Option<String>) -> j4n_tui::term:
     // doctor's look of the programs, so they are made off the screen's way
     let front = world.front.clone();
     std::thread::spawn(move || {
+        front.trust_card_open();
         front.setup_card_open();
         new_folder.and_then(|place| first_start_note(&front, true, &place)).into_iter().for_each(|n| front.first_note("main", &n));
     });

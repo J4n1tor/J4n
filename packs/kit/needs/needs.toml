@@ -2,10 +2,22 @@ api = 1
 
 [[need]]
 id = "kit-judge"
-doc = "Code in the kit's kernel may send text to Jev (`kit.judge`), and `j4n.model` asks the small chat model `light`; both need their keys."
+doc = "Code in the kit's kernel may send text to Jev (`kit.judge`: `j4n.judge`, `choose`, `score`, `j4n.tick`), which needs Jev's key."
+kind = "key"
+connector = "jev"
+feature = "kit.judge"
+when = "!off"
+covers = ["kit.judge"]
+without = "a call of the kit that needs Jev raises, as it does with the switch off"
+
+[[need]]
+id = "kit-model"
+doc = "`j4n.model` asks the small chat model `kit.model` names (`light` by default), last, on what Jev kept; it needs that model's key."
 kind = "key"
 connector = "light"
 feature = "kit.judge"
 when = "!off"
-covers = ["kit.judge", "kit.model"]
-without = "a call of the kit that needs Jev raises, as it does with the switch off"
+covers = ["kit.model"]
+# a cell that calls `j4n.model` with no key is told so by the call itself; the judge and the tick do not need it
+optional = true
+without = "`j4n.model` raises and says the key of its model is not set; Jev's calls work"

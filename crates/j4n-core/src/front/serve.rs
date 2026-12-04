@@ -1047,6 +1047,7 @@ impl Serve {
         // what becomes of a line typed while the chat's work waits out a limit
         out.extend(self.front.cool_asks());
         out.extend(self.front.welcome_asks());
+        out.extend(self.front.trust_asks());
         out.extend(self.front.need_asks());
         out.extend(self.front.hand_asks());
         out.extend(self.front.split_asks());

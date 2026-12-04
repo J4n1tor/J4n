@@ -2,6 +2,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor/ureq"]
 
 [workspace.package]
 version = "0.1.1"
@@ -64,3 +65,8 @@ debug = 0
 strip = true
 lto = "fat"
 codegen-units = 1
+
+# ureq 2.12.1 with one fix: a connection made through a proxy goes back to the pool under the key it is looked up by
+# (vendor/ureq/J4N-PATCH.md; no upstream issue found, 2026-12-03).
+[patch.crates-io]
+ureq = { path = "vendor/ureq" }

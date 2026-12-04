@@ -179,3 +179,37 @@ fn look_takes_the_words_of_one_line_and_two_options_and_nothing_else() {
     assert!(matches!(ok("look --help"), Cmd::Help(h) if h.contains("j4n look")));
     assert!(err("look").contains("needs the words") && err("look --doer").contains("needs a value") && err("look --wall 5 x").contains("unknown option"));
 }
+
+/// `j4n trust-folder` (DEMO-GAME DG2b) works on the folder it is typed in: it gives trust to an empty one, `--status` reads it and
+/// changes nothing, a task's shell is refused, and `untrust-folder` takes it back. A word it does not know is an error.
+#[test]
+fn trust_folder_is_typed_in_the_folder_and_refused_from_a_tasks_shell() {
+    use std::process::Command;
+    assert_eq!(ok("trust-folder --no-jev"), Cmd::Trust { give: true, jev: false, status: false });
+    assert_eq!(ok("untrust-folder"), Cmd::Trust { give: false, jev: true, status: false });
+    assert!(err("trust-folder /tmp").contains("unknown word"));
+    let base = std::env::temp_dir().join(format!("j4n-trust-law-{}", std::process::id()));
+    let (home, dir) = (base.join("home"), base.join("p"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let j4n = |args: &[&str], task: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_j4n"));
+        c.args(args).current_dir(&dir).env("J4N_HOME", &home).env_remove("J4N_IN_TASK").env_remove("J4N_BOXED");
+        if task {
+            c.env("J4N_IN_TASK", dir.join(".j4n"));
+        }
+        let o = c.output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
+    };
+    assert_eq!(j4n(&["trust-folder", "--status"], false).0, Some(1));
+    let (code, said) = j4n(&["trust-folder"], true);
+    assert!(code == Some(1) && said.contains("not given from a task's shell"), "{said}");
+    let (code, said) = j4n(&["trust-folder"], false);
+    assert!(code == Some(0) && said.contains("Trust ") && said.contains("Jev may see") && said.contains("trusted:"), "{said}");
+    assert!(!dir.join(".j4n").exists(), "nothing is written in the folder");
+    let (code, said) = j4n(&["trust-folder", "--status"], false);
+    assert!(code == Some(0) && said.contains("Jev's line on"), "{said}");
+    assert_eq!(j4n(&["untrust-folder"], false).0, Some(0));
+    assert_eq!(j4n(&["trust-folder", "--status"], false).0, Some(1));
+    let _ = std::fs::remove_dir_all(&base);
+}

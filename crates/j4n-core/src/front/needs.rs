@@ -255,7 +255,14 @@ impl Front {
         match row.kind.as_str() {
             "key" | "login" => {
                 let id = if row.kind == "key" { &row.connector } else { &row.doer };
-                let Some(d) = self.0.who.doers().iter().find(|d| d.id() == id) else { return Some(format!("{id} is not there: its pack is off")) };
+                let Some(d) = self.0.who.doers().iter().find(|d| d.id() == id) else {
+                    // a Decider (`jev`) is no doer: it is an answerer (`decider:jev`), ready once its key is there
+                    let reg = &self.asks().registry;
+                    if row.kind == "key" && (reg.get(&format!("decider:{id}")).is_some() || reg.get(&format!("model:{id}")).is_some()) {
+                        return None;
+                    }
+                    return Some(format!("{id} is not there: its pack is off, or its key is not set"));
+                };
                 let p = d.probe();
                 match (row.kind.as_str(), p.installed, p.authed) {
                     ("key", _, false) => Some(format!("the key of {id} is not set")),

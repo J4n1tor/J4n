@@ -79,3 +79,31 @@ fn dv3_the_app_follows_a_session_jev_plays() {
     drop(served);
     w.close();
 }
+
+/// The keys typed in the app's own Terminal panel reach the PTY, and the PTY takes the pane's size (run by hand, `#[ignore]`; no Jev).
+/// A J4n with `drive` on serves its socket and starts a session that echoes its lines in capitals at 60 × 8; it writes `ready` (the J4n
+/// home) in `DV3_DIR` and waits for `done`, while a driver opens the app on a headless output and types into its window
+/// (`docs/dev/dg0/flagship/keys_live.py`); then it writes the session's value to `keys.json`.
+#[test]
+#[ignore = "live: waits for the app and a driver; run by hand"]
+fn dv3_keys_typed_in_the_apps_window_reach_the_pty() {
+    let beat = std::path::PathBuf::from(std::env::var("DV3_DIR").expect("DV3_DIR"));
+    fs::create_dir_all(&beat).unwrap();
+    let d = Dirs::new("dv3-keys");
+    fs::write(d.j4n_home().join("harness.toml"), "api = 1\n[[enable]]\nid = \"drive\"\n").unwrap();
+    fs::write(d.j4n_home().join("settings/wire-on.toml"), "api = 1\n[[setting]]\nid = \"wire.on\"\nvalue = true\n").unwrap();
+    let w = crate::doctor_flow::world(&d, true);
+    let terms = w.terms.clone().expect("the pack is on");
+    let served = j4n::sock::serve(&w.front, &d.j4n_home(), &d.project(), Some(terms.clone())).expect("the socket");
+    let drive = DriveTools::new(terms.clone(), None);
+    let echo = Call { id: "e".into(), name: "term_start".into(), args: json!({ "argv": ["python3", "-c", "import shutil, sys\nprint('type a line:', flush=True)\nfor l in sys.stdin: print(l.upper().rstrip(), shutil.get_terminal_size(), flush=True)"], "name": "echo", "cols": 60, "rows": 8 }), bad: None };
+    let out = drive.run(&echo, &Site::new("t2", &d.project()), &|l: Launch| l);
+    assert!(!out.error, "{}", out.text);
+    fs::write(beat.join("ready"), format!("{}\n{}", d.j4n_home().display(), d.project().display())).unwrap();
+    wait_for(&beat, "done");
+    let s = terms.get("t2", "echo").unwrap();
+    fs::write(beat.join("keys.json"), s.value().to_string()).unwrap();
+    terms.end("t2");
+    drop(served);
+    w.close();
+}

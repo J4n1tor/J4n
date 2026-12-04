@@ -170,3 +170,51 @@ fn a_start_is_the_gates_one_question_and_a_resumed_start_asks_nothing() {
     assert!(d.run(&read, &site, &|l| l).text.contains("\"session\":\"w\""));
     t.end("dv5");
 }
+
+/// The `tui-game` skill's files, as the doer copies them (DRIVE DV7): the fenced block after `` `name`: `` in its SKILL.md.
+fn skill_file(name: &str) -> String {
+    let text = include_str!("../../../../packs/drive/skills/tui-game/SKILL.md");
+    let at = text.find(&format!("`{name}`:\n```python\n")).unwrap_or_else(|| panic!("{name} in the skill")) + name.len() + 14;
+    text[at..].split("\n```").next().unwrap().to_string()
+}
+
+/// A decider that reads the facts of each key as a greedy player would: never drift or a block, the fewest steps to the beacon.
+fn greedy(seen: &crate::mock::Seen, _: usize) -> Say {
+    let body: Value = serde_json::from_str(&seen.body).unwrap_or_default();
+    let crit = body.pointer("/questions/move/criteria").or_else(|| body.pointer("/question/criteria")).cloned().unwrap_or_else(|| {
+        // the criteria sit under the one question, whatever its id
+        body["questions"].as_object().and_then(|q| q.values().next()).map(|q| q["criteria"].clone()).unwrap_or_default()
+    });
+    let steps = |f: &str| if f.contains("drift") || f.contains("blocked") { 999 } else { f.split_whitespace().next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(500) };
+    let best = crit.as_object().and_then(|m| m.iter().min_by_key(|(_, f)| steps(f.as_str().unwrap_or(""))).map(|(k, _)| k.clone())).unwrap_or_default();
+    Say::Json(200, json!({ "answers": { "move": { "choice": best, "confidence": 0.9 } }, "usage": { "input_tokens": 10, "output_tokens": 1 } }))
+}
+
+/// DV7: the skill's `drive.py`, as written there, plays the reference game (`fixtures/drive/ember`) on a PTY to its end with every move
+/// picked by the decider, and prints `PLAYED`; the host's rows say `by: jev`, which the `played` claim reads. A game whose `state:` names a
+/// key its `keys:` row does not list stops at the first screen with `STOP adapter`, sending nothing.
+#[test]
+fn the_skills_drive_py_plays_the_reference_game_to_a_win_and_stops_a_game_that_breaks_the_contract() {
+    let mock = Mock::start(greedy);
+    let dir = Scratch::new("dv7");
+    let game = include_str!("../../../../fixtures/drive/ember/game.py");
+    std::fs::write(dir.path().join("game.py"), game).unwrap();
+    let t = terms();
+    let (py, _) = rig(&mock, &t, gate(false));
+    let site = Site::new("dv7", dir.path());
+    let drive = skill_file("drive.py").replace("RULES = \"...\"", "RULES = \"Steer the ferry @ to the beacon B; drift ~ sinks it.\"");
+    let (text, ev) = cell(&py, &site, &drive, false);
+    assert!(text.contains("PLAYED") && text.contains("'end': 'won'"), "{text}");
+    let sends: Vec<&Value> = ev["host"].as_array().unwrap().iter().filter(|r| r["tool"] == "term_send").collect();
+    assert!(!sends.is_empty() && sends.iter().all(|r| r["by"] == "jev"), "{sends:?}");
+    assert_eq!(ev["risk"], "read", "the skill's loop is a read for the kit's reader: {ev}");
+    t.end("dv7");
+    // a broken contract: the state row names a key that is not legal
+    let bad = Scratch::new("dv7-bad");
+    std::fs::write(bad.path().join("game.py"), game.replace("rows.append(\"state: \" + '{\"%s\": \"%s\"}' % (k, f[k]))", "rows.append('state: {\"Jump\": \"x\"}')")).unwrap();
+    let site = Site::new("dv7b", bad.path());
+    let (text, ev) = cell(&py, &site, &drive, false);
+    assert!(text.contains("STOP adapter"), "{text}");
+    assert!(ev["host"].as_array().is_none_or(|r| r.iter().all(|r| r["tool"] != "term_send")), "{ev}");
+    t.end("dv7b");
+}

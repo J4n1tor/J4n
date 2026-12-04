@@ -14,6 +14,7 @@ pub mod door;
 pub mod foreign;
 pub mod grant;
 pub mod inside;
+pub mod project;
 pub mod pyedit;
 pub mod pyprobe;
 pub mod pyread;
@@ -216,13 +217,15 @@ pub struct Gate {
     said: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(String, String)>>>,
     /// `approval.inside`: an approval whose effect stays inside the project is taken by code, and a line code cannot read is put to a Decider.
     inside: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// `approval.project = trusted` (DEMO-GAME DG2b): the folder's tasks run boxed, so `approval.inside` also takes a run of the project's own script.
+    trusted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `approval.allow`: the approval of a line that reaches another machine offers `allow`, the lines of the task read as the same kind.
     allow: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gate {
     pub fn new(gates: check::Gates, grants: grant::Grants) -> Gate {
-        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default(), allow: Default::default() }
+        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default(), trusted: Default::default(), allow: Default::default() }
     }
 
     /// Tell the Gate where the doers work, so that a read of another project's state is told from a read of their own.
@@ -424,6 +427,15 @@ impl Gate {
         self.inside.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// The folder is trusted (`approval.project = trusted`, the settings say).
+    pub fn set_trusted(&self, on: bool) {
+        self.trusted.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn trusted_on(&self) -> bool {
+        self.trusted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Turn `approval.allow` on or off (the settings say).
     pub fn set_allow(&self, on: bool) {
         self.allow.store(on, std::sync::atomic::Ordering::SeqCst);
@@ -440,7 +452,7 @@ impl Gate {
         }
         let told = self.told(action);
         let hits = check::explain(&self.gates.read().unwrap_or_else(|e| e.into_inner()), &self.grants, &told);
-        Some(inside::read(&told, &hits))
+        Some(inside::read(&told, &hits, self.trusted_on()))
     }
 
     /// Put new rules in place (after the operator's file or a layer changed).

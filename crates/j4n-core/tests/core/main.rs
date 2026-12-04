@@ -2,6 +2,7 @@
 //! `src/expr.rs` and the module docs of `schema`, `table` and `write` are the contract.
 
 mod access_cases;
+mod project_trust_cases;
 mod answer_chain;
 mod ask_view_cases;
 mod answer_points;

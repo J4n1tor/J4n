@@ -240,7 +240,10 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let made_path = made.clone();
     // under `packs.full` the pack's own switches of the packs that are on are on, below the operator's rows
     layers.extend(Some(full_packs).filter(|f| *f).and_then(|_| j4n_core::pack::full_layer(&harness.layers)));
-    layers.extend([j4n_core::front::lookfile::layer(&made), user, here]);
+    // the operator's trust of this folder (DG2b) goes over every other layer: no file can say `approval.project = trusted`
+    let (trusted, lapsed) = j4n_core::gate::project::layer_for(&home, &root);
+    notices.extend(lapsed);
+    layers.extend([j4n_core::front::lookfile::layer(&made), user, here, trusted]);
     let (tables, refused) = Tables::load_with(layers, retired, &j4n_core::retired::RENAMED);
     notices.extend(refused.iter().map(ToString::to_string));
     // what the `host` rows say is taken out of every child's environment, from here on
@@ -535,6 +538,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
             let mut all = layers.clone();
             all.push(Layer::from_dir(LayerKind::User, "home", &home).0);
             all.push(here_layer(&home, &root).0);
+            all.push(j4n_core::gate::project::layer_for(&home, &root).0);
             Tables::load_with(all, retired, &j4n_core::retired::RENAMED).0
         })
     };
@@ -811,7 +815,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         let (layers, home, root, made) = (harness.layers.clone(), home.clone(), root.clone(), made_path.clone());
         Arc::new(move || {
             let mut all = layers.clone();
-            all.extend([j4n_core::front::lookfile::layer(&made), Layer::from_dir(LayerKind::User, "home", &home).0, here_layer(&home, &root).0]);
+            all.extend([j4n_core::front::lookfile::layer(&made), Layer::from_dir(LayerKind::User, "home", &home).0, here_layer(&home, &root).0, j4n_core::gate::project::layer_for(&home, &root).0]);
             Tables::load_with(all, retired, &j4n_core::retired::RENAMED).0
         })
     };

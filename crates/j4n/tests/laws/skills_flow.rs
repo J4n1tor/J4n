@@ -27,15 +27,24 @@ fn picked(d: &Dirs) -> Vec<Value> {
 
 #[test]
 fn the_binary_carries_the_skills_of_the_pack_as_they_are_on_disk_and_each_reads() {
-    let dir = root().join("packs/skills/skills");
-    let mut on_disk: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    // every pack's skills folder: `packs/<pack>/skills/<skill>/SKILL.md`
+    let mut on_disk: Vec<(String, String)> = Vec::new();
+    for pack in fs::read_dir(root().join("packs")).unwrap().flatten() {
+        let Ok(skills) = fs::read_dir(pack.path().join("skills")) else { continue };
+        let p = pack.file_name().to_string_lossy().into_owned();
+        on_disk.extend(skills.flatten().map(|e| (p.clone(), e.file_name().to_string_lossy().into_owned())));
+    }
     on_disk.sort();
-    assert_eq!(SKILL_FILES.iter().map(|(_, f, _)| f.to_string()).collect::<Vec<_>>(), on_disk, "every skill of the pack is carried, and no other");
+    let mut carried: Vec<(String, String)> = SKILL_FILES.iter().map(|(p, f, _)| (p.to_string(), f.to_string())).collect();
+    carried.sort();
+    assert_eq!(carried, on_disk, "every skill of the packs is carried, and no other");
     for (pack, folder, text) in SKILL_FILES {
-        assert_eq!(text, read(&dir.join(folder).join("SKILL.md")), "{folder}");
+        assert_eq!(text, read(&root().join("packs").join(pack).join("skills").join(folder).join("SKILL.md")), "{folder}");
         let s = j4n_core::skill::parse(&format!("pack:{pack}"), folder, text).unwrap_or_else(|e| panic!("{folder}: {e}"));
         assert_eq!(s.id, folder, "the name is the folder's");
-        assert!(s.cost > 0 && s.cost < 400 && !s.about().is_empty(), "{folder}: a short skill with a first line: {} tokens", s.cost);
+        // a skill of the pack `skills` is a short note; the drive pack's `tui-game` carries the files a doer copies (DRIVE DV7)
+        let most = if pack == "skills" { 400 } else { 3000 };
+        assert!(s.cost > 0 && s.cost < most && !s.about().is_empty(), "{folder}: a short skill with a first line: {} tokens", s.cost);
     }
     let data: Vec<&str> = SKILLS.iter().map(|(p, _)| *p).collect();
     assert_eq!(data, ["commands/skills.toml", "pages/skills.toml", "settings/skills.toml", "views/skills.toml"]);

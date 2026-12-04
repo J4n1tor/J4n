@@ -115,6 +115,8 @@ pub struct Reach {
     pub loose: Vec<String>,
     /// The code of each `python -c CODE` or `python -` with a quoted here-document that is not a probe, for `gate/pyedit.rs`.
     pub code: Vec<String>,
+    /// The file of each `python3 FILE …` that runs a script of the project by a relative path (DEMO-GAME DG2b (g)): taken only in a trusted folder.
+    pub runs: Vec<String>,
     /// Some `rm`, `rmdir` or `unlink` removes what is not below a build folder of the project ([`BUILD`]).
     pub deletes: bool,
     /// The line is `unknown` only because of invisible characters (a zero-width joiner of right-to-left text) inside the strings of a quoted
@@ -1556,7 +1558,8 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         "printenv" => f.classes.push("dump"),
         "env" if u.args.iter().all(|w| w.text.starts_with('-')) => f.classes.push("dump"),
         "export" | "set" if t.is_empty() || (p == "export" && has(&t, &["-p"])) => f.classes.push("dump"),
-        "j4n" if t.iter().any(|x| has_word("trust untrust grant revoke accept", &x.to_lowercase())) => f.classes.push("own"),
+        // `trust-folder` (DEMO-GAME DG2b) is the operator's word, typed by them: from a doer's line it is J4n's own rules being changed
+        "j4n" | "j4n-next" if t.iter().any(|x| has_word("trust untrust grant revoke accept trust-folder untrust-folder", &x.to_lowercase())) => f.classes.push("own"),
         "j4n" => safe = t.iter().all(|x| has_word("status help version doctor --help --version -h -V", x)),
         "pacman" if short(&t, &['R']) => f.classes.push("uninstall"),
         "npm" | "pnpm" | "yarn" if (short(&t, &['g']) || has(&t, &["--global"])) && words.iter().any(|w| has_word("install i add", w)) => {
@@ -1664,6 +1667,9 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
                 build
             }
             "git" => git_inside(t),
+            // the kit line (DEMO-GAME DG2b (g)): `j4n py -c CODE` or `-f FILE` of the project runs a cell in the kit's kernel, and the
+            // cell is gated again, on its own code, by its own Gate call at the kit's socket; the line itself is a run of code inside
+            "j4n" | "j4n-next" => kit_line(t),
             _ if has_word(RUNNERS, p) => run_inside(t),
             _ if has_word(LINTERS, p) => true,
             _ if interpreter(p) && p.starts_with("python") => match python_code(t, u.args, cmd) {
@@ -1681,7 +1687,14 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
                     f.reach.code.push(code);
                     true
                 }
-                None => false,
+                // the project's own script (DG2b (g)): read here, taken by `inside` only in a trusted folder, whose tasks run boxed
+                None => match python_file(t, u.args) {
+                    Some(file) => {
+                        f.reach.runs.push(file);
+                        true
+                    }
+                    None => false,
+                },
             },
             _ if !u.bare => cmd.words.iter().find(|w| !LEAD.contains(&w.text.as_str()) && assign(&w.text).is_none()).is_some_and(|w| project_check(w, f.site.as_deref())),
             _ => false,
@@ -1689,6 +1702,24 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
     if !ok {
         f.reach.loose.push(p.to_string());
     }
+}
+
+/// `py`, then only `--timeout N` and one `-c CODE` or `-f FILE` with a relative path of the project (no `..`, not stdin).
+fn kit_line(t: &[&str]) -> bool {
+    let Some((&"py", rest)) = t.split_first() else { return false };
+    let (mut it, mut code) = (rest.iter(), false);
+    while let Some(w) = it.next() {
+        match *w {
+            "--timeout" if it.next().is_some_and(|n| n.parse::<u32>().is_ok()) => {}
+            "-c" if it.next().is_some() => code = true,
+            "-f" => match it.next() {
+                Some(f) if !f.starts_with(['/', '~', '-', '$']) && !f.contains('`') && !f.split('/').any(|c| c == "..") => code = true,
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    code
 }
 
 /// A relative path below a build folder, or the folder itself: no `..`, nothing the shell fills in but a glob at its end.
@@ -1760,6 +1791,24 @@ fn python_code(t: &[&str], args: &[Word], cmd: &Cmd) -> Option<String> {
         Some(&"-") | None if cmd.docs.len() == 1 && cmd.plain_docs == [true] => cmd.docs.first().cloned(),
         _ => None,
     }
+}
+
+/// `python3 [FLAGS] FILE …` where FILE is a script of the project by a plain relative path (`game.py`, `tools/x.py`; no `..`, not absolute, not
+/// `~`, not stdin), every word literal: the file. `-c`, `-m`, `-X`, `-W` or a flag J4n does not know is not this.
+fn python_file(t: &[&str], args: &[Word]) -> Option<String> {
+    if args.iter().any(|a| a.dynamic) {
+        return None;
+    }
+    let mut k = 0;
+    while let Some(r) = t.get(k).and_then(|x| x.strip_prefix('-')) {
+        if r.is_empty() || !r.chars().all(|c| PY_FLAGS.contains(c)) {
+            return None;
+        }
+        k += 1;
+    }
+    let file = *t.get(k)?;
+    let plain = file.ends_with(".py") && !file.starts_with(['/', '~']) && !file.split('/').any(|c| c == ".." || c.is_empty());
+    plain.then(|| file.to_string())
 }
 
 /// Python on the line that names credentials, J4n's own files or another project's state is loose. Read apart from the line's own classes, which it

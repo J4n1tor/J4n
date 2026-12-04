@@ -23,6 +23,7 @@ packs/*
 fixtures/*
 docs/*
 app/*
+vendor/*
 # private: development notes, decision and bug logs, pilots, the deny list
 !docs/dev/*
 !fixtures/read-pilot/*

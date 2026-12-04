@@ -61,6 +61,8 @@ pub enum Cmd {
     Lab(LabArgs),
     /// `j4n connect lab-draft PROMPT`: the scripted drafter of the lab, a draft made from the help text alone, on stdout.
     LabDraft(String),
+    /// `j4n trust-folder [--no-jev | --status]` / `j4n untrust-folder`: the operator's trust of this folder (DG2b). No world is opened.
+    Trust { give: bool, jev: bool, status: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +210,19 @@ setting wire.on, which is off by default. SIGTERM or Ctrl-C ends it as `:q` ends
 already runs in this folder holds its Log, so this one is refused: with wire.on that J4n serves the socket itself.
 The options are those of `j4n` (--doer, --model, --approval, --wall, --usd, --mode, --place, --shape, --anywhere).
 Exit status: 0 it served until it was asked to end, 1 it could not start or wire.on is off, 2 the arguments make no sense.
+";
+
+pub const TRUST_HELP: &str = "Usage: j4n trust-folder [--no-jev | --status]   ·   j4n untrust-folder
+
+Trust this folder (DEMO-GAME DG2b, the setting approval.project): from the next start here, every task of it runs behind the sealed box
+(box.all = sealed; refused when no box can run) and the Gate says yes to what stays inside it (approval.inside on). Typed by you, where
+J4n is started: a task's shell and a box are refused. The mark is kept in J4n's home (projects/<key>/trust.json), outside the folder.
+Trust is offered only on an empty folder (nothing but .git with no commit and no remote, and .j4n), and it ends when another folder
+stands at the path, a remote appears or a commit the mark does not name. Every Block stays a Block; network, installs, anything
+outside, git settings and the agent's own settings still ask.
+  --no-jev   leave out the card's second line: Jev may see this folder's text and the screens of programs it starts (kit.judge on)
+  --status   say whether this folder is trusted, and change nothing (exit 0 trusted, 1 not)
+Exit status: 0 done (or trusted, with --status), 1 refused or not trusted, 2 the arguments make no sense.
 ";
 
 pub const ANSWER_HELP: &str = "Usage: j4n answer [--by ID | --gate]
@@ -373,6 +388,19 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     if args.first().map(String::as_str) == Some("look") {
         return look(&args[1..]);
+    }
+    if let Some(word @ ("trust-folder" | "untrust-folder")) = args.first().map(String::as_str) {
+        let give = word == "trust-folder";
+        let (mut jev, mut status) = (true, false);
+        for a in &args[1..] {
+            match a.as_str() {
+                "--help" | "-h" => return Ok(Cmd::Help(TRUST_HELP)),
+                "--no-jev" if give => jev = false,
+                "--status" if give => status = true,
+                other => return Err(format!("unknown word `{other}` for `{word}` (it works on the folder it is typed in)")),
+            }
+        }
+        return Ok(Cmd::Trust { give, jev, status });
     }
     let (run, serve, rest) = match args.first().map(String::as_str) {
         Some("run") => (true, false, &args[1..]),

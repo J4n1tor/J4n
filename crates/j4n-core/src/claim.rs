@@ -12,7 +12,7 @@ use crate::table::{Kind, Problem, Tables};
 use serde::Deserialize;
 
 /// The evidence a claim needs (`needs`): what the run's own lines show since its last change (`task/ran.rs`).
-pub const NEEDS: [&str; 3] = ["tested", "wrote", "ran"];
+pub const NEEDS: [&str; 4] = ["tested", "wrote", "ran", "drove"];
 /// The most words of a phrase.
 const PHRASE_MAX: usize = 8;
 /// The most characters read of what a doer said last.

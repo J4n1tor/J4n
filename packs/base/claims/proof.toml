@@ -28,3 +28,11 @@ unless = ["not", "no", "never", "if", "should", "would", "could", "might", "may"
 nothing = ["0 failed", "0 failures", "0 errors", "no failures", "no errors", "no failed tests", "none failed", "zero failures", "nothing failed"]
 needs = "tested"
 steer = "You said the tests pass, and no test run since your last change shows exit 0. Run them so their own exit shows: alone or joined by `&&`, or with `; echo \"exit=$?\"` right after them (after a pipe, `echo \"exit=${PIPESTATUS[0]}\"`), and say what it shows."
+
+[[claim]]
+id = "played"
+doc = "The doer says a game or a terminal program was played: it needs a move Jev picked, sent by a cell of the run to a terminal session the task started (`term_send` by `jev`, DRIVE DV7). A loop's own print proves nothing."
+says = ["i played", "i've played", "played the game", "played it", "jev played", "jev plays", "it played", "the game was played", "played through", "played to the end", "won the game", "lost the game"]
+unless = ["not", "no", "never", "if", "should", "would", "could", "might", "will", "unless", "didn't", "couldn't", "wasn't", "haven't", "can't", "cannot", "before", "once", "until"]
+needs = "drove"
+steer = "You said the game was played, and no move Jev picked reached a terminal this task started. Run `drive.py` with `j4n py --timeout 110 -f drive.py`, and report the line it prints as it is."

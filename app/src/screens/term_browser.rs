@@ -22,8 +22,10 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyBinding,
     KeyDownEvent, MouseButton, NoAction, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
-    Window, actions, div, px,
+    Window, actions, canvas, div, px, Bounds, Pixels,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 actions!(
@@ -126,6 +128,10 @@ struct TermView {
     line: String,
     /// Ctrl+Space was pressed: the next key is the app's.
     armed: bool,
+    /// The grid's bounds as last laid out, for the size the pane holds.
+    seen: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The session and the size last sent as `term.resize`, so a size is sent once, when it changes.
+    sized: Option<(String, String, u16, u16)>,
     _watch: Subscription,
 }
 
@@ -156,7 +162,7 @@ impl TermView {
         })
         .detach();
         let blocks = store.read(cx).term.blocks.len();
-        TermView { store, focus: cx.focus_handle(), scroll, blocks, line: String::new(), armed: false, _watch: watch }
+        TermView { store, focus: cx.focus_handle(), scroll, blocks, line: String::new(), armed: false, seen: Rc::default(), sized: None, _watch: watch }
     }
 
     /// Ctrl+Space in the terminal: the agent's keys come to the operator; when they are the operator's already, it arms the
@@ -215,6 +221,31 @@ impl TermView {
         cx.notify();
     }
 
+    /// The PTY follows the pane: from the grid's bounds of the last frame, the columns and rows of Fragment Mono 12 that fit, sent as
+    /// `term.resize` when they differ from what was sent for this session. A program then redraws for the new size (SIGWINCH); a
+    /// resize moves nothing and leaves the driver as it is.
+    fn follow_pane(&mut self, window: &mut Window, cx: &mut Context<TermView>) {
+        let Some(b) = self.seen.get() else { return };
+        let Some(sc) = &self.store.read(cx).term.screen else { return };
+        if sc.exited {
+            return;
+        }
+        let ts = window.text_system();
+        let font = ts.resolve_font(&gpui::font(MONO_FONT));
+        let Ok(cell) = ts.em_advance(font, px(ty::ROW)) else { return };
+        let Some((cols, rows)) = grid_fits(f32::from(b.size.width), f32::from(b.size.height), f32::from(cell)) else { return };
+        let want = (sc.task.clone(), sc.session.clone(), cols, rows);
+        if self.sized.as_ref() == Some(&want) {
+            return;
+        }
+        let (task, session, held) = (want.0.clone(), want.1.clone(), sc.size == (cols, rows));
+        self.sized = Some(want);
+        if held {
+            return; // the program has this size already
+        }
+        cx.global::<Outbox>().send(j4n_wire::Client::TermResize { id: crate::source::next_id(), task, session, cols, rows });
+    }
+
     /// Enter at the prompt. Live this is `term.input` (§Data "Terminal"), which the core does not serve yet; a fixture shows the
     /// line as the operator's block, run nowhere.
     fn run_line(&mut self, cx: &mut Context<TermView>) {
@@ -255,8 +286,14 @@ impl Render for TermView {
             .p(px(sp::S10))
             .overflow_y_scroll()
             .text_size(px(ty::ROW));
+        if term.screen.is_some() {
+            self.follow_pane(window, cx);
+        }
+        let term = &self.store.read(cx).term;
         if let Some(sc) = &term.screen {
-            return body.gap(px(0.0)).font_family(MONO_FONT).line_height(px(GRID_ROW)).children((0..sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)));
+            let seen = self.seen.clone();
+            let sizer = canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
+            return body.relative().child(sizer).gap(px(0.0)).font_family(MONO_FONT).line_height(px(GRID_ROW)).children((0..sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)));
         }
         if term.blocks.is_empty() && term.place.label.is_empty() {
             return body.p_0().child(empty_state(&t, "No terminal open.", Some("J4n opens one when a task runs a program.")));
@@ -379,6 +416,18 @@ fn grid_line(t: &Tokens, raw: &str) -> AnyElement {
         )
     });
     div().child(StyledText::new(line.text).with_highlights(runs)).into_any_element()
+}
+
+/// The columns and rows a grid of `cell` px wide cells on [`GRID_ROW`] px rows fills in a pane of `w` × `h` px, less the pane's
+/// padding; none while the pane is not laid out. Kept between 20 × 5 and 300 × 120, so a pane caught mid-layout never shrinks a
+/// program to nothing.
+fn grid_fits(w: f32, h: f32, cell: f32) -> Option<(u16, u16)> {
+    if w <= 0.0 || h <= 0.0 || cell <= 0.0 {
+        return None;
+    }
+    let cols = ((w - 2.0 * sp::S10) / cell).floor().clamp(20.0, 300.0) as u16;
+    let rows = ((h - 2.0 * sp::S10) / GRID_ROW).floor().clamp(5.0, 120.0) as u16;
+    Some((cols, rows))
 }
 
 /// A key of the terminal as `term.input` takes it: key names (`term_send`'s), or the text a plain key types.
@@ -769,6 +818,14 @@ fn csv(b: &BrowserModel) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grid_fits_the_pane_less_its_padding_and_stays_in_bounds() {
+        assert_eq!(super::grid_fits(0.0, 300.0, 7.2), None);
+        // 740 px less 20 of padding at 7.2 px a cell is 100 columns; 400 less 20 on 18 px rows is 21 rows
+        assert_eq!(super::grid_fits(740.0, 400.0, 7.2), Some((100, 21)));
+        assert_eq!(super::grid_fits(30.0, 30.0, 7.2), Some((20, 5)));
+    }
 
     #[test]
     fn short_times_keep_milliseconds() {

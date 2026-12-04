@@ -684,6 +684,7 @@ fn unproven_claims(claims: &[crate::claim::Said]) -> String {
     let lacks = |needs: &str| match needs {
         "tested" => "no test or check ended with exit 0 after its last change",
         "wrote" => "nothing was changed",
+        "drove" => "no move Jev picked was sent to a terminal it started",
         _ => "nothing was read or run",
     };
     let said: Vec<String> = claims.iter().map(|c| format!("\"{}\" ({})", c.phrase, lacks(&c.needs))).collect();
@@ -1714,6 +1715,9 @@ impl Engine {
             }
             RunEv::Py(mut cell) => {
                 self.worked(id);
+                if let Some(live) = self.live.get_mut(id) {
+                    live.ran.cell(&cell["host"]);
+                }
                 let code = cell.as_object_mut().and_then(|o| o.remove("code"));
                 if let Some(blob) = code.as_ref().and_then(Json::as_str).and_then(|c| self.log.blobs().put(c.as_bytes()).ok()) {
                     cell["blob"] = blob.into();

@@ -54,8 +54,9 @@ impl Inside {
     }
 }
 
-/// What `approval.inside` makes of `told` (the action as the Gate tells it), given the rules that applied to it (`check::explain`).
-pub fn read(told: &Action, hits: &[Hit]) -> Inside {
+/// What `approval.inside` makes of `told` (the action as the Gate tells it), given the rules that applied to it (`check::explain`) and whether the
+/// folder is trusted (DG2b).
+pub fn read(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
     let no = |why: String| Inside::No(why);
     if let Some(h) = hits.iter().find(|h| h.says == Says::Block) {
         return no(format!("the rule `{}` blocks it", h.rule));
@@ -78,7 +79,7 @@ pub fn read(told: &Action, hits: &[Hit]) -> Inside {
             }
             Inside::Yes(format!("an edit of {t}"))
         }
-        Verb::Shell => shell(told, hits),
+        Verb::Shell => shell(told, hits, trusted),
         v => no(format!("a `{}` is asked about", v.word())),
     }
 }
@@ -87,7 +88,7 @@ fn quoted(t: &str) -> String {
     format!("'{}'", t.replace('\'', ""))
 }
 
-fn shell(told: &Action, hits: &[Hit]) -> Inside {
+fn shell(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
     let no = |why: String| Inside::No(why);
     let Some(site) = told.site.as_deref() else { return no("the line has no project folder".into()) };
     let scope = Scope { site: Some(site.to_string()), tmp: told.tmp.clone(), access: told.access.clone(), own: told.own.clone(), state: told.state.clone() };
@@ -112,6 +113,15 @@ fn shell(told: &Action, hits: &[Hit]) -> Inside {
     if !d.reach.loose.is_empty() {
         return no(format!("J4n does not read `{}` as staying inside", d.reach.loose.join("`, `")));
     }
+    // the project's own script runs boxed only in a trusted folder, and only when its real path is inside the project (no link out)
+    for file in &d.reach.runs {
+        if !trusted {
+            return no(format!("`{file}` is the project's own code, taken only in a trusted folder"));
+        }
+        if !super::real_under(site, &format!("{}/{file}", site.trim_end_matches('/'))) {
+            return no(format!("`{file}` is not inside the project"));
+        }
+    }
     let mut unsure = None;
     for code in &d.reach.code {
         match pyedit::read(code, Some(site)) {
@@ -124,6 +134,7 @@ fn shell(told: &Action, hits: &[Hit]) -> Inside {
     }
     match unsure {
         Some(why) => Inside::Unsure(why),
+        None if d.reach.code.is_empty() && !d.reach.runs.is_empty() => Inside::Yes("the project's own code, run boxed in a trusted folder".into()),
         None if d.reach.code.is_empty() => Inside::Yes("readers, test runs and edits inside the project".into()),
         None => Inside::Yes("Python that edits files inside the project by their names, and readers".into()),
     }

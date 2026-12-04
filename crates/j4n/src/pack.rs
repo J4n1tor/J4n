@@ -328,7 +328,7 @@ pub const REFLEXES: [(&str, &str); 6] = [
 ];
 
 /// The skills the packs carry, `(pack, folder, SKILL.md)`: read when the pack is on, by name, in the order of the packs.
-pub const SKILL_FILES: [(&str, &str, &str); 9] = [
+pub const SKILL_FILES: [(&str, &str, &str); 10] = [
     ("skills", "culprit-commit", include_str!("../../../packs/skills/skills/culprit-commit/SKILL.md")),
     ("skills", "debug-cause", include_str!("../../../packs/skills/skills/debug-cause/SKILL.md")),
     ("skills", "j4n-checks", include_str!("../../../packs/skills/skills/j4n-checks/SKILL.md")),
@@ -338,6 +338,7 @@ pub const SKILL_FILES: [(&str, &str, &str); 9] = [
     ("skills", "log-hunt", include_str!("../../../packs/skills/skills/log-hunt/SKILL.md")),
     ("skills", "narrow-reads", include_str!("../../../packs/skills/skills/narrow-reads/SKILL.md")),
     ("skills", "release-chores", include_str!("../../../packs/skills/skills/release-chores/SKILL.md")),
+    ("drive", "tui-game", include_str!("../../../packs/drive/skills/tui-game/SKILL.md")),
 ];
 
 /// J4n basic, the packs that are on when the operator has said nothing: the gate and Log, the guard, the way to grow J4n, `connect` (each CLI agent that is installed

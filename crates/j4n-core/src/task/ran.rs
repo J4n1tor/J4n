@@ -81,6 +81,8 @@ pub(super) struct Ran {
     dir: String,
     /// Where the doer's shell stands, below the task's folder (empty: at it), when it keeps its folder.
     cwd: String,
+    /// A cell of the run sent a move Jev picked to a terminal session the task started (a `term_send` host row `by: jev`).
+    drove: bool,
 }
 
 impl Ran {
@@ -93,6 +95,13 @@ impl Ran {
     /// The Gate said no to this line.
     pub(crate) fn refuse(&mut self, cmd: &str) {
         self.blocked.push(cmd.trim().to_string());
+    }
+
+    /// A cell's host rows (`py.cell`'s `host`): a `term_send` whose move Jev picked is evidence that the run drove a program. Sessions are
+    /// the task's own (`Terms` keys them by task), so no other task's game counts.
+    pub(crate) fn cell(&mut self, host: &serde_json::Value) {
+        let jev = |r: &serde_json::Value| r["tool"] == "term_send" && r["by"] == "jev";
+        self.drove |= host.as_array().is_some_and(|rows| rows.iter().any(jev));
     }
 
     /// A change: nothing that ran before it proves the work as it is now.
@@ -345,12 +354,13 @@ impl Ran {
     }
 
     /// Evidence for a claim (`claim.needs`): `tested`, a test or check line green since the last change; `wrote`, a change was seen;
-    /// `ran`, a line ran or something changed. Any other word has none.
+    /// `ran`, a line ran or something changed; `drove`, a cell sent a move Jev picked to the task's own terminal. Any other word has none.
     pub(crate) fn shows(&self, needs: &str, worked: bool) -> bool {
         match needs {
             "tested" => !self.tests.is_empty(),
             "wrote" => self.changed,
             "ran" => worked,
+            "drove" => self.drove,
             _ => false,
         }
     }

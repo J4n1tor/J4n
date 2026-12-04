@@ -137,3 +137,21 @@ ty = "str"
 default = "auto"
 words = ["auto", "on", "off"]
 auto = "lanes=orchestrate"
+
+# Project trust (DEMO-GAME DG2b): read from the operator's mark for the folder, never from a file.
+[[setting]]
+id = "approval.project"
+doc = "`trusted` while the operator's trust mark for this folder holds, `ask` else. It is read from the mark alone (`<home>/projects/<key>/trust.json`), which only `j4n trust-folder` typed where J4n was started, or the trust card's second press, writes: a value in any settings file is overridden. Trusted: `approval.inside` is on, every task of the folder runs behind the sealed box (`box.all = sealed`; refused when no box can run), and with the card's second line `kit.judge` is on. Trust is offered only on an empty folder (nothing but `.git` with no commit and no remote, and `.j4n`), is checked again at every start (another folder at the path, a remote or a commit the mark does not name ends it), and is taken back by `j4n untrust-folder`. Every Block stays a Block; network, installs, anything outside, git settings and the agent's own settings still ask."
+brief = "Whether you trust this folder: its tasks run sealed, and the Gate says yes inside it."
+ty = "str"
+default = "ask"
+words = ["ask", "trusted"]
+live = false
+
+[[setting]]
+id = "approval.offer"
+doc = "`off` (the default): the trust card is never raised; `j4n trust-folder` gives trust. `empty`: at a start in an empty folder that is not trusted, one card asks whether to trust it (two presses, as every widening), with Jev's line (`kit.judge`) on the same card; the mark acts from the next start."
+brief = "Whether a start in an empty folder asks to trust it."
+ty = "str"
+default = "off"
+words = ["off", "empty"]

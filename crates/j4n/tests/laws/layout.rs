@@ -20,7 +20,9 @@ const TOOLCHAIN: &str = "1.98.1";
 
 /// Cargo manifests outside `crates/` and the root: the runner's self-test fixture is a workspace of its own, and so is the
 /// desktop app (`app/`, its own pinned lock for gpui, built by `scripts/app-check` outside the gate).
-const STANDALONE: [&str; 2] = ["fixtures/hermetic/Cargo.toml", "app/Cargo.toml"];
+/// `vendor/ureq` is ureq 2.12.1 patched in through `[patch.crates-io]` so a kept connection through a proxy is reused: a patched copy
+/// of a dependency, not a crate of J4n's.
+const STANDALONE: [&str; 3] = ["fixtures/hermetic/Cargo.toml", "app/Cargo.toml", "vendor/ureq/Cargo.toml"];
 
 /// What a crate takes from `[workspace.package]`.
 const INHERITED: [&str; 4] = ["version", "edition", "rust-version", "publish"];

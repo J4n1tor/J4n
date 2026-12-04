@@ -854,7 +854,8 @@ impl Tables {
             // the home's own layer, below the project's folder of the operator's rules, which is also of kind `User`
             Where::Home => return self.layers.iter().position(|(k, n)| *k == LayerKind::User && n == "home"),
         };
-        self.layers.iter().rposition(|(k, _)| *k == want)
+        // the trust layer (DG2b) is read from the mark alone: it is never the operator's layer a setting is written to or read from
+        self.layers.iter().rposition(|(k, n)| *k == want && n != crate::gate::project::LAYER)
     }
 
     /// Whether the tables were loaded with a layer of this kind.

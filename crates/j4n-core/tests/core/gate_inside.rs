@@ -447,3 +447,34 @@ fn an_escaped_path_is_the_path_python_opens_under_approval_inside_too() {
     asks("open(\n    '../x',\n    'w',\n).write('x')");
     assert_eq!(read("open(\n    'src/a.py',\n    'w',\n).write('x')", Some(SITE)), Edit::Inside);
 }
+
+/// The kit line (DEMO-GAME DG2b (g)): `j4n py -f FILE` of the project or `-c CODE` is a run of code inside, since the cell is gated again on
+/// its own code at the kit's socket; a file outside, stdin, another `j4n` word, or the line as part of a pipe is asked.
+#[test]
+fn the_kit_line_of_a_file_of_the_project_is_taken_and_any_other_j4n_line_is_asked() {
+    let g = gate();
+    for line in ["j4n py --timeout 110 -f drive.py", "j4n py -f tools/probe.py", "j4n py -c 'print(1)'", "j4n-next py --timeout 60 -f drive.py"] {
+        assert_eq!(g.inside(&shell(line)).unwrap().word(), "inside", "`{line}` -> {:?}", g.inside(&shell(line)));
+    }
+    for line in ["j4n py -f /home/user/x.py", "j4n py -f ../x.py", "j4n py -f -", "cat x.py | j4n py -f -", "j4n py --yes -f drive.py", "j4n run 'say hi'", "j4n trust-folder", "j4n py"] {
+        assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "`{line}`");
+    }
+}
+
+/// The project's own script (DEMO-GAME DG2b (g)): `python3 FILE` of the project is taken only in a trusted folder, whose tasks run boxed; a file
+/// outside, by `..` or absolute, stdin, `-m`, or a word the shell makes is asked even there.
+#[test]
+fn the_projects_own_script_is_taken_only_in_a_trusted_folder() {
+    let g = gate();
+    let own = ["python3 game.py --frame --seed 7 --moves Right", "python3 -u tools/play.py", "python game.py"];
+    for line in own {
+        assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "untrusted: `{line}`");
+    }
+    g.set_trusted(true);
+    for line in own {
+        assert_eq!(g.inside(&shell(line)).unwrap().word(), "inside", "`{line}` -> {:?}", g.inside(&shell(line)));
+    }
+    for line in ["python3 ../x.py", "python3 /home/user/x.py", "python3 ~/x.py", "python3 -", "python3 -m http.server", "python3 $F", "python3 game.py $(cat k)", "python3 -X dev game.py"] {
+        assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "trusted: `{line}`");
+    }
+}

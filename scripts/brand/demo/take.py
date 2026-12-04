@@ -2,8 +2,11 @@
 """Record one live take of J4n in the desktop app, on a headless output of the desktop, and keep it whatever happens.
 
     take.py home                         make (or refresh) the demo home
-    take.py run SPEC [--ocr] [--rehearse]  one take of a demo's spec (takes/*.toml); run it under a memory cap:
+    take.py run SPEC [--ocr] [--rehearse|--dry]  one take of a demo's spec (takes/*.toml); run it under a memory cap:
                                          CAPPED_MEM=2G capped python3 scripts/brand/demo/take.py run takes/x1-gate.toml
+    take.py prepare SPEC                 for a spec with `[project] trusted = true` (X7): an empty folder `takes/<demo>-p<k>`
+                                         and the one command the operator types to trust it; `run` takes the oldest one
+                                         not used yet and refuses unless its trust mark holds (`j4n trust-folder --status`)
     take.py ocr MP4                      the frame check of a kept take (every 10th frame read by tesseract)
 
 A take is the real app (`j4n-app`) attached to a real `j4n serve` in a fresh project of the demo home, with the real doers
@@ -450,6 +453,45 @@ def copy_project(spec: dict, root: Path) -> Path:
     return proj
 
 
+def stem_of(spec: dict, dry: bool) -> str:
+    """The name the prepared folders of a demo start with: a dry take's are apart (`<demo>-dry`), so a folder trusted for a dry take is
+    never the one a real take finds."""
+    return f"{spec['demo']}-dry" if dry else spec["demo"]
+
+
+def prepared(spec: dict, dry: bool) -> list[Path]:
+    """The folders `take.py prepare` made for a trusted demo (X7), oldest first, that no take has used yet (no `.j4n`)."""
+    stem = stem_of(spec, dry)
+    pat = re.compile(rf"^{re.escape(stem)}-p(\d+)$")
+    found = [(int(m.group(1)), f) for f in (DEMO_HOME / "takes").glob(f"{stem}-p*") if (m := pat.match(f.name))]
+    return [f for _, f in sorted(found) if not (f / ".j4n").exists()]
+
+
+def trust_command(core: str, folder: Path) -> str:
+    """The one command the operator types to trust `folder` (DEMO-GAME DG2b, P6): J4n's own `trust-folder`, in that folder, on
+    the demo home. The take script never runs it."""
+    return f"cd {folder} && J4N_HOME={DEMO_HOME / '.j4n'} {core} trust-folder"
+
+
+def trusted(core: str, folder: Path) -> tuple[bool, str]:
+    """Whether the operator's trust mark for `folder` holds, read by `trust-folder --status` (it changes nothing)."""
+    env = {"PATH": tool_path(), "HOME": str(DEMO_HOME), "J4N_HOME": str(DEMO_HOME / ".j4n"), "LANG": "C.UTF-8"}
+    r = run(core, "trust-folder", "--status", cwd=folder, env=env)
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+
+def prepare(spec: dict, dry: bool) -> Path:
+    """An empty project folder for a trusted demo: `takes/<demo>-p<k>`, with only `.git` (the demo identity, no commit), so trust is
+    offered on it. Its trust is the operator's to give, beforehand; this prints the command."""
+    stem = stem_of(spec, dry)
+    k = max((int(m.group(1)) for f in (DEMO_HOME / "takes").glob(f"{stem}-p*") if (m := re.match(rf"^{re.escape(stem)}-p(\d+)$", f.name))), default=0) + 1
+    proj = DEMO_HOME / "takes" / f"{stem}-p{k}"
+    proj.mkdir(parents=True)
+    for args in (("init", "-q", "-b", "main"), ("config", "user.name", "demo"), ("config", "user.email", "demo@example.com")):
+        run("git", *args, cwd=proj, check=True)
+    return proj
+
+
 def make_project(spec: dict, root: Path) -> Path:
     p = spec.get("project", {})
     if p.get("copy"):
@@ -522,6 +564,12 @@ def core_env(spec: dict) -> dict[str, str]:
     for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
         if os.environ.get(k):
             env[k] = os.environ[k]
+    if "sealed" in spec.get("place", "") or spec.get("project", {}).get("trusted") or "drive" in spec.get("enable", []):
+        # the sealed box and the pack drive's programs start in a scope of their own: `systemd-run --user` alone is handed the two names
+        # that reach the user's manager; without them nothing starts there
+        for k in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
     doers = set(spec.get("doers", [spec.get("doer", "test")]))
     if "claude" in doers:
         token = read_secret("J4N_DEMO_CLAUDE_TOKEN_FILE")
@@ -570,6 +618,9 @@ class Take:
             # a rehearsal: the spec's keys on the test doer (no model), kept in the dry folder, never posted
             self.spec.update(dry=True, folder="dry", doer="test", doers=["test"])
             self.spec.pop("model", None)
+        elif getattr(args, "dry", False):
+            # a dry take: the spec's own doers, kept in the dry folder, never posted
+            self.spec.update(dry=True, folder="dry")
         self.dry = bool(self.spec.get("dry"))
         self.folder = TAKES / self.spec.get("folder", self.spec["demo"])
         self.n, self.name, self.take_id = 0, "", ""
@@ -588,6 +639,7 @@ class Take:
         self.rss: dict[str, int] = {}
         self.capture: dict = {}
         self.project: Path | None = None
+        self.trusted_folder: Path | None = None
         # the seq of each named Log beat, for a typed `{seq:<name>}` (the Log's find takes a seq as a word)
         self.seq_of: dict[str, int] = {}
         # when each ask was first seen on the `asks` topic
@@ -831,6 +883,16 @@ class Take:
                 raise SystemExit(f"needs {tool}")
         if list((DEMO_HOME / ".j4n" / "run").glob("p-*.json")):
             raise SystemExit("a J4n already serves in the demo home: stop it first")
+        if self.spec.get("project", {}).get("trusted"):
+            # P6: the operator trusts the take's folder beforehand, by J4n's own command; a script never gives it
+            ready = prepared(self.spec, self.dry)
+            if not ready:
+                raise SystemExit(f"no prepared folder for {self.spec['demo']}: `take.py prepare {self.spec_path.name}{' --dry' if self.dry else ''}` makes one, then the operator trusts it")
+            ok, said = trusted(self.args.core, ready[0])
+            if not ok:
+                raise SystemExit(f"{ready[0]} is not trusted ({said}). The operator trusts it by typing, once:\n  {trust_command(self.args.core, ready[0])}")
+            self.checks.append(f"trust: {said}")
+            self.trusted_folder = ready[0]
 
     def spend_rows(self) -> list[str]:
         f = TAKES / "SPEND.tsv"
@@ -842,11 +904,12 @@ class Take:
         settings = DEMO_HOME / ".j4n" / "settings"
         own = self.spec.get("settings", {})
         (settings / "demo.toml").write_text(settings_toml({k: v for k, v in HOME_SETTINGS.items() if k not in own}, HOME_ENABLE))
-        (settings / "take.toml").write_text(settings_toml(own))
+        packs = "".join(f'[[enable]]\nid = "{p}"\non = true\n' for p in self.spec.get("enable", []))
+        (settings / "take.toml").write_text(settings_toml(own, packs))
         if self.spec.get("pi_login"):
             self.copy_pi()
         root = DEMO_HOME / "takes" / f"{self.spec['demo']}-{self.name}"
-        self.project = make_project(self.spec, root)
+        self.project = self.trusted_folder or make_project(self.spec, root)
         cmd = [self.args.core, "serve", "--doer", self.spec.get("doer", "test"), "--approval", "ask", "--place", self.spec.get("place", "box")]
         if self.spec.get("model"):
             cmd[4:4] = ["--model", self.spec["model"]]  # after `--doer <doer>`
@@ -926,42 +989,53 @@ class Take:
         self.checks.append("layout: " + ("the spec's" if self.spec.get("layout") else "the app's default") + " (a fresh state folder)")
         self.desk.hide_bar()
         log = open(self.raw / "app.log", "w")
-        win = None
-        for attempt in range(3):
-            self.checks.append(f"app start {attempt + 1}: {make_room()}")
-            self.procs["app"] = subprocess.Popen(cmd, env=app_env(self.state), stdout=log, stderr=log, start_new_session=True)
-            for _ in range(80):
-                time.sleep(0.1)
-                if self.procs["app"].poll() is not None:
-                    break
-                win = window_of(self.procs["app"].pid)
+        # a start counts once the window is placed: the GPU surface may still fail when it is made fullscreen (OutOfDeviceMemory,
+        # dry-40), and the app is then started again after making room, up to three whole starts
+        for placed in range(3):
+            win = None
+            for attempt in range(3):
+                self.checks.append(f"app start {attempt + 1}: {make_room()}")
+                self.procs["app"] = subprocess.Popen(cmd, env=app_env(self.state), stdout=log, stderr=log, start_new_session=True)
+                for _ in range(80):
+                    time.sleep(0.1)
+                    if self.procs["app"].poll() is not None:
+                        break
+                    win = window_of(self.procs["app"].pid)
+                    if win:
+                        break
                 if win:
                     break
-            if win:
-                break
-            app = self.procs["app"]
-            if app.poll() is None:
-                app.kill()
-                app.wait(5)
-            log.flush()
-            tail = (self.raw / "app.log").read_text().strip().splitlines()[-3:]
-            why = next((x for x in tail if "panicked" in x or "Err" in x), tail[-1] if tail else "no output")
-            self.checks.append(f"app start {attempt + 1}: no window (exit {app.returncode}; {why.strip()[:200]})")
-            time.sleep(2)  # the next start makes room again first
-        if not win:
-            raise Failed("the app showed no window")
-        addr = win["address"]
-        if str(win["workspace"]["id"]) != ws:
-            self.desk.log.append(f"move: {dispatch(f'hl.dsp.window.move({{ workspace = \"{ws}\", follow = false, window = \"address:{addr}\" }})') or 'ok'}")
-        self.desk.log.append(f"focus window: {dispatch(f'hl.dsp.focus({{ window = \"address:{addr}\" }})') or 'ok'}")
-        self.desk.log.append(f"fullscreen: {dispatch(f'hl.dsp.window.fullscreen({{ mode = \"fullscreen\", action = \"set\", window = \"address:{addr}\" }})') or 'ok'}")
-        time.sleep(2.5)
-        win = window_of(self.procs["app"].pid) or {}
-        on = win.get("monitor")
-        mon_id = next((m["id"] for m in hypr_json("monitors") or [] if m["name"] == self.desk.output), None)
-        self.checks.append(f"window: monitor {on} (headless id {mon_id}), fullscreen {win.get('fullscreen')}, size {win.get('size')}")
-        if on != mon_id:
-            raise Failed("the app's window is not on the headless output")
+                app = self.procs["app"]
+                if app.poll() is None:
+                    app.kill()
+                    app.wait(5)
+                log.flush()
+                tail = (self.raw / "app.log").read_text().strip().splitlines()[-3:]
+                why = next((x for x in tail if "panicked" in x or "Err" in x), tail[-1] if tail else "no output")
+                self.checks.append(f"app start {attempt + 1}: no window (exit {app.returncode}; {why.strip()[:200]})")
+                time.sleep(2)  # the next start makes room again first
+            if not win:
+                raise Failed("the app showed no window")
+            addr = win["address"]
+            if str(win["workspace"]["id"]) != ws:
+                self.desk.log.append(f"move: {dispatch(f'hl.dsp.window.move({{ workspace = \"{ws}\", follow = false, window = \"address:{addr}\" }})') or 'ok'}")
+            self.desk.log.append(f"focus window: {dispatch(f'hl.dsp.focus({{ window = \"address:{addr}\" }})') or 'ok'}")
+            self.desk.log.append(f"fullscreen: {dispatch(f'hl.dsp.window.fullscreen({{ mode = \"fullscreen\", action = \"set\", window = \"address:{addr}\" }})') or 'ok'}")
+            time.sleep(2.5)
+            if self.procs["app"].poll() is not None and placed < 2:
+                log.flush()
+                tail = (self.raw / "app.log").read_text().strip().splitlines()[-3:]
+                why = next((x for x in tail if "panicked" in x or "Err" in x), tail[-1] if tail else "no output")
+                self.checks.append(f"start {placed + 1}: the app ended once placed (exit {self.procs['app'].returncode}; {why.strip()[:200]}); started again")
+                time.sleep(2)
+                continue
+            win = window_of(self.procs["app"].pid) or {}
+            on = win.get("monitor")
+            mon_id = next((m["id"] for m in hypr_json("monitors") or [] if m["name"] == self.desk.output), None)
+            self.checks.append(f"window: monitor {on} (headless id {mon_id}), fullscreen {win.get('fullscreen')}, size {win.get('size')}")
+            if on != mon_id:
+                raise Failed("the app's window is not on the headless output")
+            break
         if not win.get("fullscreen"):
             raise Failed("the app's window is not fullscreen (the desktop bar would show)")
         mon = next((m for m in hypr_json("monitors") or [] if m["name"] == self.desk.output), mon)
@@ -1250,6 +1324,11 @@ def main() -> int:
     r.add_argument("--app", default=shutil.which("j4n-app") or "j4n-app", help="the desktop app")
     r.add_argument("--ocr", action="store_true", help="run the frame check on the take")
     r.add_argument("--rehearse", action="store_true", help="the spec on the test doer, no model, as a dry take")
+    r.add_argument("--dry", action="store_true", help="the spec with its own doers, kept as a dry take")
+    pr = sub.add_parser("prepare", help="an empty folder for a trusted demo (X7), and the command the operator types to trust it")
+    pr.add_argument("spec", type=Path)
+    pr.add_argument("--core", default=shutil.which("j4n-next") or "j4n", help="the j4n binary the operator trusts it with")
+    pr.add_argument("--dry", action="store_true", help="a folder for dry takes and rehearsals (`<demo>-dry-p<k>`), never found by a real take")
     o = sub.add_parser("ocr", help="the frame check of a kept mp4")
     o.add_argument("mp4", type=Path)
     o.add_argument("--git", type=Path, help="the take's project: its object ids, read off a frame, are not key shapes")
@@ -1259,6 +1338,11 @@ def main() -> int:
         return 0
     if args.cmd == "ocr":
         print(ocr(args.mp4, args.git))
+        return 0
+    if args.cmd == "prepare":
+        spec = tomllib.loads((args.spec if args.spec.exists() else HERE / "takes" / args.spec).read_text())
+        proj = prepare(spec, args.dry)
+        print(f"prepared {proj}\nthe operator trusts it by typing, once:\n  {trust_command(args.core, proj)}")
         return 0
     spec = args.spec if args.spec.exists() else HERE / "takes" / args.spec
     return Take(spec, args).go()

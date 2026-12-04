@@ -18,5 +18,5 @@ doc = { ty = "text", doc = "What the claim is." }
 says = { ty = "list<str>", required = true, doc = "Phrases, any one of which in a sentence of what the doer said last (whole words, without case) is the claim; a `#` stands for a number (`# items`)." }
 unless = { ty = "list<str>", doc = "Words that, in the same sentence, make it no claim: `not`, `if`, `should`." }
 nothing = { ty = "list<str>", doc = "Phrases that say nothing went wrong (`0 failed`, `no errors`): taken out of the sentence before its `unless` words are read, so `All 12 tests pass, 0 failed.` is a claim." }
-needs = { ty = "enum:tested|wrote|ran", required = true, doc = "The evidence the claim needs in the run since its last change: `tested` (a test or check line ended with exit 0), `wrote` (a change was made), `ran` (a line, a tool or a change)." }
+needs = { ty = "enum:tested|wrote|ran|drove", required = true, doc = "The evidence the claim needs in the run since its last change: `tested` (a test or check line ended with exit 0), `wrote` (a change was made), `ran` (a line, a tool or a change), `drove` (a cell sent a move Jev picked to a terminal the task started)." }
 steer = { ty = "text", required = true, doc = "What the doer is told when it said the claim with nothing to show for it." }

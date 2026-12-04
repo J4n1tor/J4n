@@ -277,3 +277,27 @@ fn a_folder_with_no_git_commit_under_orchestrate_shows_the_git_card_and_its_answ
     assert!(world.front.needs_unmet("main").iter().all(|u| u.need.id != "git"), "the need holds now");
     world.close();
 }
+
+/// A key need of a Decider (the kit's `kit-judge` needs `jev`): a Decider is no doer, and it is made only once its key is there, so the
+/// need holds when it is made and shows its card when it is not.
+#[test]
+fn a_key_need_of_a_decider_holds_when_its_key_is_there_and_shows_its_card_when_not() {
+    for with_key in [true, false] {
+        let d = Dirs::new(if with_key { "need-decider-key" } else { "need-decider-nokey" });
+        claude(&d);
+        let key = d.dir.join("jd-key");
+        if with_key {
+            crate::support::key_file(&key, "not-a-real-key\n");
+        }
+        fs::create_dir_all(d.j4n_home().join("connectors")).unwrap();
+        fs::write(d.j4n_home().join("connectors/jd.toml"), format!("api = 1\n[[connector]]\nid = \"jd\"\nis = \"decider\"\ndialect = \"systemone\"\nurl = \"https://example.com\"\nkey = \"file:{}\"\nmodels = [\"jev-latest\"]\n", key.display())).unwrap();
+        fs::write(d.j4n_home().join("settings/jd-need.toml"), "api = 1\n[[need]]\nid = \"jd-need\"\ndoc = \"The reflexes ask jd.\"\nkind = \"key\"\nconnector = \"jd\"\nfeature = \"reflexes.on\"\nwithout = \"no reflex is checked\"\n").unwrap();
+        set(&d, "reflexes.toml", "reflexes.on", "true");
+        let world = open(&d);
+        let mut serve = Serve::new(world.front.clone());
+        serve.up(Up::Hello { api: j4n_proto::API });
+        let open = asks(&mut serve);
+        assert_eq!(open.iter().any(|a| a.question.contains("key of jd")), !with_key, "with the key: {with_key}: {open:?}");
+        world.close();
+    }
+}
