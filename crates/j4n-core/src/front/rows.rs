@@ -1211,7 +1211,9 @@ impl Rows {
                 cell(if tokens > 0 { format!("{} tok", count_of(tokens)) } else { String::new() }, Tone::Dim),
                 cell(clock(l.last.saturating_sub(l.since)), Tone::Dim),
             ];
-            out.push(Row { data: Some(stamp(l.since)), ..row(&format!("w:{}", self.rows[l.row].key), key, By::Doer, cells) });
+            let mut data = stamp(l.since);
+            data["live"] = Json::Bool(true);
+            out.push(Row { data: Some(data), ..row(&format!("w:{}", self.rows[l.row].key), key, By::Doer, cells) });
         }
         out
     }
@@ -1236,6 +1238,9 @@ impl Rows {
         self.doing(ev, Doing::Call { icon, text: shown, size: 0 });
         let at = self.step(ev, By::Doer, cells);
         self.rows[at].merge = icon == "read";
+        if matches!(icon, "edit" | "new") {
+            self.rows[at].data = edit_counts(s(&ev.data, "detail"));
+        }
         self.calls.entry(id).or_default().push((name.to_string(), at));
     }
 
@@ -1280,6 +1285,8 @@ impl Rows {
     fn shell(&mut self, ev: &Ev) {
         let d = &ev.data;
         let exit = d.get("exit").and_then(Json::as_i64).unwrap_or(0);
+        // how long it ran: from the call that ran it, while the lane was at that call
+        let took = self.lanes.get(ev.task.as_deref().unwrap_or_default()).filter(|l| matches!(&l.doing, Doing::Call { icon: "run", .. })).map(|l| ev.at_ms.saturating_sub(l.since));
         let mut cells = vec![Cell::with_icon("run", clip(s(d, "cmd"), LINE_MAX), Tone::Plain), cell("", Tone::Dim)];
         cells.push(if exit == 0 { Cell::with_icon("done", "", Tone::Good) } else { Cell::with_icon("no", exit.to_string(), Tone::Bad) });
         let at = self.step(ev, By::Doer, cells);
@@ -1290,6 +1297,9 @@ impl Rows {
         let out: Vec<&str> = s(d, "out").lines().collect();
         let from = out.len().saturating_sub(OUT_LINES);
         self.rows[at].detail = out[from..].iter().map(|l| cell(clip(l, LINE_MAX), Tone::Plain)).collect();
+        if let Some(ms) = took {
+            self.rows[at].data = Some(serde_json::json!({ "took_ms": ms }));
+        }
     }
 
     /// The files a task changed, for a doer that tells which ones without the calls that changed them.
@@ -1303,6 +1313,23 @@ impl Rows {
             }
         }
     }
+}
+
+/// The lines an edit or a new file adds and takes away, as `data` (`added`, `removed`), when its call says them: the doer's own counts,
+/// or the whole old and new text. A call cut short says nothing, and nothing is guessed.
+fn edit_counts(detail: &str) -> Option<Json> {
+    let v: Json = serde_json::from_str(detail.trim()).ok()?;
+    let n = |k: &str| v.get(k).and_then(Json::as_u64);
+    let lines = |k: &str| v.get(k).and_then(Json::as_str).map(|t| t.lines().count() as u64);
+    let (added, removed) = match (n("added"), n("removed")) {
+        (Some(a), r) => (a, r),
+        _ => (lines("new_string").or_else(|| lines("content"))?, lines("old_string")),
+    };
+    let mut data = serde_json::json!({ "added": added });
+    if let Some(r) = removed {
+        data["removed"] = Json::from(r);
+    }
+    Some(data)
 }
 
 /// The rows of a thread from its events, in order: what a client that has just come is shown.

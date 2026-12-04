@@ -51,6 +51,11 @@ const TODO_TOOLS: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
 /// next flag ends it). `MultiEdit` is an `Edit` to the CLI. Commands are the Gate's: a read task's shell line that writes is refused there.
 const READ_DENIES: &str = "Edit,Write,NotebookEdit";
 
+/// The role of a read of one line (J4n's intake and look): it starts lean whatever `profile` says, with no tool and this short system prompt in
+/// place of the CLI's own, which is most of a first turn's time.
+const LOOK: &str = "look";
+const LOOK_PROMPT: &str = "You sort one line the operator typed. Answer with one JSON object and nothing else. Use no tool.";
+
 /// Which profile a task is started with: `full` always (what the tool loads by itself; the default until `lean` is
 /// measured), `auto` by the task's role (the row's `lean_for` take `lean`, the rest `full`), `lean` always.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -159,6 +164,15 @@ fn tool_args(argv: &mut Vec<String>, spec: &TaskSpec) {
     }
 }
 
+/// A read of one line: no tool (the lean profile's `--tools` emptied, or given empty) and the short system prompt.
+fn look_args(argv: &mut Vec<String>) {
+    match argv.iter().position(|a| a == "--tools") {
+        Some(at) if at + 1 < argv.len() => argv[at + 1] = String::new(),
+        _ => argv.extend(["--tools".to_string(), String::new()]),
+    }
+    argv.extend(["--system-prompt".to_string(), LOOK_PROMPT.to_string()]);
+}
+
 impl Config {
     /// The row `claude` of the connectors, with the environment its secrets made.
     pub fn from_connector(c: &crate::manifest::Connector, env: BTreeMap<String, String>) -> Config {
@@ -192,7 +206,7 @@ impl Claude {
 
     /// The profile a task begins with: `lean` when the operator said so, or under `auto` when its role is one the row names.
     fn begins_with(&self, spec: &TaskSpec) -> profile::Which {
-        if self.cfg.pick.lean(&self.cfg.lean_for, spec.role.as_deref()) { profile::Which::Lean } else { profile::Which::Full }
+        if spec.role.as_deref() == Some(LOOK) || self.cfg.pick.lean(&self.cfg.lean_for, spec.role.as_deref()) { profile::Which::Lean } else { profile::Which::Full }
     }
 
     /// The profile a child is started with. A session is started with the one it begins with and keeps it: a line that carries on in a
@@ -244,6 +258,9 @@ impl Claude {
         }
         argv.extend(self.profile(which).args.clone());
         argv.extend(self.cfg.project.args.clone());
+        if spec.role.as_deref() == Some(LOOK) {
+            look_args(&mut argv);
+        }
         argv
     }
 

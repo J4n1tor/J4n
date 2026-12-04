@@ -19,6 +19,9 @@ pub struct Chore {
     pub check: String,
     pub usd: Option<f64>,
     pub wall: Option<String>,
+    /// What it answers is a summary a later model reads: the summary model writes it (`summary.*`), never the cheap chore model.
+    #[serde(default)]
+    pub summary: bool,
 }
 
 impl Kind for Chore {

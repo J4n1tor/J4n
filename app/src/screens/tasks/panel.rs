@@ -44,7 +44,7 @@ fn row(theme: &Theme, task: &Task, now: u64, store: &Entity<Store>) -> impl Into
         .text_size(px(ty::ROW))
         .press(t)
         .child(status_dot(theme, SharedString::from(format!("panel-dot-{}", task.id)), Dot::of(task.state), 6.0))
-        .child(div().flex_1().min_w(px(0.0)).truncate().child(SharedString::from(task.goal.clone())))
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(SharedString::from(task.line().to_string())))
         .when(task.started_ms > 0, |d| {
             d.child(div().w(px(TIME_W)).flex_none().flex().justify_end().text_color(colour).child(SharedString::from(age(now.saturating_sub(task.started_ms)))))
         })

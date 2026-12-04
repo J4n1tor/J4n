@@ -396,7 +396,7 @@ fn a_call_being_written_is_the_live_row_of_its_lane_and_the_real_call_is_the_ste
     let row = kids(&live.rows()).remove(0);
     assert_eq!(row.2, ["writing chess.py", "", "4.2 kB", "900 tok", "3s"], "how long it has been at it: from the first word of the call");
     assert_eq!(live.rows().last().map(|r| r.key.as_str()), Some("w:t1"), "the last of the rows, which makes it the last step of its lane");
-    assert_eq!(live.rows().last().and_then(|r| r.data.clone()), Some(json!({ "at_ms": at + 2_000 })), "the screen counts the time from its own clock");
+    assert_eq!(live.rows().last().and_then(|r| r.data.clone()), Some(json!({ "at_ms": at + 2_000, "live": true })), "the screen counts the time from its own clock");
     // the call as it ran is the step; the row still says what is going on
     live.put(&Ev { seq: 99, at_ms: at + 6_000, ..flash("run.tool_call", "t1", json!({ "name": "write", "detail": "chess.py" })) });
     let steps: Vec<_> = kids(&live.rows()).into_iter().map(|(k, i, t)| (k.starts_with("w:"), i, t[0].clone())).collect();
@@ -440,7 +440,7 @@ fn a_doer_with_no_progress_events_has_a_live_row_that_says_its_last_step() {
     let rows = f.rows();
     let live = rows.iter().find(|r| r.key == "w:t1").expect("a live row");
     assert_eq!(texts(live)[..2], ["working", "after Running the tests now"]);
-    assert_eq!(live.data, Some(json!({ "at_ms": f.at - 91_000 })), "since the call ended, which the screen counts from its own clock");
+    assert_eq!(live.data, Some(json!({ "at_ms": f.at - 91_000, "live": true })), "since the call ended, which the screen counts from its own clock");
 }
 
 /// A lane of a doer that runs code names no model, not even that it is not known yet; the flow's own lane and the lane of its code step are
@@ -692,4 +692,28 @@ fn the_time_of_a_turn_is_on_the_clock_of_the_zone_not_utc() {
     let off = j4n_core::clock::offset_at((12 * 3_600 + 29 * 60) as i64);
     let m = (12 * 3_600 + 29 * 60 + off).rem_euclid(86_400) / 60;
     assert_eq!(texts(&live.rows()[0])[2], format!("{:02}:{:02}", m / 60, m % 60));
+}
+
+/// A live feed's numbers on its steps: an edit's lines added and taken away when its call says them (none when it is cut short), and how
+/// long a shell line ran, from the call that ran it.
+#[test]
+fn an_edit_says_its_lines_and_a_shell_line_its_time() {
+    let mut f = Feed::new();
+    f.say("go").lane("t1", "claude", "");
+    let mut live = Rows::new();
+    f.all.iter().for_each(|e| live.put(e));
+    let at = f.at;
+    let put = |live: &mut Rows, ms: u64, kind: &str, data: Value| live.put(&Ev { at_ms: at + ms, ..flash(kind, "t1", data) });
+    put(&mut live, 1_000, "run.tool_call", json!({ "name": "Edit", "detail": r#"{"file_path":"src/a.rs","added":3,"removed":1}"# }));
+    put(&mut live, 1_500, "run.tool_call", json!({ "name": "Write", "detail": r#"{"file_path":"b.txt","content":"x\ny\n"}"# }));
+    put(&mut live, 1_600, "run.tool_call", json!({ "name": "Edit", "detail": r#"{"file_path":"c.rs","old_string":"a"# }));
+    put(&mut live, 2_000, "run.tool_call", json!({ "name": "Bash", "detail": "cargo test" }));
+    put(&mut live, 6_500, "run.shell", json!({ "cmd": "cargo test", "out": "ok", "exit": 0 }));
+    let rows = live.rows();
+    let data = |text: &str| rows.iter().find(|r| r.cells.first().is_some_and(|c| c.text.contains(text))).and_then(|r| r.data.clone());
+    assert_eq!(data("src/a.rs"), Some(json!({ "added": 3, "removed": 1 })));
+    assert_eq!(data("b.txt"), Some(json!({ "added": 2 })), "a new file takes nothing away that the call says");
+    assert_eq!(data("c.rs"), None, "a call cut short says no numbers");
+    let shell = rows.iter().rev().find(|r| r.cells.first().is_some_and(|c| c.icon == "run")).expect("the shell row");
+    assert_eq!(shell.data, Some(json!({ "took_ms": 4_500 })), "{shell:?}");
 }

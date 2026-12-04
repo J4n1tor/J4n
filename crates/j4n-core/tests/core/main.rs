@@ -137,6 +137,7 @@ mod main_chat_cases;
 mod chat_messages_cases;
 mod quick_look_cases;
 mod read_cases;
+mod intake_plan_cases;
 mod chat_layer_cases;
 mod quality_cases;
 mod crew_rows_cases;

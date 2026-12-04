@@ -47,7 +47,7 @@ fn dv3_the_app_follows_a_session_jev_plays() {
     let play = fs::read_to_string(root.join("play.py")).unwrap();
     let w = crate::doctor_flow::world(&d, true);
     let terms = w.terms.clone().expect("the pack is on");
-    let served = j4n::sock::serve(&w.front, &d.j4n_home(), &d.project(), Some(terms.clone())).expect("the socket");
+    let served = j4n::sock::serve(&w.front, &d.j4n_home(), &d.project(), Some(terms.clone()), w.you.clone()).expect("the socket");
     let base = |p: &str| SourceFile { path: p.into(), text: fs::read_to_string(crate::support::root().join("packs/base").join(p)).unwrap() };
     let (tables, _) = Tables::load(vec![Layer::new(LayerKind::Pack, "base", vec![base("gates/shell.toml"), base("gates/modes.toml"), base("gates/paths.toml"), base("gates/egress.toml")])]);
     let gate = Gate::new(Gates::load(&tables).0, Grants::new("s1"));
@@ -94,7 +94,7 @@ fn dv3_keys_typed_in_the_apps_window_reach_the_pty() {
     fs::write(d.j4n_home().join("settings/wire-on.toml"), "api = 1\n[[setting]]\nid = \"wire.on\"\nvalue = true\n").unwrap();
     let w = crate::doctor_flow::world(&d, true);
     let terms = w.terms.clone().expect("the pack is on");
-    let served = j4n::sock::serve(&w.front, &d.j4n_home(), &d.project(), Some(terms.clone())).expect("the socket");
+    let served = j4n::sock::serve(&w.front, &d.j4n_home(), &d.project(), Some(terms.clone()), w.you.clone()).expect("the socket");
     let drive = DriveTools::new(terms.clone(), None);
     let echo = Call { id: "e".into(), name: "term_start".into(), args: json!({ "argv": ["python3", "-c", "import shutil, sys\nprint('type a line:', flush=True)\nfor l in sys.stdin: print(l.upper().rstrip(), shutil.get_terminal_size(), flush=True)"], "name": "echo", "cols": 60, "rows": 8 }), bad: None };
     let out = drive.run(&echo, &Site::new("t2", &d.project()), &|l: Launch| l);

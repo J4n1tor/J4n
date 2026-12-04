@@ -8,7 +8,7 @@
 {"t":"watch","id":7,"topic":"busy","thread":"main"}
 {"t":"watch","id":8,"topic":"log","from":4100,"kinds":"ask.*"}
 {"t":"watch","id":9,"topic":"bind","bind":"view:models"}
-{"t":"watch","id":10,"topic":"term"}
+{"t":"watch","id":10,"topic":"term","session":"you/2"}
 {"t":"unwatch","topic":"chat"}
 {"t":"window","id":"w1","topic":"chat","from":0,"count":40,"older":true}
 {"t":"window","id":12,"topic":"tasks","from":20,"count":20,"sort":"-spent","find":"build"}
@@ -30,4 +30,9 @@
 {"t":"term.input","id":28,"task":"t4","session":"grid","keys":["Right","C-c"]}
 {"t":"term.input","id":29,"task":"t4","session":"grid","text":"go"}
 {"t":"term.resize","id":30,"task":"t4","session":"grid","cols":100,"rows":30}
+{"t":"term.open","id":31}
+{"t":"term.open","id":32,"argv":["htop"],"cwd":"/home/user/project"}
+{"t":"term.close","id":33,"task":"you","session":"2"}
+{"t":"term.scroll","id":34,"task":"you","session":"1","lines":12}
+{"t":"layout","chat":"left","panels":[{"id":"terminal","place":"bottom","open":true}]}
 {"t":"bye"}

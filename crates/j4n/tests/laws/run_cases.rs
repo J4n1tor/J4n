@@ -27,8 +27,8 @@ impl Dirs {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         // the watch switch is off by default: a test does not ask the internet whether a tool has a new release; the project check after a change (on by default) is pinned off: a test that is not about it does not run the project's tests after
-        // each write. A test of the default calls `defaults_as_shipped`.
-        fs::write(dir.join("home/.j4n/settings/no-watch.toml"), "api = 1\n[[setting]]\nid = \"check.after\"\nvalue = false\n").unwrap();
+        // each write; nor is a plain line read by a quick model first (`intake.read`). A test of the default calls `defaults_as_shipped`.
+        fs::write(dir.join("home/.j4n/settings/no-watch.toml"), "api = 1\n[[setting]]\nid = \"check.after\"\nvalue = false\n[[setting]]\nid = \"intake.read\"\nvalue = false\n").unwrap();
         // J4n basic loads four packs; a test that is not about J4n basic runs with the other packs turned on, as an operator who turned them on has it.
         // A test of J4n basic calls `bare`.
         fs::write(dir.join("home/.j4n/legacy-packs.toml"), LEGACY_PACKS.iter().fold("api = 1\n".to_string(), |t, p| t + &format!("[[enable]]\nid = \"{p}\"\n"))).unwrap();

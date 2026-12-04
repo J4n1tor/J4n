@@ -936,6 +936,8 @@ pub struct Connectors {
     access: bool,
     /// The terminal verbs of the pack `drive`, offered to code (the bridge) while the pack is on: the sessions they drive.
     drive: Option<Arc<j4n_drive::term::Terms>>,
+    /// The operator's terminals in the app, which a doer's `j4n term run` opens a tab in while the app is attached.
+    desk: Option<crate::kitsock::DeskTerms>,
     /// The reader of secrets that a doer keeps, to read its key at each start; none: the key is read once, when it is made.
     live: Option<Arc<crate::modellist::Secret>>,
 }
@@ -1003,7 +1005,7 @@ impl Connectors {
                 None => true,
             }
         });
-        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, post: None, scouts: false, envoys: false, access: false, drive: None, live: None }, found)
+        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, post: None, scouts: false, envoys: false, access: false, drive: None, desk: None, live: None }, found)
     }
 
     pub fn all(&self) -> &[Connector] {
@@ -1062,6 +1064,10 @@ impl Connectors {
     /// The terminal verbs are offered to code (never to a model) where these sessions are set: the pack `drive` is on.
     pub fn set_drive(&mut self, terms: Option<Arc<j4n_drive::term::Terms>>) {
         self.drive = terms;
+    }
+
+    pub fn set_desk(&mut self, desk: Option<crate::kitsock::DeskTerms>) {
+        self.desk = desk;
     }
 
     /// The doers that can ask the librarian for more: models that have tools, and doers that run a program of their own while the kit gives them the bridge.
@@ -1206,10 +1212,13 @@ impl Connectors {
             }
             match build(c, secret) {
                 // a doer that runs a program of its own is told of the kit and given the task's socket
-                Ok(d) if runs_a_program(c.dialect) => doers.push(match view(c) {
-                    Some(py) => Arc::new(crate::kitsock::Kitted::new(d, py)),
-                    None => Arc::new(crate::kitsock::Kitted::plain(d)),
-                }),
+                Ok(d) if runs_a_program(c.dialect) => doers.push(Arc::new(
+                    match view(c) {
+                        Some(py) => crate::kitsock::Kitted::new(d, py),
+                        None => crate::kitsock::Kitted::plain(d),
+                    }
+                    .with_desk(self.desk.clone(), self.gate.clone()),
+                )),
                 Ok(d) => doers.push(d),
                 Err(why) => found.push(Problem::refused(format!("[[connector]] {}", c.id), why)),
             }

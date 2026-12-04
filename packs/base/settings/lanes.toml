@@ -64,7 +64,7 @@ max = 50
 #   value = "opus"
 [[setting]]
 id = "plan.doer"
-doc = "The doer that makes the plan and its replans, when it is not the thread's own (empty: the thread's). Its model is `plan.model`, else the doer's default; the items keep the thread's doer and model."
+doc = "The doer that makes the plan and its replans, when it is not the thread's own (empty: the thread's). Its model is `plan.model`, else the doer's default; the items keep the thread's doer and model. A line the intake reads as a plan, under `single`, is planned on claude's opus when this and `plan.model` are both empty and claude is ready (a pin: the tiers never pick opus), else on the thread's own doer."
 ty = "str"
 default = ""
 
@@ -73,6 +73,13 @@ id = "plan.model"
 doc = "The model that makes the plan and its replans, as a model word of the planning doer (`opus`, `opus 5`): the newest match is taken, and one that matches none refuses the planning turn. Empty: the thread's own model. The items keep the thread's model."
 ty = "str"
 default = ""
+
+[[setting]]
+id = "plan.effort"
+doc = "How hard the planner of a line the intake reads as a plan thinks: low, medium, high, xhigh or max (a doer that takes no effort ignores it). Each part's effort is the planner's pick."
+ty = "str"
+default = "high"
+words = ["low", "medium", "high", "xhigh", "max"]
 
 [[setting]]
 id = "plan.review_doer"

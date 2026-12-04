@@ -528,3 +528,31 @@ fn the_first_start_row_says_off_for_a_doer_whose_pack_is_off_and_not_found_for_a
     assert!(note.contains("pi not found") && note.contains("own, light off") && !note.contains("own, light not found"), "{note}");
     assert!(note.ends_with("⏎ opens Agents › Setup"), "{note}");
 }
+
+#[test]
+fn a_digest_is_written_by_the_summary_model_raised_to_the_floor_and_on_the_main_lanes_model_when_its_doer_is_not_ready() {
+    let run = |summary: j4n_core::compact::Summary| {
+        let claude = lane("claude", &["the Gate decides in gate/check.rs", &report("the log says the build broke at link time")]);
+        let f = fx(vec![claude], move |c| {
+            offloading(c);
+            c.summary = summary;
+        });
+        bound(&f);
+        let Said::Started { task } = f.say("summarize the log of the last build") else { panic!("{}", f.rig.dump()) };
+        let row = f.rig.finished(&task);
+        assert_eq!(f.rig.of_kind("offload.routed")[0].data["chore"], "digest");
+        (row.spec.doer.clone(), row.spec.tune.model.clone(), row.spec.tune.effort.clone(), f.notes())
+    };
+    let on = |doer: &str, model: &str| j4n_core::compact::Summary { doer: doer.into(), model: model.into(), effort: "medium".into() };
+    // the summary model, never the cheap chore model
+    let (doer, model, effort, _) = run(on("claude", "opus"));
+    assert_eq!((doer.as_str(), model.as_deref(), effort.as_deref()), ("claude", Some("opus"), Some("medium")));
+    // below the floor: raised to sonnet, with a row
+    let (_, model, _, notes) = run(on("claude", "haiku"));
+    assert_eq!(model.as_deref(), Some("sonnet"));
+    assert!(notes.iter().any(|n| n == "summary.model `haiku` is below sonnet: raised to sonnet"), "{notes:?}");
+    // its doer is not ready: the main lane's own doer and model write it, with a row
+    let (doer, model, _, notes) = run(on("codex", "gpt-5"));
+    assert_eq!((doer.as_str(), model), ("claude", None));
+    assert!(notes.iter().any(|n| n.starts_with("codex is not ready: the summary is written by the main lane's")), "{notes:?}");
+}

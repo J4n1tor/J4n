@@ -240,7 +240,7 @@ fn normal(v: Value) -> String {
 }
 
 fn watch(id: u64, topic: Topic) -> Client {
-    Client::Watch { id: json!(id), topic, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new() }
+    Client::Watch { id: json!(id), topic, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new(), session: String::new() }
 }
 
 fn mode(path: &Path) -> u32 {

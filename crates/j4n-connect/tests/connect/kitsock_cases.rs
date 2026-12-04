@@ -883,3 +883,74 @@ fn a_client_that_goes_away_mid_loop_gets_no_further_call_and_the_next_cell_runs_
     let first = rig.events("py.cell").into_iter().find(|e| e.data["head"].as_str().is_some_and(|h| h.starts_with("import j4n"))).expect("the loop's cell is an event");
     assert!(first.data["error"].as_str().unwrap_or_default().contains("went away"), "{}", first.data);
 }
+
+// ---- `j4n term`: a tab of the app's Terminal panel, kit or no kit, only while the app is attached ----
+
+/// A doer with no kit whose run asks the socket of its folder for `req` (as `j4n term` does) and answers what came back.
+fn term_rig(desk: kitsock::DeskTerms, req: Value) -> Rig {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let play: Play = Arc::new(move |cx: &Cx| match kitsock::term(&cx.dir, Some(&cx.task), req.clone()) {
+        Ok((ok, text)) => format!("{ok} {text}"),
+        Err(why) => format!("err {why}"),
+    });
+    Rig::over(
+        move |py| {
+            let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+            vec![Arc::new(Kitted::plain(inner).with_desk(Some(desk), Some(gate()))) as Arc<dyn Doer>]
+        },
+        seen,
+        |_, _, _| {},
+    )
+}
+
+fn term_turn(r: &Rig, mode: Mode) -> String {
+    let mut spec = TaskSpec::new("run the game", "shell");
+    spec.tune.mode = mode;
+    let id = r.tasks.spawn(spec, Actor::Operator).expect("spawns");
+    r.finished(&id).answer.unwrap_or_default()
+}
+
+#[test]
+fn j4n_term_run_opens_a_tab_of_the_operator_s_terminals_in_the_task_s_folder_while_the_app_is_attached() {
+    let you = j4n_drive::term::Terms::operator(Redactor::new());
+    let desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone() };
+    let run = json!({ "do": "run", "line": "echo from-the-tab-$((40+2)); pwd; sleep 5" });
+    // no app attached: the socket is not opened for a doer with no kit, so there is nothing to ask
+    let r = term_rig(terms.clone(), run.clone());
+    assert!(term_turn(&r, Mode::Write).starts_with("err "), "{}", r.dump());
+    assert!(you.list().is_empty());
+    desk.said(1, "left".into(), Vec::new());
+    let r = term_rig(terms.clone(), run.clone());
+    let said = term_turn(&r, Mode::Write);
+    assert!(said.starts_with("true opened tab 1 of the app's Terminal panel"), "{said}");
+    assert!(said.contains("from-the-tab-42") && said.contains(&r.project.path().canonicalize().unwrap().display().to_string()), "the line ran through the shell, in the task's folder: {said}");
+    let list = you.list();
+    assert_eq!((list.len(), list[0]["kind"].as_str(), list[0]["title"].as_str()), (1, Some("you"), Some("echo from-the-tab-$((40+2)); pwd; sleep 5")), "{list:?}");
+    // a turn that only reads starts no program, and a tab the task did not open is not read
+    let r = term_rig(terms.clone(), run);
+    assert!(term_turn(&r, Mode::Read).contains("this turn only reads"), "{}", r.dump());
+    let r = term_rig(terms, json!({ "do": "read", "id": "you/1" }));
+    assert!(term_turn(&r, Mode::Write).contains("no tab this task opened"), "{}", r.dump());
+    assert_eq!(you.list().len(), 1);
+}
+
+/// The shell line that carries `j4n term run` is asked about like any program the doer runs, and never granted past once: a yes to one
+/// line is no yes to the next.
+#[test]
+fn the_line_of_j4n_term_run_is_asked_and_is_granted_once_at_most() {
+    use j4n_core::gate::{Action, Verb, Verdict, grant};
+    let a = Action::new(Verb::Shell, Actor::Doer("claude".into()), "j4n term run 'python3 snake.py'").task("t1");
+    // no rule lets it through: it is asked (a rule's ask, or no rule's say, which the operator is asked about)
+    let v = gate().check(&a);
+    assert!(matches!(&v, Verdict::Ask { .. }) || matches!(&v, Verdict::Allow { by } if by == j4n_core::gate::check::DEFAULT), "{v:?}");
+    assert_eq!(grant::offered(&a, &v), [grant::Scope::Once]);
+    assert!(grant::grantable(&a).is_err() && grant::program_of(&a).is_err());
+    // the line it carries is read as a shell's: what a rule blocks there is blocked on the outer line too
+    let wipe = Action::new(Verb::Shell, Actor::Doer("claude".into()), "j4n term run 'rm -rf ~'").task("t1");
+    assert!(matches!(gate().check(&wipe), Verdict::Block { .. }), "{:?}", gate().check(&wipe));
+}

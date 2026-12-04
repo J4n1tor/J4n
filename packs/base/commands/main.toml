@@ -210,3 +210,10 @@ id = "top"
 doc = "Go to the orchestrator, the top of the chats (chats.on)."
 words = [":top"]
 core = "top"
+
+[[command]]
+id = "shell"
+doc = "Open a terminal of your own in the app's Terminal panel: your login shell in the project's folder, or `:shell htop` for a program. It runs as you, in your environment, with no walls (you type there); no task reaches it. At most six are open at once."
+words = [":shell"]
+args = ["program"]
+core = "shell"

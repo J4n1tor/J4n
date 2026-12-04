@@ -3,6 +3,7 @@
 //! holds the core's state. Read once at start; written a moment after the last change, on quit, and when the main window
 //! closes, through a temporary file renamed over the old one. A run on a fixture never reads or writes it.
 
+use crate::model::chat::Feed;
 use crate::model::panels::{PanelState, Panels};
 use crate::private::Private;
 use crate::theme::{Mode, Palette, Theme};
@@ -42,12 +43,21 @@ pub struct Look {
     /// `app.private`'s word once chosen in the app; none is `off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private: Option<String>,
+    /// `chat.steps`'s word once chosen in the app; none is `live`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<String>,
 }
 
 impl Look {
     pub fn of(theme: &Theme) -> Look {
         let mode = if theme.follow { SYSTEM } else { theme.mode.name() };
-        Look { palette: theme.palette.name().into(), mode: Some(mode.into()), motion: theme.motion, private: Some(theme.private.name().into()) }
+        Look {
+            palette: theme.palette.name().into(),
+            mode: Some(mode.into()),
+            motion: theme.motion,
+            private: Some(theme.private.name().into()),
+            steps: Some(theme.steps.name().into()),
+        }
     }
 
     pub fn palette(&self) -> Option<Palette> {
@@ -62,6 +72,10 @@ impl Look {
         self.private.as_deref().and_then(Private::by_name)
     }
 
+    pub fn steps(&self) -> Option<Feed> {
+        self.steps.as_deref().and_then(Feed::by_name)
+    }
+
     /// `app.mode` was set to `system`: the desktop's mode is read at each start.
     pub fn follows(&self) -> bool {
         self.mode.as_deref() == Some(SYSTEM)
@@ -74,7 +88,8 @@ impl Look {
         let motion = if now.motion != start.motion { now.motion } else { file.map_or(now.motion, |f| f.motion) };
         let mode = if now.mode != start.mode { now.mode } else { file.and_then(|f| f.mode.clone()) };
         let private = if now.private != start.private { now.private } else { file.and_then(|f| f.private.clone()) };
-        Look { palette, mode, motion, private }
+        let steps = if now.steps != start.steps { now.steps } else { file.and_then(|f| f.steps.clone()) };
+        Look { palette, mode, motion, private, steps }
     }
 }
 
@@ -183,7 +198,7 @@ mod tests {
         p.waiting.shown = true;
         p.terminal.side = Dock::Right;
         p.right_w = 360.0;
-        Remembered::of(&p, false, Look { palette: "sumi".into(), mode: Some("light".into()), motion: false, private: Some("bars".into()) })
+        Remembered::of(&p, false, Look { palette: "sumi".into(), mode: Some("light".into()), motion: false, private: Some("bars".into()), steps: Some("folded".into()) })
     }
 
     #[test]
@@ -220,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_start_is_dark_until_a_mode_is_chosen() {
-        let look = |mode: Option<&str>| Look { palette: "sumi".into(), mode: mode.map(Into::into), motion: true, private: None };
+        let look = |mode: Option<&str>| Look { palette: "sumi".into(), mode: mode.map(Into::into), motion: true, private: None, steps: None };
         assert_eq!(start_mode(None, None), Some(Mode::Dark), "no file: dark, whatever the desktop's mode");
         assert_eq!(start_mode(None, Some(&look(None))), Some(Mode::Dark), "a file of an earlier build, no mode in it: dark");
         assert_eq!(start_mode(None, Some(&look(Some("light")))), Some(Mode::Light), "light chosen in the app: light");
@@ -235,7 +250,7 @@ mod tests {
 
     #[test]
     fn the_start_mode_is_not_written_until_it_is_chosen() {
-        let look = |palette: &str, mode: Option<&str>, motion| Look { palette: palette.into(), mode: mode.map(Into::into), motion, private: None };
+        let look = |palette: &str, mode: Option<&str>, motion| Look { palette: palette.into(), mode: mode.map(Into::into), motion, private: None, steps: None };
         let start = look("sumi", Some("dark"), true);
         assert_eq!(Look::kept(start.clone(), &start, None), look("sumi", None, true), "no file, nothing changed: no mode written, the next start is dark");
         let now = look("kiri", Some("dark"), true);
@@ -253,6 +268,12 @@ mod tests {
         assert_eq!(Look::kept(start.clone(), &start, None).private, None, "app.private untouched: not written");
         let now = Look { private: Some("on".into()), ..start.clone() };
         assert_eq!(Look::kept(now, &start, None).private(), Some(Private::On), "app.private chosen: written, so a restart keeps it hidden");
+        // chat.steps: a file of an earlier build reads, live; untouched it is not written, chosen it is
+        assert_eq!(legacy.steps(), None, "no word: chat.steps is live");
+        let start = Look { steps: Some("live".into()), ..start };
+        assert_eq!(Look::kept(start.clone(), &start, None).steps, None, "chat.steps untouched: not written");
+        let now = Look { steps: Some("folded".into()), ..start.clone() };
+        assert_eq!(Look::kept(now, &start, None).steps(), Some(Feed::Folded), "chat.steps chosen: written");
     }
 
     #[test]

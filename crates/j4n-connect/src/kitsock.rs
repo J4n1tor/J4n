@@ -16,8 +16,16 @@
 //!   wins; and its environment says `J4N_IN_TASK=<the task's .j4n folder, canonical>`, which the binary reads to refuse the commands that
 //!   would open that same Log, and no other.
 //! - **The client** ([`ask`]) is what the command `j4n py` does: find the folder's socket, give the key, print the answer.
+//! - **The app's terminal** ([`term`], `j4n term run|read`): while the desktop app is attached, the socket of a doer with a shell is open
+//!   with the kit off too, and opens a tab of the operator's own terminals in the app for a command line, in the task's folder. The shell
+//!   line that carries it is the doer's like any other, so the Gate asks about it; what a rule blocks is refused here as well. A doer reads
+//!   back only the tabs its task opened, and never types into one.
 
 use crate::kithost;
+use crate::model::doer::action;
+use j4n_core::front::desk::Desk;
+use j4n_core::gate::{Gate, Verb, Verdict};
+use j4n_drive::term::{Session, Terms, Until, YOU};
 use crate::model::Call;
 use crate::model::doer::Tools;
 use crate::py::{self, PyTools};
@@ -34,8 +42,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// What an agent that has the socket is told (`packs/kit/prompts/card-cli.txt`; law 14 reads that file).
@@ -66,15 +74,31 @@ fn word(task: &str) -> bool {
     !task.is_empty() && task.len() <= 64 && task.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// What the app shows and the operator's terminals in it, for `j4n term`.
+#[derive(Clone)]
+pub struct DeskTerms {
+    pub desk: Arc<Desk>,
+    pub you: Arc<Terms>,
+}
+
+/// The most lines of a tab's screen `j4n term` prints.
+const TERM_LINES: usize = 30;
+
 /// What a task's socket answers with: the task, its key, and the place its cells run in.
 struct Serving {
-    py: Arc<PyTools>,
+    /// The kit's kernel; none: the kit is off and the socket serves `j4n term` only.
+    py: Option<Arc<PyTools>>,
+    desk: Option<DeskTerms>,
+    gate: Option<Gate>,
+    doer: String,
+    /// The tabs this task opened, by name and start: only they are read back.
+    opened: Mutex<Vec<(String, u64)>>,
     task: String,
     key: String,
     site: Site,
     read_only: ReadOnly,
     /// The kernel's launch as the place's walls make it (made once, when the run began).
-    ready: Launch,
+    ready: Option<Launch>,
     /// The place's walls, for a program a tool of the bridge runs: a copy of the run's start that outlives it.
     walls: StartCx,
     out: Emit,
@@ -88,13 +112,17 @@ impl Serving {
         if req["task"].as_str() != Some(&self.task) || req["key"].as_str() != Some(&self.key) {
             return refuse("this socket is another task's: the task and its key must be the ones it was opened with");
         }
+        if let Some(t) = req.get("term") {
+            return self.term(t);
+        }
+        let (Some(py), Some(ready)) = (&self.py, &self.ready) else { return refuse("j4n py works while the setting kit.mode is on") };
         let code = req["code"].as_str().unwrap_or_default();
         let call = Call { id: "j4n-py".into(), name: "py".into(), args: json!({ "code": code, "timeout": req["timeout"] }), bad: None };
-        if let Some(held) = self.py.gate(&call, &self.task, &self.site, self.read_only) {
+        if let Some(held) = py.gate(&call, &self.task, &self.site, self.read_only) {
             return refuse(&format!("not run: the Gate does not let this through ({}), and a shell has no one to answer it; grant it ahead", held.question));
         }
-        let kernel = self.py.kernel(&self.site);
-        let out = self.py.run_held(&call, &self.site, &|l| if l == kernel { self.ready.clone() } else { self.walls.wrap(l) }, gone);
+        let kernel = py.kernel(&self.site);
+        let out = py.run_held(&call, &self.site, &|l| if l == kernel { ready.clone() } else { self.walls.wrap(l) }, gone);
         if !out.changed.is_empty() {
             self.out.send(RunEv::Changed(out.changed.clone()));
         }
@@ -106,6 +134,46 @@ impl Serving {
             self.out.send(RunEv::Py(cell));
         }
         json!({ "ok": !out.error, "text": out.text })
+    }
+
+    /// `j4n term`: `run` opens a tab of the operator's terminals in the app for a command line, in this task's folder; `read` shows the
+    /// screen of a tab this task opened. Only while the app is attached, and never in a turn that only reads.
+    fn term(&self, t: &Json) -> Json {
+        let refuse = |why: String| json!({ "ok": false, "error": why });
+        let Some(d) = self.desk.as_ref().filter(|d| d.desk.attached()) else {
+            return refuse("no app is attached to J4n now, so nobody would see a terminal: run the program in your own shell".into());
+        };
+        let opened = || self.opened.lock().unwrap_or_else(|e| e.into_inner());
+        match t["do"].as_str().unwrap_or_default() {
+            "run" => {
+                if self.read_only != ReadOnly::No {
+                    return refuse("this turn only reads: it starts no program".into());
+                }
+                let line = t["line"].as_str().unwrap_or_default().trim();
+                // the line runs on the operator's yes to the shell line that carries it; what a rule blocks is not run, whatever was said
+                if let Some(Verdict::Block { why, .. }) = self.gate.as_ref().map(|g| g.check(&action(&self.doer, Verb::Shell, line, &self.task, &self.site, self.read_only))) {
+                    return refuse(format!("not run: the Gate blocks `{line}` ({why})"));
+                }
+                match d.you.run(line, self.site.dir.clone()) {
+                    Ok(s) => {
+                        opened().push((s.name.clone(), s.born));
+                        let (screen, _) = s.wait(&Until::Idle(Duration::from_millis(500)), Duration::from_secs(3));
+                        json!({ "ok": true, "text": format!("opened tab {} of the app's Terminal panel, the operator sees it: {}\n{}", s.name, s.title(), shown(&s, &screen.rows)) })
+                    }
+                    Err(why) => refuse(why),
+                }
+            }
+            "read" => {
+                let id = t["id"].as_str().unwrap_or_default();
+                let name = id.rsplit('/').next().unwrap_or(id);
+                let s = d.you.get(YOU, name).filter(|s| opened().contains(&(s.name.clone(), s.born)));
+                match s {
+                    Some(s) => json!({ "ok": true, "text": format!("tab {}: {}\n{}", s.name, s.title(), shown(&s, &s.screen().rows)) }),
+                    None => refuse(format!("`{id}` is no tab this task opened that is still there")),
+                }
+            }
+            other => refuse(format!("`{other}` is no terminal request: run or read")),
+        }
     }
 
     fn handle(&self, stream: UnixStream) {
@@ -142,6 +210,17 @@ impl Serving {
         done.store(true, Ordering::SeqCst);
         let _ = writeln!(&stream, "{reply}");
     }
+}
+
+/// A tab's screen as `j4n term` prints it: its rows without the empty ones at the end, at most [`TERM_LINES`], and whether it ended.
+fn shown(s: &Session, rows: &[String]) -> String {
+    let rows: Vec<&str> = rows.iter().map(|r| r.trim_end()).collect();
+    let (from, to) = (rows.iter().position(|r| !r.is_empty()).unwrap_or(0), rows.iter().rposition(|r| !r.is_empty()).map_or(0, |i| i + 1));
+    let mut out = rows[from..to.max(from)].iter().take(TERM_LINES).copied().collect::<Vec<_>>().join("\n");
+    if let Some(code) = s.exited() {
+        out.push_str(&format!("\n(the program ended: exit {code})"));
+    }
+    out
 }
 
 /// Set in the environment of a doer while its task has a socket, to the `.j4n` folder of the task (canonical): a command run in the folder
@@ -202,7 +281,7 @@ fn copy_bin(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::set_permissions(to, fs::Permissions::from_mode(0o700))
 }
 
-fn open(py: &Arc<PyTools>, cx: &StartCx) -> Result<Socket, String> {
+fn open(py: Option<&Arc<PyTools>>, (desk, gate): (Option<DeskTerms>, Option<Gate>), cx: &StartCx) -> Result<Socket, String> {
     let (task, site) = (cx.task.clone(), cx.site.clone());
     if !word(&task) {
         return Err(format!("`{task}` cannot name a socket"));
@@ -224,7 +303,8 @@ fn open(py: &Arc<PyTools>, cx: &StartCx) -> Result<Socket, String> {
     fs::set_permissions(dir.join(&name), fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let read_only = if cx.spec.tune.mode == Mode::Read { ReadOnly::Explicit } else { ReadOnly::No };
-    let serving = Arc::new(Serving { py: py.clone(), task: task.clone(), key, ready: cx.wrap(py.kernel(&site)), walls: cx.nested("", cx.out.clone()), site, read_only, out: cx.out.clone() });
+    let ready = py.map(|p| cx.wrap(p.kernel(&site)));
+    let serving = Arc::new(Serving { py: py.cloned(), desk, gate, doer: cx.spec.doer.clone(), opened: Mutex::default(), task: task.clone(), key, ready, walls: cx.nested("", cx.out.clone()), site, read_only, out: cx.out.clone() });
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     std::thread::spawn(move || {
@@ -261,7 +341,18 @@ pub fn send(dir: &Path, name: &str, req: &Json, wait: Duration) -> Result<Json, 
 /// `j4n py`: run `code` in the kernel of the task whose socket is in `from` or above it. `task` names it when the folder has several.
 /// `(ok, text)`: whether the cell ran without an error, and what to print.
 pub fn ask(from: &Path, task: Option<&str>, code: &str, timeout: Option<u64>) -> Result<(bool, String), String> {
-    let dir = from.ancestors().map(|a| a.join(RUN)).find(|d| d.is_dir()).ok_or("no task here has a kernel: j4n py works inside a task of a doer that J4n started, while the setting kit.mode is on")?;
+    let secs = timeout.unwrap_or(60);
+    request(from, task, json!({ "code": code, "timeout": secs }), Duration::from_secs(secs.min(600) + 60))
+}
+
+/// `j4n term run|read`: `req` is `{"do": "run", "line": …}` or `{"do": "read", "id": …}`, to the socket of the task in `from` or above it.
+pub fn term(from: &Path, task: Option<&str>, req: Json) -> Result<(bool, String), String> {
+    request(from, task, json!({ "term": req }), Duration::from_secs(30))
+}
+
+/// One request to the socket of the task in `from` or above it, the task and its key added: `(ok, text)`.
+fn request(from: &Path, task: Option<&str>, mut req: Json, wait: Duration) -> Result<(bool, String), String> {
+    let dir = from.ancestors().map(|a| a.join(RUN)).find(|d| d.is_dir()).ok_or("no task here has a socket: j4n py and j4n term work inside a task of a doer that J4n started (j4n py while the setting kit.mode is on, j4n term while the app is attached)")?;
     let mut tasks: Vec<String> = fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix(".sock").map(String::from)).collect();
     tasks.sort();
     let task = match (task, tasks.as_slice()) {
@@ -271,8 +362,8 @@ pub fn ask(from: &Path, task: Option<&str>, code: &str, timeout: Option<u64>) ->
         (None, many) => return Err(format!("more than one task has a kernel here ({}): say which with --task", many.join(", "))),
     };
     let key = fs::read_to_string(dir.join(format!("{task}.key"))).map_err(|e| format!("the key of task {task} cannot be read: {e}"))?;
-    let secs = timeout.unwrap_or(60);
-    let a = send(&dir, &task, &json!({ "task": task, "key": key.trim(), "code": code, "timeout": secs }), Duration::from_secs(secs.min(600) + 60))?;
+    (req["task"], req["key"]) = (json!(task), json!(key.trim()));
+    let a = send(&dir, &task, &req, wait)?;
     match a["ok"].as_bool() {
         Some(ok) if a["text"].is_string() => Ok((ok, a["text"].as_str().unwrap_or_default().to_string())),
         _ => Err(a["error"].as_str().unwrap_or("the answer was not one").to_string()),
@@ -286,21 +377,31 @@ pub struct Kitted {
     py: Option<Arc<PyTools>>,
     /// Whether the doer has a shell (the socket and the card of `j4n py`); a model has the tool `py` and its card is in its system text.
     socket: bool,
+    /// Whether it runs a program of its own: it is given the socket for `j4n term` while the app is attached, kit or no kit.
+    shell: bool,
+    desk: Option<DeskTerms>,
+    gate: Option<Gate>,
 }
 
 impl Kitted {
     pub fn new(inner: Arc<dyn Doer>, py: Arc<PyTools>) -> Kitted {
-        Kitted { inner, py: Some(py), socket: true }
+        Kitted { inner, py: Some(py), socket: true, shell: true, desk: None, gate: None }
     }
 
     /// A doer that runs a program, with no kit: its answer turns can still be asked for words.
     pub fn plain(inner: Arc<dyn Doer>) -> Kitted {
-        Kitted { inner, py: None, socket: false }
+        Kitted { inner, py: None, socket: false, shell: true, desk: None, gate: None }
     }
 
     /// A model that is given the tool `py`: told nothing but the offer line, after the goal of its first text.
+    /// The app's terminals for `j4n term`, and the Gate that refuses what a rule blocks there.
+    pub fn with_desk(mut self, desk: Option<DeskTerms>, gate: Option<Gate>) -> Kitted {
+        (self.desk, self.gate) = (desk, gate);
+        self
+    }
+
     pub fn offering(inner: Arc<dyn Doer>, py: Arc<PyTools>) -> Kitted {
-        Kitted { inner, py: Some(py), socket: false }
+        Kitted { inner, py: Some(py), socket: false, shell: false, desk: None, gate: None }
     }
 }
 
@@ -333,7 +434,10 @@ impl Doer for Kitted {
     }
 
     fn start(&self, mut cx: StartCx) -> Result<Box<dyn Run>, Problem> {
-        let socket = match self.py.as_ref().filter(|_| self.socket).map(|py| open(py, &cx)) {
+        let kit = self.py.as_ref().filter(|_| self.socket);
+        let desk = self.desk.clone().filter(|d| self.shell && d.desk.attached());
+        let wanted = kit.is_some() || desk.is_some();
+        let socket = match wanted.then(|| open(kit, (desk, self.gate.clone()), &cx)) {
             Some(Ok(s)) => Some(s),
             Some(Err(why)) => {
                 cx.out.send(RunEv::Notice(format!("j4n py is not there for this run: {why}")));

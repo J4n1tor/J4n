@@ -226,6 +226,27 @@ impl TaskSpec {
         Ok(())
     }
 
+    /// What a list calls the task, on one line of at most 100 characters: the title it was given (`input.title`, the line a read or a
+    /// plan was made of), an Ask's question, else the first line of its goal. Never a prompt J4n wrote around the operator's line.
+    pub fn title(&self) -> String {
+        let given = self.input.get("title").and_then(Json::as_str).map(String::from).or_else(|| self.ask().map(|a| a.question));
+        let text = given.unwrap_or_else(|| self.goal.clone());
+        let first = text.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or_default();
+        crate::text::line(first, 100)
+    }
+
+    /// The word of a task that is J4n's own help and not the operator's work (a read of a line, a question to the operator, a check of
+    /// what a task changed, a shrinking); none: a task of the operator's.
+    pub fn helper(&self) -> Option<&'static str> {
+        match (self.role.as_deref(), self.doer.as_str()) {
+            (Some("look"), _) => Some("read"),
+            (Some(COMPACT_ROLE), _) => Some("compact"),
+            (Some("check"), _) | (_, "check") => Some("check"),
+            (_, HUMAN) => Some("ask"),
+            _ => None,
+        }
+    }
+
     /// The question of an Ask task.
     pub fn ask(&self) -> Option<AskSpec> {
         serde_json::from_value(self.input.get("ask")?.clone()).ok()

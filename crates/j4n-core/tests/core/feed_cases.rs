@@ -24,7 +24,7 @@ fn feed(f: &Fx) -> Feed {
 }
 
 fn watch(topic: Topic, from: Option<u64>) -> Client {
-    Client::Watch { id: json!(1), topic, from, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new() }
+    Client::Watch { id: json!(1), topic, from, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new(), session: String::new() }
 }
 
 fn say_line(id: u64, text: &str) -> Client {
@@ -321,9 +321,9 @@ fn unknown_topics_and_bindings_and_a_newer_client_are_answered_with_their_code()
     let mut c = feed(&f);
     let now = Instant::now();
     assert!(matches!(run(&mut c, watch(Topic::Other, None), now).as_slice(), [Server::Error { code: Code::UnknownTopic, .. }]));
-    let bind = Client::Watch { id: json!(4), topic: Topic::Bind, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: "nothing:here".into() };
+    let bind = Client::Watch { id: json!(4), topic: Topic::Bind, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: "nothing:here".into(), session: String::new() };
     assert!(matches!(run(&mut c, bind, now).as_slice(), [Server::Error { code: Code::NotBound, id, .. }] if *id == json!(4)));
-    let bar = Client::Watch { id: json!(5), topic: Topic::Bind, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: "bar:status".into() };
+    let bar = Client::Watch { id: json!(5), topic: Topic::Bind, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: "bar:status".into(), session: String::new() };
     assert!(matches!(run(&mut c, bar, now).as_slice(), [Server::Rows { topic: Topic::Bind, reset: true, .. }]));
     let (out, closed) = c.client(Client::Hello { api: 2, client: "newer".into(), key: String::new() }, now);
     assert!(closed && matches!(out.as_slice(), [Server::Error { code: Code::ApiNewer, .. }]));
@@ -429,7 +429,7 @@ fn the_log_topic_keeps_the_kinds_asked_for_and_says_no_data_of_a_secret_event() 
     let now = Instant::now();
     let mut c = feed(&f);
     let at = f.rig.log.head();
-    let kinds = Client::Watch { id: json!(1), topic: Topic::Log, from: Some(at), thread: String::new(), view: String::new(), kinds: "zz.*".into(), bind: String::new() };
+    let kinds = Client::Watch { id: json!(1), topic: Topic::Log, from: Some(at), thread: String::new(), view: String::new(), kinds: "zz.*".into(), bind: String::new(), session: String::new() };
     run(&mut c, kinds, now);
     for (kind, secret) in [("zz.one", false), ("other.two", false), ("zz.three", true)] {
         let mut n = j4n_core::log::New::of(kind, Actor::Core, json!({ "word": "plain" }));
@@ -506,7 +506,7 @@ fn a_long_read_of_a_few_kinds_ends_with_same_when_its_last_part_has_none_of_them
     }
     let head = f.rig.log.head();
     let mut c = feed(&f);
-    let kinds = Client::Watch { id: json!(1), topic: Topic::Log, from: Some(start), thread: String::new(), view: String::new(), kinds: "zz.first".into(), bind: String::new() };
+    let kinds = Client::Watch { id: json!(1), topic: Topic::Log, from: Some(start), thread: String::new(), view: String::new(), kinds: "zz.first".into(), bind: String::new(), session: String::new() };
     let mut got = run(&mut c, kinds, Instant::now());
     assert!(matches!(got.as_slice(), [Server::Events { more: true, .. }]), "{got:?}");
     while c.reading() {
@@ -656,4 +656,21 @@ fn busy_counts_a_card_of_the_core_that_opens_and_goes_with_no_event_of_a_task() 
     assert_eq!(hands.taken(&two, true), Some(None));
     assert_eq!(hands.taken(&id, true), Some(None), "the row is taken away unanswered");
     assert_eq!(busy_of(&c.tick(now)), [json!({ "taking": null, "work": [], "asks": 0 })], "the row that went is no question any more");
+}
+
+#[test]
+fn a_pick_row_that_opens_with_no_event_reaches_a_client_that_watches_the_questions_at_the_next_tick() {
+    use j4n_core::ask::Opt;
+    use j4n_core::front::hand::Asking;
+    let f = fx(vec![chatty(&["hello"])], |_| {});
+    let mut c = feed(&f);
+    let now = Instant::now();
+    run(&mut c, watch(Topic::Asks, None), now);
+    // what a first tick sends of its own (a probe that landed) is not the row's
+    c.tick(now);
+    let options = [Opt { id: "yes".into(), label: "yes".into(), recommended: false }];
+    let id = f.front.who().hands().put(&Asking { asker: "read", question: "run `:quit`?", why: "", line: "quit everything", options: &options, words: false, wait: Duration::from_secs(60) });
+    let mut out = c.tick(now);
+    out.extend(c.flush(now + Duration::from_secs(1)));
+    assert!(out.iter().any(|l| matches!(l, Server::Asks { open, .. } if open.iter().any(|a| a.view.ask == id))), "{out:?}");
 }

@@ -12,6 +12,7 @@ mod usage;
 
 use super::{Registry, Slot};
 use crate::model::Store;
+use crate::model::chat::Feed;
 use crate::model::settings::{Setting, SettingKind};
 use crate::source::{Outbox, next_id};
 use crate::private::Private;
@@ -46,11 +47,18 @@ fn one_line(words: impl Into<SharedString>, size: f32) -> Div {
 
 /// The app's own settings, kept by the app and not by J4n: the look. Their truth is the [`Theme`].
 const APP: &str = "app.";
+/// How a chat draws a turn's steps: the app's own too, though named for the chat it changes.
+pub const STEPS: &str = "chat.steps";
+
+/// A setting the app keeps itself, never sent to J4n.
+pub fn own(key: &str) -> bool {
+    key.starts_with(APP) || key == STEPS
+}
 
 /// Sends a setting's new value. The app's own are applied at once; J4n's go as `set` and the settings topic's put brings the
 /// new value back (nothing is changed before J4n says so); in a fixture the row changes in place.
 fn set(store: &Entity<Store>, key: &str, value: Json, cx: &mut App) {
-    if key.starts_with(APP) {
+    if own(key) {
         set_app(key, &value, cx);
     } else if cx.global::<Outbox>().is_live() {
         cx.global::<Outbox>().send(Client::Set { id: next_id(), kind: "setting".into(), name: key.into(), field: "value".into(), value });
@@ -84,6 +92,7 @@ fn set_app(key: &str, value: &Json, cx: &mut App) {
         }
         "app.motion" => theme.motion = value.as_bool().unwrap_or(true),
         "app.private" => theme.private = Private::by_name(word).unwrap_or_default(),
+        STEPS => theme.steps = Feed::by_name(word).unwrap_or_default(),
         _ => {}
     }
     // Every view takes its colours from the theme: all are drawn again, not only this one.
@@ -119,11 +128,12 @@ fn rows_with_app(rows: &[Setting], theme: &Theme) -> Vec<Setting> {
             Private::ALL.iter().map(|p| p.name().to_string()).collect(),
             Json::from("off"),
         ),
+        row(STEPS, "Steps", "live: each step of a turn in its place as it runs; folded: under one chip", SettingKind::Choice, Feed::ALL.iter().map(|f| f.name().to_string()).collect(), Json::from("live")),
     ];
     // A row the fixture lacks goes after the app rows it has.
     for made in made {
         if !out.iter().any(|r| r.key == made.key) {
-            let at = out.iter().rposition(|r| r.key.starts_with(APP)).map_or(0, |i| i + 1);
+            let at = out.iter().rposition(|r| own(&r.key)).map_or(0, |i| i + 1);
             out.insert(at, made);
         }
     }
@@ -133,6 +143,7 @@ fn rows_with_app(rows: &[Setting], theme: &Theme) -> Vec<Setting> {
             "app.mode" => row.value = Json::from(if theme.follow { crate::remember::SYSTEM } else { theme.mode.name() }),
             "app.motion" => row.value = Json::from(theme.motion),
             "app.private" => row.value = Json::from(theme.private.name()),
+            STEPS => row.value = Json::from(theme.steps.name()),
             _ => {}
         }
     }

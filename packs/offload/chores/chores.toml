@@ -38,8 +38,9 @@ id = "digest"
 doc = "Shorten a log, a diff or a long output to what matters."
 starts = ["summarize the log", "summarise the log", "summarize the diff", "summarise the diff", "summarize the output", "summarise the output", "summarize this log", "summarise this log", "summarize this diff", "summarise this diff", "digest the log", "digest the diff", "digest the output", "tldr the log", "tldr the diff", "tldr the output"]
 how = "model"
-usd = 0.15
+usd = 0.6
 wall = "2m"
+summary = true
 
 [[chore]]
 id = "review"

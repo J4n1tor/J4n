@@ -65,6 +65,25 @@ default = 3
 min = 0
 max = 20
 
+# The model that writes a text a later model reads: a summary loses what a weak model did not see, so one strong model writes them all.
+[[setting]]
+id = "summary.doer"
+doc = "The doer that writes a summary a later model reads: a session's compaction (`:compact`, `compact.at`, a plan's or a rule's or a reflex's) and the offload `digest` chore. A session is shrunk only by its own doer: when this is another doer, that session's own model shrinks it and a row says so. When this doer is not ready, the session's own doer and model write the summary, with a row. The doers' own compaction inside a turn (claude's auto-compact) is the doer's: J4n cannot pick its model."
+ty = "str"
+default = "claude"
+
+[[setting]]
+id = "summary.model"
+doc = "The model that writes summaries, as a model word of `summary.doer` (empty: the session's own). Never below sonnet: a cheaper word is raised to sonnet (on claude; else the doer's strongest model) and a row says so."
+ty = "str"
+default = "opus"
+
+[[setting]]
+id = "summary.effort"
+doc = "How hard the summary model thinks (low, medium, high, xhigh; empty: the session's own)."
+ty = "str"
+default = "medium"
+
 [[setting]]
 id = "cool.max"
 doc = "The longest a task is let wait out a limit; a limit that ends later stops the task, and it can be carried on from the menu."

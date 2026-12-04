@@ -188,13 +188,23 @@ impl Doer for Pi {
                 s
             }
         };
-        Ok(Box::new(PiRun { id, session }))
+        Ok(Box::new(PiRun { id, session, once: cx.spec.role.as_deref() == Some("look") }))
     }
 }
 
 struct PiRun {
     id: String,
     session: Arc<Session>,
+    /// A read of one line (role `look`) carries on in no session: its child goes when the run does, not kept idle in the pool.
+    once: bool,
+}
+
+impl Drop for PiRun {
+    fn drop(&mut self) {
+        if self.once {
+            self.session.stop();
+        }
+    }
 }
 
 impl Run for PiRun {

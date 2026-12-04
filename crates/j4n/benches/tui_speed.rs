@@ -476,13 +476,13 @@ impl Attached {
     /// Attached, once the chat's snapshot has come: the snapshot is the client's start, not the round's.
     fn on(world: &j4n::wire::World, project: &Path, home: &Path) -> Attached {
         use j4n_wire::{Client, Server, Topic};
-        let served = j4n::sock::serve(&world.front, home, project, None).expect("the data socket is served");
+        let served = j4n::sock::serve(&world.front, home, project, None, world.you.clone()).expect("the data socket is served");
         let key = std::fs::read_to_string(&j4n::sock::files(home, project)[1]).expect("the socket's key");
         let (mut link, _) = j4n_wire::Link::connect(served.sock(), key.trim(), "bench 0.0.0").expect("the hello is answered");
         // one long bound, never a short one: a read cut off by a timeout loses the part of the line it had read
         link.wait(Some(Duration::from_secs(120))).expect("a bound on a read");
         for (id, topic) in [(1, Topic::Chat), (2, Topic::Asks), (3, Topic::Busy)] {
-            link.send(&Client::Watch { id: id.into(), topic, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new() }).expect("a watch is sent");
+            link.send(&Client::Watch { id: id.into(), topic, from: None, thread: String::new(), view: String::new(), kinds: String::new(), bind: String::new(), session: String::new() }).expect("a watch is sent");
         }
         let (ready, came) = std::sync::mpsc::channel();
         let run = std::thread::spawn(move || {

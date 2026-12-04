@@ -28,7 +28,7 @@ enum Act {
     Surface(Surface),
     /// A command by name (`run`), with the words after it.
     Run(String, Vec<String>),
-    /// A setting: the app's own (`app.palette`, `app.mode`, `app.motion`) changes at once; any other opens Settings.
+    /// A setting: the app's own (`app.palette`, `app.mode`, `app.motion`, `chat.steps`) changes at once; any other opens Settings.
     Setting(String),
     /// K2: the sentence to J4n.
     Ask,
@@ -309,13 +309,14 @@ impl PaletteView {
                     self.note(format!(":{command} (a fixture: nothing was sent)"), cx);
                 }
             }
-            Act::Setting(key) if key.starts_with("app.") => {
+            Act::Setting(key) if crate::screens::settings::own(&key) => {
                 let theme = cx.global_mut::<Theme>();
                 match key.as_str() {
                     "app.palette" => theme.set(theme.palette.next(), theme.mode),
                     "app.mode" => theme.flip_mode(),
                     "app.motion" => theme.motion = !theme.motion,
                     "app.private" => theme.private = theme.private.next(),
+                    crate::screens::settings::STEPS => theme.steps = theme.steps.next(),
                     _ => {}
                 }
                 cx.refresh_windows();

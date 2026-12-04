@@ -155,3 +155,69 @@ brief = "Whether a start in an empty folder asks to trust it."
 ty = "str"
 default = "off"
 words = ["off", "empty"]
+
+# The intake read: every plain line, in any thread and under any `lanes`, is read once by a quick model before it goes on (the orchestrate look
+# above reads Main's lines under `orchestrate` instead). Commands, `@c3`, `@claude`, answers to open questions and lines typed while a task works or
+# waits are never read.
+[[setting]]
+id = "intake.read"
+doc = "On (the default): a plain line is read once by a quick model, which says what it is. `answer` and `direct` go to the chat's doer as typed; `action` is one of J4n's own commands in plain words, checked by code: one that only shows (usage, context, the chats, settings, help, a new empty chat) runs at once and says so, any other (quit, stop, undo, a setting, a new chat with a task) runs only on your yes on a card that shows the command; `plan` is split under `orchestrate` and goes on as one task else; `unsure` puts one card: do it directly, plan it first, just answer, the proposed action, or your own words. A read that fails or takes longer than `intake.wait_ms` lets the line go on as typed, and a dim row says why. The reader is pi on a quick model when it is ready, else claude on haiku (lean, about 2 s), and claude reads when the pi read fails. Off: lines go on as typed."
+brief = "Whether a quick model reads each plain line first."
+ty = "bool"
+default = true
+
+[[setting]]
+id = "intake.read_doer"
+doc = "The doer of the intake read (empty: pi when it is ready, else claude). It reads only: it is given no tool."
+ty = "str"
+default = ""
+
+[[setting]]
+id = "intake.read_model"
+doc = "The model of the intake read, as a model word of its doer (empty: `deepseek/deepseek-v4.1-flash-1017` on pi, `haiku` on claude)."
+ty = "str"
+default = ""
+
+[[setting]]
+id = "intake.wait_ms"
+doc = "How long a line waits for the intake read's answer, in milliseconds; past it the line goes on as typed and a dim row says why."
+ty = "int"
+default = 6000
+min = 500
+max = 120000
+
+# The strong read: a fast model settles only what is plain; anything else is read again by one strong model with the whole context, which also
+# writes the task or the plan.
+[[setting]]
+id = "intake.strong"
+doc = "On (the default): a line the fast read does not settle is read again by a strong model with the thread's recent turns, the open chats, the app's layout, the project's card and notes and J4n's actions. The fast read settles only an action, an answer, or a direct line that does not point back at earlier turns, each when it says it is at least 0.8 sure; a plan, an unsure line, a lower sureness, a direct line that refers back, or a fast read that failed goes to the strong read. It says the final kind and writes what it needs: for a direct line a task (goal, done when, files) the doer is given after your line as typed; for a plan the whole plan, so no second planner is asked; for an action the command, checked by code; for an unsure line the readings offered on its card. Rows: `thinking it through (opus · high) …`, then the read row says who decided, the time and the cost. A strong read that fails or passes `intake.strong_wait_ms` leaves the fast read's answer (or the line as typed), and a dim row says why. Off: the fast read's word stands."
+brief = "Whether a strong model reads what the fast read did not settle."
+ty = "bool"
+default = true
+
+[[setting]]
+id = "intake.strong_doer"
+doc = "The doer of the strong read (empty: claude where it is ready, else the chat's own doer). It is given no tool: everything it reads is in its request."
+ty = "str"
+default = ""
+
+[[setting]]
+id = "intake.strong_model"
+doc = "The model of the strong read, as a model word of its doer (empty: `opus` on claude, else the doer's strongest model)."
+ty = "str"
+default = ""
+
+[[setting]]
+id = "intake.strong_effort"
+doc = "How hard the strong read's model thinks (low, medium, high, xhigh)."
+ty = "str"
+default = "high"
+words = ["low", "medium", "high", "xhigh"]
+
+[[setting]]
+id = "intake.strong_wait_ms"
+doc = "How long a line waits for the strong read, in milliseconds; past it the fast read's answer stands (or the line goes as typed) and a dim row says why."
+ty = "int"
+default = 90000
+min = 5000
+max = 600000

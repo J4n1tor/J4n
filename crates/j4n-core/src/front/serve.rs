@@ -1126,7 +1126,8 @@ impl Serve {
         if self.watched.contains(page::LOG) && (self.log_catch() || self.log_dirty) {
             out.extend(self.log_down(false));
         }
-        if !self.asks.is_empty() && self.watched.contains(page::ASKS) {
+        // a pick row opens with no event: a screen that watches the questions is sent it at the next tick
+        if (!self.asks.is_empty() || !self.front.hand_asks().is_empty()) && self.watched.contains(page::ASKS) {
             out.extend(self.snapshot(page::ASKS));
         }
         // the time a chat has worked or waited moves with the clock: the list is sent again each second while one is not over
@@ -1341,7 +1342,7 @@ fn task_row(r: &Row, show: Show, typed: bool) -> PRow {
         vec![Act { key: "a".into(), label: "abort".into(), intent: Intent::Control { task: r.id.clone(), control: Control::Abort }, risk: 10 }]
     };
     let data = typed.then(|| {
-        serde_json::json!({ "id": r.id, "state": r.state.word(), "doer": r.spec.doer, "model": if r.model.is_empty() { r.spec.tune.model.clone().unwrap_or_default() } else { r.model.clone() }, "goal": r.spec.goal, "thread": r.spec.thread.clone().unwrap_or_default(), "spent_micros": r.spent, "listed_micros": r.listed, "started_ms": r.started_ms, "ended_ms": r.ended_ms, "done": crate::claim::done_of(&r.spec), "unproven": r.unproven, "tampered": r.tampered })
+        serde_json::json!({ "id": r.id, "state": r.state.word(), "doer": r.spec.doer, "model": if r.model.is_empty() { r.spec.tune.model.clone().unwrap_or_default() } else { r.model.clone() }, "goal": r.spec.goal, "title": r.spec.title(), "role": r.spec.role, "helper": r.spec.helper(), "effort": r.spec.tune.effort, "thread": r.spec.thread.clone().unwrap_or_default(), "spent_micros": r.spent, "listed_micros": r.listed, "started_ms": r.started_ms, "ended_ms": r.ended_ms, "done": crate::claim::done_of(&r.spec), "unproven": r.unproven, "tampered": r.tampered })
     });
     PRow { key: r.id.clone(), cells, tone, detail, actions, parent: None, data, ..PRow::default() }
 }

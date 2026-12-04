@@ -480,6 +480,15 @@ impl Translator {
                     let detail = match get("description") {
                         Some(d) => d.to_string(),
                         None if !command.is_empty() => clip(command, 120),
+                        // an edit says its file and the lines it adds and takes away, which its whole input is too long to carry
+                        None if matches!(name, "Edit" | "Write") && get("file_path").is_some() => {
+                            let lines = |k: &str| get(k).map(|t| t.lines().count());
+                            let mut d = serde_json::json!({ "file_path": get("file_path"), "added": lines("new_string").or(lines("content")).unwrap_or(0) });
+                            if let Some(r) = lines("old_string") {
+                                d["removed"] = r.into();
+                            }
+                            d.to_string()
+                        }
                         None => clip(&input.map(Value::to_string).unwrap_or_default(), 120),
                     };
                     let about = if name == "Bash" { command } else { get("file_path").or(get("notebook_path")).unwrap_or("") };

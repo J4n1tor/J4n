@@ -163,6 +163,7 @@ impl Front {
             Err(why) => return self.refuse(thread, why),
         };
         spec.role = Some("plan".into());
+        spec.input["title"] = serde_json::json!(line);
         spec.tune.mode = Mode::Read;
         spec.tune.model = b.model.clone();
         spec.tune.endpoint = b.endpoint.clone();

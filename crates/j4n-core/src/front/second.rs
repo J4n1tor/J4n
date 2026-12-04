@@ -76,7 +76,7 @@ impl Front {
     /// in, and is told which were stopped and where their work is held, once for each report of the plan (`sig`).
     pub(super) fn second_wire(&self, thread: &str, plan: &crate::keeper::Plan, sig: &str) {
         let cfg = self.0.cfg();
-        if self.lanes_now() != Switch::Orchestrate || thread != cfg.thread {
+        if (self.lanes_now() != Switch::Orchestrate || thread != cfg.thread) && !self.planned(thread) {
             return;
         }
         let parts = || plan.items.iter().filter(|i| i.chat_part());

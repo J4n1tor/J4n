@@ -26,6 +26,8 @@ struct Held {
     options: Vec<Opt>,
     /// The operator's own words are an answer (the row `custom` is drawn).
     words: bool,
+    /// A yes or a no (`yes`, `no`), drawn as one: Enter is not a pick of the first option.
+    yes_no: bool,
     /// `None` while it waits; `Some(None)` for the fallback; `Some(Some(_))` for an answer.
     done: Option<Option<Picked>>,
 }
@@ -86,7 +88,18 @@ impl Hands {
     /// Put a pick row worded by its asker and wait: the answer, or `None` for the fallback (Esc, a ready answer that leaves it to J4n, or no key within the wait).
     pub fn ask_as(&self, a: &Asking) -> Option<Picked> {
         let id = self.put(a);
-        let end = Instant::now() + a.wait;
+        self.wait_for(&id, a.wait)
+    }
+
+    /// Put a yes-or-no row (its options are made here) and wait: true only for the operator's yes; a no, Esc and no key within the wait are no.
+    pub fn ask_yes(&self, a: &Asking) -> bool {
+        let options = [("yes", "yes, run it"), ("no", "no")].map(|(id, label)| Opt { id: id.into(), label: label.into(), recommended: false });
+        let id = self.put_as(&Asking { options: &options, words: false, ..*a }, true);
+        matches!(self.wait_for(&id, a.wait), Some(Picked::Id(y)) if y == "yes")
+    }
+
+    fn wait_for(&self, id: &str, wait: Duration) -> Option<Picked> {
+        let end = Instant::now() + wait;
         let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             let at = open.iter().position(|h| h.id == id)?;
@@ -105,11 +118,15 @@ impl Hands {
 
     /// Put a pick row and return at once with its id, for [`Hands::taken`]: whoever put it waits on nothing.
     pub fn put(&self, a: &Asking) -> String {
+        self.put_as(a, false)
+    }
+
+    fn put_as(&self, a: &Asking, yes_no: bool) -> String {
         let mut options = a.options.to_vec();
         // the suggested one first
         options.sort_by_key(|o| !o.recommended);
         let id = format!("hand:{}", self.n.fetch_add(1, Ordering::SeqCst) + 1);
-        let held = Held { id: id.clone(), asker: a.asker.into(), question: a.question.into(), why: a.why.into(), line: crate::text::line(a.line, SHOWN), options, words: a.words, done: None };
+        let held = Held { id: id.clone(), asker: a.asker.into(), question: a.question.into(), why: a.why.into(), line: crate::text::line(a.line, SHOWN), options, words: a.words, yes_no, done: None };
         self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(held);
         id
     }
@@ -139,7 +156,7 @@ impl Hands {
                 ask: h.id.clone(),
                 asker: h.asker.clone(),
                 question: h.question.clone(),
-                shape: Shape::Choice,
+                shape: if h.yes_no { Shape::YesNo } else { Shape::Choice },
                 options: h.options.iter().map(|o| Choice { id: o.id.clone(), label: o.label.clone(), recommended: o.recommended, by: if o.recommended { By::Core } else { By::Operator }, ..Choice::default() }).collect(),
                 facts: vec![Cell::new(h.line.clone(), Tone::Dim)],
                 why: h.why.clone(),
@@ -157,6 +174,7 @@ impl Hands {
         let Some(h) = open.iter_mut().find(|h| h.id == ask && h.done.is_none()) else { return Some(Err("that question is not open any more".into())) };
         h.done = match reply {
             Reply::Pick { id } if h.options.iter().any(|o| o.id == *id) => Some(Some(Picked::Id(id.clone()))),
+            Reply::Yes | Reply::No if h.yes_no => Some(Some(Picked::Id(if matches!(reply, Reply::Yes) { "yes" } else { "no" }.into()))),
             Reply::Yes => Some(h.options.first().map(|o| Picked::Id(o.id.clone()))),
             Reply::Text { text } if h.words => Some(worded(&h.options, text)),
             Reply::No => Some(None),

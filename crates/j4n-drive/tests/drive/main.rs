@@ -285,3 +285,38 @@ fn a_program_runs_in_a_memory_scope_of_its_own_and_sees_no_bus_address() {
     assert!(text.contains("run-") && text.contains(".scope"), "{text}");
     t.end("sc1");
 }
+
+/// The operator's own terminals: a [`Terms`] apart from the tasks', names `1`…`6`, the screen in full colour (an RGB, an index past
+/// 16) beside the ANSI 16 a task reads, and a view that scrolls back over the lines above the screen and comes back on a key.
+#[test]
+fn the_operators_terminals_are_their_own_in_full_colour_and_scroll_back() {
+    let dir = scratch("you");
+    py(&dir, "colours.py", "import time\nprint('\\x1b[38;2;10;20;30mrgb\\x1b[0m \\x1b[48;5;200mi200\\x1b[0m', flush=True)\nfor i in range(30):\n    print('line', i, flush=True)\ntime.sleep(30)\n");
+    let you = Terms::operator(Redactor::new());
+    let s = you.open(vec!["python3".into(), "colours.py".into()], dir.clone(), 40, 10).unwrap();
+    assert_eq!((s.task.as_str(), s.name.as_str()), (j4n_drive::term::YOU, "1"));
+    wait_text(&s, "line 29");
+    s.scroll(100);
+    let sc = s.screen();
+    assert!(sc.offset > 0 && sc.offset == sc.history, "scrolled to the top: {} of {}", sc.offset, sc.history);
+    assert!(sc.rows[0].starts_with("rgb"), "{:?}", sc.rows);
+    use j4n_drive::term::Col;
+    assert_eq!(sc.full[0][0].fg, Some(Col::Rgb(10, 20, 30)), "{:?}", sc.full[0]);
+    assert_eq!(sc.full[0][1].bg, Some(Col::Idx(200)), "{:?}", sc.full[0]);
+    assert!(sc.runs[0].iter().all(|r| r.fg.is_none_or(|c| c < 16) && r.bg.is_none_or(|c| c < 16)), "a task reads ANSI 16: {:?}", sc.runs[0]);
+    let v = s.value();
+    assert_eq!((v["runs"][0][0]["fg"].clone(), v["runs"][0][1]["bg"].clone()), (serde_json::json!("#0a141e"), serde_json::json!(200)), "{v}");
+    s.type_in(b"x").unwrap();
+    assert_eq!(s.screen().offset, 0, "a key brings the view back");
+    let list = you.list();
+    assert_eq!((list[0]["id"].clone(), list[0]["kind"].clone(), list[0]["title"].clone()), (serde_json::json!("you/1"), serde_json::json!("you"), serde_json::json!("python3 colours.py")));
+    for _ in 1..j4n_drive::term::PER_YOU {
+        you.open(vec!["sleep".into(), "30".into()], dir.clone(), 0, 0).unwrap();
+    }
+    assert!(you.open(vec!["sleep".into(), "30".into()], dir.clone(), 0, 0).unwrap_err().contains("at most 6"));
+    // the tasks' sessions are another Terms: the operator's are not found there
+    assert!(terms().get(j4n_drive::term::YOU, "1").is_none());
+    you.close(j4n_drive::term::YOU, "1");
+    assert_eq!(you.open(vec![], dir.clone(), 0, 0).unwrap().name, "1", "a closed name is taken again, by the operator's shell");
+    you.end(j4n_drive::term::YOU);
+}

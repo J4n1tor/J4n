@@ -40,6 +40,7 @@ impl Read {
             view: view.to_string(),
             kinds: String::new(),
             bind: bind.to_string(),
+            session: String::new(),
         }
     }
 

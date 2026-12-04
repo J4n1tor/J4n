@@ -12,7 +12,7 @@
 
 use j4n_core::front::Front;
 use j4n_core::front::feed::Outbox;
-use j4n_drive::term::{Session, Terms};
+use j4n_drive::term::{Session, Terms, YOU};
 use j4n_wire::{Client, Code, MAX_LINE, Place, Said, Server, Topic};
 use serde_json::Value as Json;
 use std::fs::{self, File};
@@ -114,8 +114,9 @@ fn private_file(path: &Path, text: &str) -> io::Result<()> {
 
 /// Serve `front` on the socket of the project in `root`, in J4n's folder `home`. The caller holds the project's Log, so the files of a
 /// socket there before are a J4n's that is gone.
-/// `terms`: the pack `drive`'s sessions while it is on; the socket serves their `term` topic and the operator's `term.input` beside the feed.
-pub fn serve(front: &Front, home: &Path, root: &Path, terms: Option<Arc<Terms>>) -> Result<Served, String> {
+/// `terms`: the pack `drive`'s sessions while it is on; `you`: the operator's own terminals. The socket serves their `term` topic and
+/// the operator's `term.*` actions beside the feed.
+pub fn serve(front: &Front, home: &Path, root: &Path, terms: Option<Arc<Terms>>, you: Arc<Terms>) -> Result<Served, String> {
     let dir = run_dir(home);
     let made = j4n_core::state::private_dir(&dir).and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)));
     made.map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -139,6 +140,7 @@ pub fn serve(front: &Front, home: &Path, root: &Path, terms: Option<Arc<Terms>>)
     private_file(&part, &text).and_then(|()| fs::rename(&part, place)).map_err(|e| format!("{}: {e}", place.display()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let (flag, front, key) = (stop.clone(), front.clone(), Arc::new(key));
+    let terms = Terminals { agents: terms, you, root: Arc::new(root.to_path_buf()) };
     std::thread::Builder::new()
         .name("j4n-sock".into())
         .spawn(move || {
@@ -165,7 +167,7 @@ fn line_of(s: &Server) -> String {
 }
 
 /// One connection: the peer and its key checked, then its lines to a feed and the feed's lines back, until either end leaves.
-fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>>) {
+fn attend(front: &Front, key: &str, stream: UnixStream, terms: Terminals) {
     if let Err(why) = peer(&stream) {
         return refuse(&stream, Json::Null, &why);
     }
@@ -184,8 +186,7 @@ fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>
     let _ = up.send(hello);
     let Ok(write) = stream.try_clone() else { return };
     let lines = out.clone();
-    let term_on = terms.is_some();
-    let Ok(writer) = std::thread::Builder::new().name("j4n-sock-out".into()).spawn(move || send(&lines, write, term_on)) else { return };
+    let Ok(writer) = std::thread::Builder::new().name("j4n-sock-out".into()).spawn(move || send(&lines, write)) else { return };
     let fault = |code: Code, id: Json, why: String| out.push(vec![Server::Error { id, code, why }]);
     // the `term` topic's watcher, while one is watched on this connection
     let mut watching: Option<Arc<AtomicBool>> = None;
@@ -193,8 +194,7 @@ fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>
         match take(&mut read) {
             Ok(Some(text)) if text.trim().is_empty() => {}
             Ok(Some(text)) => match Client::read(&text) {
-                Ok(c) if terms.is_some() && is_term(&c) => {
-                    let terms = terms.as_ref().expect("checked");
+                Ok(c) if is_term(&c) => {
                     // a watch or an unwatch ends the watcher before it; the operator's keys and a resize leave it running
                     let stop = |w: &mut Option<Arc<AtomicBool>>| {
                         if let Some(stop) = w.take() {
@@ -202,12 +202,12 @@ fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>
                         }
                     };
                     match c {
-                        Client::Watch { .. } => {
+                        Client::Watch { session, .. } => {
                             stop(&mut watching);
-                            watching = Some(watch_term(terms.clone(), out.clone()));
+                            watching = Some(watch_term(terms.clone(), session, out.clone()));
                         }
                         Client::Unwatch { .. } => stop(&mut watching),
-                        other => out.push(vec![term_action(terms, other)]),
+                        other => out.push(vec![term_action(&terms, other)]),
                     }
                 }
                 Ok(c) => {
@@ -233,28 +233,74 @@ fn attend(front: &Front, key: &str, stream: UnixStream, terms: Option<Arc<Terms>
     let _ = writer.join();
 }
 
-/// Whether a client's line is the terminal's, which the socket serves beside the feed while the pack `drive` is on.
+/// Whether a client's line is the terminal's, which the socket serves beside the feed.
 fn is_term(c: &Client) -> bool {
-    matches!(c, Client::Watch { topic: Topic::Term, .. } | Client::Unwatch { topic: Topic::Term } | Client::TermInput { .. } | Client::TermResize { .. })
+    matches!(
+        c,
+        Client::Watch { topic: Topic::Term, .. }
+            | Client::Unwatch { topic: Topic::Term }
+            | Client::TermInput { .. }
+            | Client::TermResize { .. }
+            | Client::TermOpen { .. }
+            | Client::TermClose { .. }
+            | Client::TermScroll { .. }
+    )
 }
 
-/// The `term` topic on this connection: the newest session's value each time its screen, its last move or the session changes, at most
-/// [`TERM_EVERY`] apart, until `stop` (an unwatch, another watch, the connection's end).
-fn watch_term(terms: Arc<Terms>, out: Arc<Outbox>) -> Arc<AtomicBool> {
+/// The terminals a socket serves: a task's (the pack `drive`, while it is on) and the operator's own, which are apart. A session of
+/// the task [`YOU`] is found among the operator's only, any other among the tasks' only.
+#[derive(Clone)]
+struct Terminals {
+    agents: Option<Arc<Terms>>,
+    you: Arc<Terms>,
+    /// Where an operator's terminal starts when the client names no folder.
+    root: Arc<PathBuf>,
+}
+
+impl Terminals {
+    fn get(&self, task: &str, name: &str) -> Option<Arc<Session>> {
+        if task == YOU { self.you.get(task, name) } else { self.agents.as_ref()?.get(task, name) }
+    }
+
+    /// The session a watch of `want` (`task/name`) shows: that one while it is held, else the operator's newest, else a task's.
+    fn pick(&self, want: &str) -> Option<Arc<Session>> {
+        let named = want.split_once('/').and_then(|(task, name)| self.get(task, name));
+        named.or_else(|| self.you.newest()).or_else(|| self.agents.as_ref().and_then(|a| a.newest()))
+    }
+
+    /// Every session, the operator's first.
+    fn list(&self) -> Vec<Json> {
+        let mut all = self.you.list();
+        all.extend(self.agents.as_ref().map(|a| a.list()).unwrap_or_default());
+        all
+    }
+}
+
+/// What a terminal watch sent last: the session, its change counter, its moves, and the list of sessions.
+type Sent = (Option<(u64, u64, u64, u64)>, Vec<Json>);
+
+/// The `term` topic on this connection: the value of the session `want` names (else the operator's newest, else a task's newest) each
+/// time its screen, its last move, the session or the list of sessions changes, at most [`TERM_EVERY`] apart, until `stop` (an
+/// unwatch, another watch, the connection's end).
+fn watch_term(terms: Terminals, want: String, out: Arc<Outbox>) -> Arc<AtomicBool> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let _ = std::thread::Builder::new().name("j4n-sock-term".into()).spawn(move || {
-        // what was sent last: the session, its change counter, its moves; none sent yet
-        let mut last: Option<(u64, u64, u64, u64)> = None;
-        let mut first = true;
+        // what was sent last: the session, its change counter, its moves, the list; none sent yet
+        let mut last: Option<Sent> = None;
         while !flag.load(Ordering::SeqCst) && !out.done() {
-            let now = terms.newest().map(|s| (s.born, s.seq(), moves(&s), s.typed.load(Ordering::SeqCst), s));
-            let mark = now.as_ref().map(|(b, q, m, t, _)| (*b, *q, *m, *t));
+            let now = terms.pick(&want);
+            let list = terms.list();
+            let mark = (now.as_ref().map(|s| (s.born, s.seq(), moves(s), s.typed.load(Ordering::SeqCst))), list);
             // a client that reads slowly gets the newest screen when it has room, never a queue of old ones
-            if (first || mark != last) && out.fits(1) {
-                let value = now.map_or(Json::Null, |(.., s)| s.value());
+            if last.as_ref() != Some(&mark) && out.fits(1) {
+                let value = now.map_or(Json::Null, |s| {
+                    let mut v = s.value();
+                    v["sessions"] = Json::Array(mark.1.clone());
+                    v
+                });
                 out.push(vec![Server::Value { topic: Topic::Term, seq: 0, value }]);
-                (last, first) = (mark, false);
+                last = Some(mark);
             }
             std::thread::sleep(TERM_EVERY);
         }
@@ -267,10 +313,19 @@ fn moves(s: &Session) -> u64 {
     s.last_move.lock().map(|m| m.as_ref().map_or(0, |m| m.counts.values().sum())).unwrap_or(0)
 }
 
-/// The operator's typing and the pane's size, for a session of the `term` topic.
-fn term_action(terms: &Terms, c: Client) -> Server {
+/// The operator's terminal actions: open and close one, type into it, size and scroll it.
+fn term_action(terms: &Terminals, c: Client) -> Server {
+    if let Client::TermOpen { id, argv, cwd } = c {
+        let cwd = if cwd.trim().is_empty() { terms.root.to_path_buf() } else { PathBuf::from(cwd) };
+        return match terms.you.open(argv, cwd, 0, 0) {
+            Ok(s) => Server::Ack { id, said: Said::Term { task: s.task.clone(), session: s.name.clone() } },
+            Err(why) => Server::Error { id, code: Code::SaidNo, why },
+        };
+    }
     let (id, task, session) = match &c {
-        Client::TermInput { id, task, session, .. } | Client::TermResize { id, task, session, .. } => (id.clone(), task.clone(), session.clone()),
+        Client::TermInput { id, task, session, .. } | Client::TermResize { id, task, session, .. } | Client::TermClose { id, task, session } | Client::TermScroll { id, task, session, .. } => {
+            (id.clone(), task.clone(), session.clone())
+        }
         _ => return Server::Error { id: Json::Null, code: Code::UnknownAction, why: "not a terminal action".into() },
     };
     let Some(s) = terms.get(&task, &session) else {
@@ -294,7 +349,20 @@ fn term_action(terms: &Terms, c: Client) -> Server {
             }
         }
         Client::TermResize { cols, rows, .. } => {
+            if task == YOU {
+                terms.you.sized(cols, rows);
+            }
             s.resize(cols, rows);
+            Ok(())
+        }
+        // a task's screen is what its verbs read: only the operator's own terminals scroll back
+        Client::TermScroll { .. } if task != YOU => Err("only your own terminals scroll back; a task's screen stays as its program drew it".into()),
+        Client::TermScroll { lines, .. } => {
+            s.scroll(lines);
+            Ok(())
+        }
+        Client::TermClose { .. } => {
+            if task == YOU { terms.you.close(&task, &session) } else { terms.agents.as_ref().is_some_and(|a| a.close(&task, &session)) };
             Ok(())
         }
         _ => Ok(()),
@@ -305,14 +373,14 @@ fn term_action(terms: &Terms, c: Client) -> Server {
     }
 }
 
-/// The feed's lines to the client, until the feed has ended and every line is sent, or the client is gone. With `term_on` the hello
-/// lists the `term` topic and its actions, which this socket serves beside the feed.
-fn send(out: &Outbox, mut stream: UnixStream, term_on: bool) {
+/// The feed's lines to the client, until the feed has ended and every line is sent, or the client is gone. The hello lists the `term`
+/// topic and its actions, which this socket serves beside the feed.
+fn send(out: &Outbox, mut stream: UnixStream) {
     while !out.done() {
         let Some(mut line) = out.take(Duration::from_secs(1)) else { continue };
-        if let (Server::Hello(h), true) = (&mut line, term_on) {
+        if let Server::Hello(h) = &mut line {
             h.topics.push("term".into());
-            h.actions.extend(["term.input".to_string(), "term.resize".to_string()]);
+            h.actions.extend(["term.input", "term.resize", "term.open", "term.close", "term.scroll"].map(String::from));
         }
         let mut text = line_of(&line);
         text.push('\n');

@@ -74,6 +74,8 @@ pub struct World {
     pub wire_on: bool,
     /// The terminal sessions of the pack `drive`, while it is on: the bridge's verbs drive them and the data socket's `term` topic shows them.
     pub terms: Option<Arc<j4n_drive::term::Terms>>,
+    /// The operator's own terminals, apart from a task's: always held, shown and typed into from the data socket, opened by `:shell`.
+    pub you: Arc<j4n_drive::term::Terms>,
 }
 
 impl World {
@@ -409,6 +411,14 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         j4n_drive::term::Terms::new(walls, red.clone(), std::time::Duration::from_secs_f64(settings.num("term.idle", 600.0).clamp(10.0, 86_400.0)))
     });
     connectors.set_drive(terms.clone());
+    // the operator's own terminals, whatever the pack: no task's verb reaches them, since a task finds its sessions in `terms` only
+    let you = j4n_drive::term::Terms::operator(red.clone());
+    // what the desktop app shows, as it says it: a doer with a shell opens a tab of `you` with `j4n term run` while the app is attached
+    let app_desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    connectors.set_desk(Some(j4n_connect::kitsock::DeskTerms { desk: app_desk.clone(), you: you.clone() }));
     // the parts of the kit the operator turned off, and the fold that counts what the cells use of it: only while it is on
     let off: Vec<String> = settings.word("kit.off", "").split_whitespace().map(String::from).collect();
     if kit {
@@ -757,6 +767,15 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     j4n_connect::watch::Watcher::start(&watch);
     let _ = watch_to.set(watch.clone());
     front.upstream = Some(watch);
+    front.shell = Some({
+        let (you, root) = (you.clone(), root.clone());
+        // a program's words are one command line for the operator's shell, so its quotes and pipes mean what they say
+        Arc::new(move |argv: &[String]| {
+            let s = if argv.is_empty() { you.open(Vec::new(), root.clone(), 0, 0) } else { you.run(&argv.join(" "), root.clone()) };
+            s.map(|s| format!("terminal {} opened: {}", s.name, s.title()))
+        })
+    });
+    front.desk = Some(app_desk);
     // what finds what is wrong with J4n and keeps it here, when the pack is on
     let finder = harness.info.iter().any(|i| i.id == "contribute" && i.on).then(|| {
         let finder = Arc::new(j4n_contribute::Finder::new(&log, &folds, &live, &tables, &proposals));
@@ -844,7 +863,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     if interactive {
         front.cool_start();
     }
-    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false), wire_on, terms })
+    Ok(World { front, doers: everyone, notices, _timers: timers, finder, ended: std::sync::atomic::AtomicBool::new(false), wire_on, terms, you })
 }
 
 /// The tools that reach out, and the memory among them: `memory` is the model's `recall`, anything else is the outside's.

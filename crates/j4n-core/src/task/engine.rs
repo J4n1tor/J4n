@@ -1323,7 +1323,13 @@ impl Engine {
 
     /// Start a run of the task's doer. A doer that cannot start stops the task.
     fn run_doer(&mut self, id: &str, resume: Option<SessionRef>, text: Option<String>, compacting: bool) {
-        let Some(spec) = self.book.get(id).map(|r| r.spec) else { return };
+        let Some(mut spec) = self.book.get(id).map(|r| r.spec) else { return };
+        // a compaction is written by the summary model (`summary.*`), on this run alone: the next turn goes back to the task's own
+        if compacting {
+            let (model, effort, _) = self.summary_on(id);
+            spec.tune.model = model.or(spec.tune.model);
+            spec.tune.effort = effort.or(spec.tune.effort);
+        }
         let (stop_ms, start_ms) = (self.settings.dur_ms("stop.wait", STOP_WAIT_MS), self.settings.dur_ms("doer.start_wait", START_WAIT_MS));
         let Some(live) = self.live.get_mut(id) else { return };
         live.epoch += 1;
@@ -2566,8 +2572,20 @@ impl Engine {
         if only {
             data["only"] = json!(true);
         }
+        let (model, effort, note) = self.summary_on(id);
+        (data["model"], data["effort"]) = (json!(model), json!(effort));
+        if let Some(note) = note {
+            self.put(id, "run.notice", Actor::Core, json!({ "text": note }));
+        }
         self.put(id, "task.compacting", Actor::Core, data);
         self.run_doer(id, resume, Some(block), true);
+    }
+
+    /// The model and effort the summary model setting gives a compaction of `id` (`None`: the session's own), and the row to say.
+    fn summary_on(&self, id: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let doer = self.live.get(id).map(|l| l.doer_id.clone()).unwrap_or_default();
+        let prices = crate::front::tiers::parse(&self.settings.word("tiers.prices", crate::front::tiers::PRICES));
+        crate::compact::Summary::of(|k, or| self.settings.word(k, or)).on(&doer, &prices)
     }
 
     /// The shrinking is over, well or not: the task's own words are said now, with what the operator steered meanwhile. A task that only

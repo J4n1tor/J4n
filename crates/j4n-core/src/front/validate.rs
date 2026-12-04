@@ -648,7 +648,7 @@ impl Front {
     /// that are really theirs — a cap hit, a merge the main lane cannot settle, nobody to review. Everything else the rules decided and
     /// the plan shows.
     fn plan_report(&self, thread: &str) {
-        if self.lanes_now() == Switch::Single && !self.part_run(thread) {
+        if self.lanes_now() == Switch::Single && !self.part_run(thread) && !self.planned(thread) {
             return;
         }
         let Some(plan) = self.0.keeper.as_ref().and_then(|k| k.plan(thread)) else { return };

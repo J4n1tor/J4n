@@ -1488,6 +1488,11 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
     if p == "eval" {
         script(&t.join(" "), nest, f);
     }
+    // `j4n term run LINE` runs LINE through the operator's shell in the app's terminal, with no walls: read as `sh -c LINE` is
+    if matches!(p, "j4n" | "j4n-next") && t.first() == Some(&"term") {
+        f.broad = true;
+        script(&t.iter().skip(2).copied().collect::<Vec<_>>().join(" "), nest, f);
+    }
     for d in cmd.docs.iter().filter(|_| shell) {
         script(d, nest, f);
     }

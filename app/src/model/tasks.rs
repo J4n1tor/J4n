@@ -23,6 +23,8 @@ pub struct TasksView {
     pub done_open: bool,
     /// The task in focus, by id: `x` stops it, Enter opens it.
     pub selected: Option<String>,
+    /// J4n's own helper tasks (reads of a line, cards, checks) are listed too, one line each.
+    pub helpers: bool,
 }
 
 /// One task row: state dot, goal, model label, place, time, cost, mark.
@@ -31,6 +33,10 @@ pub struct TasksView {
 pub struct Task {
     pub id: String,
     pub goal: String,
+    /// One line the list shows: the operator's line that started it, never a prompt J4n wrote around it.
+    pub title: String,
+    /// J4n's own help (`read`, `ask`, `check`, `compact`); empty: the operator's work.
+    pub helper: String,
     pub state: RunState,
     /// New, §Data "Tasks": `effort` (in `by`) and `place` on task rows.
     pub by: ModelLabel,
@@ -49,9 +55,28 @@ pub struct Task {
 }
 
 impl TasksModel {
-    /// Tasks in the three groups of TK1: Running, Waiting on you, Done.
+    /// Tasks in the three groups of TK1: Running, Waiting on you, Done. J4n's helper tasks only while they are asked for.
     pub fn group(&self, group: TaskGroup) -> impl Iterator<Item = &Task> {
-        self.list.iter().filter(move |t| TaskGroup::of(t.state) == group)
+        self.list.iter().filter(move |t| TaskGroup::of(t.state) == group && (self.view.helpers || t.helper.is_empty()))
+    }
+
+    /// How many of the tasks are J4n's helpers.
+    pub fn helpers(&self) -> usize {
+        self.list.iter().filter(|t| !t.helper.is_empty()).count()
+    }
+}
+
+impl Task {
+    /// The row's words: the title, else the goal's first line.
+    pub fn line(&self) -> &str {
+        if self.title.is_empty() { self.goal.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default() } else { &self.title }
+    }
+
+    /// A helper's one line: `read · haiku · 2.5s · $0.0003`.
+    pub fn helper_words(&self, ms: u64) -> String {
+        let model = self.by.model.rsplit('/').next().unwrap_or_default();
+        let model = if model.is_empty() { self.by.agent.as_str() } else { model.strip_prefix("claude-").unwrap_or(model) };
+        [self.helper.as_str(), model, &crate::parts::age(ms), &crate::parts::usd(self.spent_micros)].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -240,10 +265,12 @@ pub fn from_task_rows(store: &mut Store) {
             Task {
                 id: if s("id").is_empty() { row.key.clone() } else { s("id") },
                 goal: if s("goal").is_empty() { Keyed::first_cell(row).to_string() } else { s("goal") },
+                title: s("title"),
+                helper: s("helper"),
                 state: RunState::of_word(&s("state")),
                 chat: s("thread"),
-                // New, §Data "Tasks": `effort` and `place`, not sent yet.
-                by: ModelLabel { agent: s("doer"), slot: 1, model: s("model"), effort: String::new() },
+                // New, §Data "Tasks": `place`, not sent yet.
+                by: ModelLabel { agent: s("doer"), slot: 1, model: s("model"), effort: s("effort") },
                 started_ms: n("started_ms"),
                 ended_ms: n("ended_ms"),
                 spent_micros: n("spent_micros"),
@@ -314,6 +341,25 @@ mod tests {
         assert_eq!(p.actions.iter().map(|a| (a.key.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("enter", "turn orchestrate off"), ("u", "undo")]);
         let sent = crate::screens::tasks::client_of(&p.actions[0].intent);
         assert!(matches!(sent, Some(j4n_wire::Client::Set { ref name, ref value, .. }) if name == "lanes" && value == "single"), "{sent:?}");
+    }
+
+    /// J4n's own reads are not listed with the operator's work until asked for, and then as one line; a task is called by its title,
+    /// never by the prompt J4n wrote around the line.
+    #[test]
+    fn helpers_are_counted_and_listed_on_request_and_a_row_is_its_title() {
+        let mut s = Store::default();
+        s.wire.tasks.rows = vec![
+            serde_json::from_value(serde_json::json!({"key": "t1", "cells": [], "data": {"id": "t1", "state": "done", "goal": "You sort one line the operator typed into J4n…", "title": "run the script", "role": "look", "helper": "read", "doer": "claude", "model": "claude-haiku-5-5", "spent_micros": 300, "started_ms": 1000, "ended_ms": 3500}})).expect("a row"),
+            serde_json::from_value(serde_json::json!({"key": "t2", "cells": [], "data": {"id": "t2", "state": "running", "goal": "## part\nwrite the board\n\n## checks\n…", "title": "part", "role": "work", "doer": "claude", "model": "sonnet", "effort": "high"}})).expect("a row"),
+        ];
+        from_task_rows(&mut s);
+        let shown = |s: &Store| [TaskGroup::Running, TaskGroup::Waiting, TaskGroup::Done].iter().flat_map(|g| s.tasks.group(*g).map(|t| t.id.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!((shown(&s), s.tasks.helpers()), (vec!["t2".to_string()], 1));
+        s.tasks.view.helpers = true;
+        assert_eq!(shown(&s), ["t2", "t1"]);
+        let (read, work) = (&s.tasks.list[0], &s.tasks.list[1]);
+        assert_eq!((read.line(), read.helper_words(2500).as_str()), ("run the script", "read · haiku-5-5 · 2s · <$0.01"));
+        assert_eq!((work.line(), work.by.effort.as_str()), ("part", "high"));
     }
 
     fn ev(seq: u64) -> Event {

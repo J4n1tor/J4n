@@ -3,7 +3,7 @@
 //! and the held strip. A turn J4n split names the item count, a done-when line with `n of m left`, and the items.
 
 use super::{ChatView, Snap, live_strip};
-use crate::model::chat::{Block, Held, Item, Live, STREAMING_MS, Split, Turn};
+use crate::model::chat::{Block, Feed, Held, Item, Live, STREAMING_MS, Shown, Split, Step, Turn, shown};
 use crate::model::{Mark, MarkKind, RunState, Store};
 use crate::parts::{Dot, MONO_FONT, Press, UI_FONT, age, agent_dot, appear, caps, caret_shown, chip, kc, mark, model_label, one_line, place, r, sp, status_dot, ty, usd, with_key};
 use crate::theme::{Theme, ThemeExt, Tokens};
@@ -43,22 +43,37 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     // prose it is the text's last glyph, so it sits on the line of the last word; after a table or code, a bar of its own.
     let streaming = turn.state == RunState::Running && turn.changed_ms > 0 && snap.now.saturating_sub(turn.changed_ms) < STREAMING_MS;
     let tail = streaming.then(|| if caret_shown(&theme, 0, snap.now) { t.running } else { Hsla { a: 0.0, ..t.running } });
-    let last_is_prose = matches!(turn.blocks.last(), Some(Block::Text { .. } | Block::Note { .. }));
-    for (n, block) in turn.blocks.iter().enumerate() {
-        answer = answer.child(block_el(&t, block, tail.filter(|_| n + 1 == turn.blocks.len())));
+    // Live: the steps in their place among the words. A turn with none drawn (a fixture's, or only marks that fold) keeps the chip.
+    let live_feed = theme.steps == Feed::Live;
+    let feed = if live_feed && turn.blocks.iter().any(|b| matches!(b, Block::Step(_))) { Feed::Live } else { Feed::Folded };
+    let open_steps = snap.open.contains(&format!("steps:{}", turn.key));
+    let pieces = shown(turn, feed, open_steps);
+    let last_is_prose = matches!(pieces.last(), Some(Shown::Block(Block::Text { .. } | Block::Note { .. })));
+    let project = crate::source::live::attached().unwrap_or_default();
+    for (n, piece) in pieces.iter().enumerate() {
+        answer = answer.child(match piece {
+            Shown::Block(block) => block_el(&t, block, tail.filter(|_| n + 1 == pieces.len())),
+            Shown::Steps(run) => steps_feed(&t, run, &project).into_any_element(),
+            Shown::Earlier { n, open } => earlier(&t, &turn.key, *n, *open, ix, view).into_any_element(),
+        });
     }
     if let Some(colour) = tail.filter(|_| !last_is_prose) {
         answer = answer.child(div().w(px(sp::S2)).h(px(ty::PROSE)).bg(colour));
     }
-    if !turn.chips.is_empty() {
-        answer = answer.child(chips(&t, turn, ix, &snap.open, view));
+    if turn.chips.iter().enumerate().any(|(n, c)| feed == Feed::Folded || !is_steps_chip(turn, n, c)) {
+        answer = answer.child(chips(&t, turn, feed, ix, &snap.open, view));
     }
-    if snap.open.contains(&format!("steps:{}", turn.key)) && !turn.steps.is_empty() {
+    if feed == Feed::Folded && open_steps && !turn.steps.is_empty() {
         answer = answer.child(appear(&theme, eid(&turn.key, "steps-body"), steps(&t, &turn.steps)));
     }
     if last {
         if let Some(live) = live_strip(chat, &s.shell.busy.work, &s.asks.cards) {
-            answer = answer.child(live_el(&theme, &turn.key, &live, snap.now, store));
+            // Live, a running turn ends with what it does now, as the feed's last line; the strip says the rest (waits, failed).
+            answer = answer.child(if live_feed && live.state == RunState::Running {
+                now_line(&theme, turn, &live, snap.now)
+            } else {
+                live_el(&theme, &turn.key, &live, snap.now, store)
+            });
         }
         if let Some(held) = &chat.held {
             answer = answer.child(held_el(&t, held, snap.now, view));
@@ -246,6 +261,8 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
             .line_height(relative(ty::PROSE_LINE))
             .child(SharedString::from(text.clone()))
             .into_any_element(),
+        // drawn by the feed, in a column with its neighbours
+        Block::Step(_) => div().into_any_element(),
     }
 }
 
@@ -499,13 +516,22 @@ fn table(t: &Tokens, head: &[String], rows: &[Vec<String>]) -> Div {
     tab
 }
 
-/// The steps folded into chips: `▸ 9 steps` opens them when the turn kept their lines.
-fn chips(t: &Tokens, turn: &Turn, ix: usize, opened: &HashSet<String>, view: &WeakEntity<ChatView>) -> Div {
+/// The chip `▸ 9 steps` (the first, when the turn kept the steps' lines).
+fn is_steps_chip(turn: &Turn, n: usize, chip: &str) -> bool {
+    n == 0 && chip.starts_with('▸') && !turn.steps.is_empty()
+}
+
+/// The steps folded into chips: `▸ 9 steps` opens them when the turn kept their lines. Live, the steps are drawn in their
+/// place and that chip is left out.
+fn chips(t: &Tokens, turn: &Turn, feed: Feed, ix: usize, opened: &HashSet<String>, view: &WeakEntity<ChatView>) -> Div {
     let key = format!("steps:{}", turn.key);
     let open = opened.contains(&key);
     let mut row = div().flex().flex_wrap().gap(px(sp::S6));
     for (n, c) in turn.chips.iter().enumerate() {
-        let is_steps = n == 0 && c.starts_with('▸') && !turn.steps.is_empty();
+        let is_steps = is_steps_chip(turn, n, c);
+        if is_steps && feed == Feed::Live {
+            continue;
+        }
         if !is_steps {
             row = row.child(chip(t, c.clone(), false));
             continue;
@@ -534,6 +560,136 @@ fn steps(t: &Tokens, lines: &[String]) -> Div {
         .text_size(px(ty::ROW))
         .text_color(t.text_muted)
         .children(lines.iter().map(|l| div().overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(l.clone()))))
+}
+
+/// The verb's column in a step line: room for `thinking`.
+const VERB_W: f32 = 52.0;
+/// A shell line shows this many of its last lines of output.
+const OUT_SHOWN: usize = 3;
+
+/// Steps one after another, as one column on the turn's rule: `▸ read  src/router.rs`, `▸ run  cargo test` with its last
+/// lines of output under it, `◆ thinking` with two lines of the reasoning.
+fn steps_feed(t: &Tokens, run: &[&Step], project: &str) -> Div {
+    feed_column(t).children(run.iter().map(|s| step_el(t, s, project)))
+}
+
+/// The rule the feed's lines hang from, as the folded steps' list has it.
+fn feed_column(t: &Tokens) -> Div {
+    div().flex().flex_col().gap(px(sp::S4)).border_l_2().border_color(t.border_subtle).pl(px(sp::S12)).text_size(px(ty::ROW))
+}
+
+fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
+    let line_h = (ty::ROW * ty::PROSE_LINE).round();
+    let (glyph, colour) = match (step.icon.as_str(), step.failed) {
+        (_, true) => ("✗", t.error),
+        ("think", _) => ("◆", t.text_faint),
+        _ => ("▸", t.text_faint),
+    };
+    let verb = match step.verb() {
+        "" => step.targets.first().and_then(|t| t.split_whitespace().next()).unwrap_or("tool").to_string(),
+        v => v.to_string(),
+    };
+    let lead = |d: Div| d.child(div().flex_none().w(px(GLYPH_W)).font_family(MONO_FONT).text_color(colour).child(glyph)).child(div().flex_none().w(px(VERB_W)).text_color(t.text_muted).child(SharedString::from(verb.clone())));
+    let paths: Vec<String> = step.targets.iter().map(|p| short_path(p, project)).collect();
+    let head = div().flex().items_start().gap(px(sp::S8)).line_height(px(line_h));
+    let head = match step.icon.as_str() {
+        // the reasoning: two lines of it, in the words' own face
+        "think" => lead(head).child(div().flex_1().min_w(px(0.0)).line_clamp(2).text_color(t.text_muted).child(SharedString::from(crate::model::flat(&paths.join(" "))))),
+        _ if paths.len() > 1 => lead(head.whitespace_nowrap())
+            .child(div().flex_none().text_color(t.text).child(SharedString::from(format!("{} files", paths.len()))))
+            .child(one_line(paths.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", "), line_h).flex_1().font_family(MONO_FONT).text_color(t.text_faint)),
+        "tool" => {
+            let rest = paths.first().map(|p| p.split_once(' ').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
+            lead(head.whitespace_nowrap()).child(one_line(rest, line_h).flex_1().font_family(MONO_FONT).text_color(t.text))
+        }
+        _ => lead(head.whitespace_nowrap()).child(one_line(paths.first().cloned().unwrap_or_default(), line_h).flex_1().font_family(MONO_FONT).text_color(if step.failed { t.error } else { t.text })),
+    };
+    // an edit's lines (`+12 −3`) and how long a shell line ran, when the core knows them
+    let head = head
+        .when_some(step.added.filter(|_| matches!(step.icon.as_str(), "edit" | "new")), |d, n| d.child(div().flex_none().font_family(MONO_FONT).text_color(t.diff_add_fg).child(SharedString::from(format!("+{n}")))))
+        .when_some(step.removed.filter(|n| *n > 0 && matches!(step.icon.as_str(), "edit" | "new")), |d, n| d.child(div().flex_none().font_family(MONO_FONT).text_color(t.diff_del_fg).child(SharedString::from(format!("−{n}")))))
+        .when(step.took_ms > 0, |d| d.child(div().flex_none().text_color(t.text_faint).child(SharedString::from(took(step.took_ms)))));
+    let head = head.when(!step.exit.is_empty(), |d| d.child(div().flex_none().text_color(t.error).child(SharedString::from(format!("exit {}", step.exit)))));
+    let out: Vec<&str> = step.out.iter().map(|l| l.as_str()).filter(|l| !l.trim().is_empty()).collect();
+    let out = &out[out.len().saturating_sub(OUT_SHOWN)..];
+    div().flex().flex_col().child(head).when(!out.is_empty(), |d| {
+        d.child(
+            div()
+                .ml(px(GLYPH_W + sp::S8 + VERB_W + sp::S8))
+                .pl(px(sp::S8))
+                .border_l_1()
+                .border_color(t.border_subtle)
+                .flex()
+                .flex_col()
+                .font_family(MONO_FONT)
+                .text_color(if step.failed { t.error } else { t.text_faint })
+                .children(out.iter().map(|l| one_line(l.to_string(), line_h))),
+        )
+    })
+}
+
+/// How long a step ran: `80ms` under a second, `4.5s` under a minute, else the one unit.
+fn took(ms: u64) -> String {
+    match ms {
+        0..1000 => format!("{ms}ms"),
+        1000..60_000 => format!("{:.1}s", ms as f64 / 1000.0),
+        _ => crate::parts::age(ms),
+    }
+}
+
+/// A path as the feed says it: inside the project, from the project's folder; in the home folder, from `~`.
+fn short_path(path: &str, project: &str) -> String {
+    let project = project.trim_end_matches('/');
+    if !project.is_empty()
+        && let Some(rest) = path.strip_prefix(project).and_then(|r| r.strip_prefix('/'))
+    {
+        return rest.to_string();
+    }
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path.starts_with(&format!("{home}/")) => format!("~{}", &path[home.len()..]),
+        _ => path.to_string(),
+    }
+}
+
+/// The last part of a path: `src/router.rs` is `router.rs`.
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// `▸ 6 earlier steps`, where a finished turn's first step was: it opens them all (`▾` closes them).
+fn earlier(t: &Tokens, turn: &str, n: usize, open: bool, ix: usize, view: &WeakEntity<ChatView>) -> Div {
+    let key = format!("steps:{turn}");
+    let v = view.clone();
+    let words = format!("{} {n} earlier step{}", if open { "▾" } else { "▸" }, if n == 1 { "" } else { "s" });
+    div().flex().child(chip(t, words, open).id(eid(turn, "earlier")).press(t).on_click(move |_, _, cx| {
+        let key = key.clone();
+        v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
+    }))
+}
+
+/// The feed's last line while the turn runs: the running dot, what the agent does now (`writing the answer…`, the call it
+/// is at), and for how long.
+fn now_line(theme: &Theme, turn: &Turn, live: &Live, now: u64) -> AnyElement {
+    let t = &theme.t;
+    let line_h = (ty::ROW * ty::PROSE_LINE).round();
+    let (words, since) = match &turn.tail {
+        Some(tail) => (tail.words(), tail.since_ms),
+        None => (format!("{}…", live.text.trim_end_matches('…')), live.since_ms),
+    };
+    feed_column(t)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(sp::S8))
+                .h(px(line_h))
+                .whitespace_nowrap()
+                .text_color(t.running)
+                .child(div().flex_none().w(px(GLYPH_W)).child(status_dot(theme, eid(&turn.key, "now-dot"), Dot::Runs, 7.0)))
+                .child(one_line(words, line_h).flex_1())
+                .when(since > 0, |d| d.child(div().flex_none().text_color(t.text_faint).child(SharedString::from(age(now.saturating_sub(since)))))),
+        )
+        .into_any_element()
 }
 
 /// The live strip: `sunken`, the state's colour (`running`, `warn` while it waits on you, `error` failed, `text_muted`

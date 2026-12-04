@@ -8,8 +8,10 @@ use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const CLIENT_KINDS: [&str; 15] =
-    ["hello", "watch", "unwatch", "window", "say", "answer", "control", "set", "run", "enter", "leave", "term.input", "term.resize", "bye", "other"];
+const CLIENT_KINDS: [&str; 19] = [
+    "hello", "watch", "unwatch", "window", "say", "answer", "control", "set", "run", "enter", "leave", "term.input", "term.resize", "term.open", "term.close",
+    "term.scroll", "layout", "bye", "other",
+];
 const SERVER_KINDS: [&str; 10] = ["hello", "rows", "value", "same", "events", "asks", "ack", "error", "note", "other"];
 const TOPICS: [Topic; 10] =
     [Topic::Chat, Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log, Topic::Bind, Topic::Term];
@@ -42,6 +44,10 @@ fn client_kind(c: &Client) -> &'static str {
         Client::Leave { .. } => "leave",
         Client::TermInput { .. } => "term.input",
         Client::TermResize { .. } => "term.resize",
+        Client::TermOpen { .. } => "term.open",
+        Client::TermClose { .. } => "term.close",
+        Client::TermScroll { .. } => "term.scroll",
+        Client::Layout { .. } => "layout",
         Client::Bye => "bye",
         Client::Other => "other",
     }
@@ -72,6 +78,7 @@ fn said_kind(s: &Said) -> &'static str {
         Said::Kept { .. } => "kept",
         Said::Asking { .. } => "asking",
         Said::Open { .. } => "open",
+        Said::Term { .. } => "term",
         Said::Enter { .. } => "enter",
         Said::Held => "held",
         Said::Nothing => "nothing",
@@ -117,6 +124,7 @@ fn every_said() -> Vec<Said> {
         Said::Kept { id: "i1".into() },
         Said::Asking { ask: "route:3".into() },
         Said::Open { node: "settings".into() },
+        Said::Term { task: "you".into(), session: "1".into() },
         Said::Enter { chat: "c3".into() },
         Said::Held,
         Said::Nothing,
@@ -142,6 +150,7 @@ fn every_client() -> Vec<Client> {
             view: view.into(),
             kinds: kinds.into(),
             bind: bind.into(),
+            session: if topic == Topic::Term { "you/2".into() } else { String::new() },
         });
     }
     lines.extend([
@@ -174,6 +183,11 @@ fn every_client() -> Vec<Client> {
         Client::TermInput { id: json!(28), task: "t4".into(), session: "grid".into(), keys: vec!["Right".into(), "C-c".into()], text: String::new() },
         Client::TermInput { id: json!(29), task: "t4".into(), session: "grid".into(), keys: vec![], text: "go".into() },
         Client::TermResize { id: json!(30), task: "t4".into(), session: "grid".into(), cols: 100, rows: 30 },
+        Client::TermOpen { id: json!(31), argv: vec![], cwd: String::new() },
+        Client::TermOpen { id: json!(32), argv: vec!["htop".into()], cwd: "/home/user/project".into() },
+        Client::TermClose { id: json!(33), task: "you".into(), session: "2".into() },
+        Client::TermScroll { id: json!(34), task: "you".into(), session: "1".into(), lines: 12 },
+        Client::Layout { chat: "left".into(), panels: vec![j4n_wire::PanelAt { id: "terminal".into(), place: "bottom".into(), open: true }] },
         Client::Bye,
     ]);
     lines
@@ -347,7 +361,7 @@ fn every_server_line_is_its_golden_and_reads_back_to_the_same_bytes() {
     assert_eq!(named, all, "every kind of server line has a golden line");
     let said: BTreeSet<&str> =
         values.iter().filter_map(|v| if let Server::Ack { said, .. } = v { Some(said_kind(said)) } else { None }).collect();
-    assert_eq!(said.len(), 11, "every ack word has a golden line: {said:?}");
+    assert_eq!(said.len(), 12, "every ack word has a golden line: {said:?}");
     let codes: BTreeSet<String> =
         values.iter().filter_map(|v| if let Server::Error { code, .. } = v { Some(format!("{code:?}")) } else { None }).collect();
     assert_eq!(codes.len(), CODES.len(), "every error code has a golden line");

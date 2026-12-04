@@ -1,12 +1,14 @@
 //! The terminal (TM1) and the browser link (BR1; the sign-in windows W1/W2).
 //!
-//! Terminal: command blocks (the prompt line, the output in the palette's ANSI 16, the foot `exit n · 80ms · by`), a held line
-//! dashed with its card letter, and in the header who has the keys with `take over Ctrl+Space`. Browser: the 32 px line
-//! (account place, what J4n does now), and open, J4n's page actions as rows and the scraped rows as a table.
+//! Terminal, live: the `term` topic's session drawn as its screen (rows of text, each one styled text in full colour), the
+//! sessions as tabs in the header with `+` for a new terminal of the operator's own, every key to the program but the app's two
+//! (Ctrl+Space, the prefix; Ctrl+` hides the panel), Ctrl+Shift+V pastes, the wheel and Shift+PgUp/PgDn scroll back. From a
+//! fixture: command blocks (the prompt line, the output in the palette's ANSI 16, the foot `exit n · 80ms · by`), a held line
+//! dashed with its card letter, and in the header who has the keys with `take over Ctrl+Space`.
 //!
-//! Neither topic is served yet (§Data "Terminal", "Browser link / strip"): both draw from the fixture, and live they show
-//! their empty state. A browser ask (a card of kind `browser`, new in the same §Data row) shows in the link of its account
-//! as well as in Waiting on you.
+//! Browser: the 32 px line (account place, what J4n does now), and open, J4n's page actions as rows and the scraped rows as a
+//! table. Its topic is not served yet (§Data "Browser link / strip"): it draws from the fixture, and live shows its empty state.
+//! A browser ask (a card of kind `browser`) shows in the link of its account as well as in Waiting on you.
 
 mod ansi;
 
@@ -21,7 +23,7 @@ use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyBinding,
-    KeyDownEvent, MouseButton, NoAction, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    KeyDownEvent, MouseButton, NoAction, ParentElement, Render, ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
     Window, actions, canvas, div, px, Bounds, Pixels,
 };
 use std::cell::Cell;
@@ -46,6 +48,8 @@ const VERB_W: f32 = 44.0;
 const AGE_W: f32 = 40.0;
 /// The tag of who has the keys: as high as the place tag beside it.
 const TAG_H: f32 = 18.0;
+/// The widest a session's tab gets before its title is cut.
+const TAB_W: f32 = 160.0;
 /// An account's colour dot in the windows list.
 const DOT: f32 = 6.0;
 /// A row of the scraped table.
@@ -132,6 +136,8 @@ struct TermView {
     seen: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The session and the size last sent as `term.resize`, so a size is sent once, when it changes.
     sized: Option<(String, String, u16, u16)>,
+    /// Wheel movement not yet a whole line, in pixels.
+    wheel: f32,
     _watch: Subscription,
 }
 
@@ -162,7 +168,7 @@ impl TermView {
         })
         .detach();
         let blocks = store.read(cx).term.blocks.len();
-        TermView { store, focus: cx.focus_handle(), scroll, blocks, line: String::new(), armed: false, seen: Rc::default(), sized: None, _watch: watch }
+        TermView { store, focus: cx.focus_handle(), scroll, blocks, line: String::new(), armed: false, seen: Rc::default(), sized: None, wheel: 0.0, _watch: watch }
     }
 
     /// Ctrl+Space in the terminal: the agent's keys come to the operator; when they are the operator's already, it arms the
@@ -195,11 +201,34 @@ impl TermView {
         }
         // a session J4n holds: every key goes to its program, and the operator takes the keys from code at the first one
         if let Some(sc) = &self.store.read(cx).term.screen {
+            let (task, session) = (sc.task.clone(), sc.session.clone());
+            let m = &k.modifiers;
+            // Ctrl+Shift+V pastes (Ctrl+V is the program's), bracketed when the program asked for it
+            if m.control && m.shift && k.key.eq_ignore_ascii_case("v") {
+                let paste = sc.paste;
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.is_empty() && !sc.exited) {
+                    cx.global::<Outbox>().send(j4n_wire::Client::TermInput { id: crate::source::next_id(), task, session, keys: Vec::new(), text: pasted(&text, paste) });
+                }
+                return;
+            }
+            // Shift+PgUp/PgDn scroll one of the operator's own terminals back by a screen
+            if m.shift && !m.control && matches!(k.key.as_str(), "pageup" | "pagedown") && sc.yours() && !sc.alt {
+                let page = i32::from(sc.size.1.max(2)) - 1;
+                let lines = if k.key == "pageup" { page } else { -page };
+                cx.global::<Outbox>().send(j4n_wire::Client::TermScroll { id: crate::source::next_id(), task, session, lines });
+                return;
+            }
             if let Some((keys, text)) = term_key(k)
                 && !sc.exited
             {
-                let (task, session) = (sc.task.clone(), sc.session.clone());
                 cx.global::<Outbox>().send(j4n_wire::Client::TermInput { id: crate::source::next_id(), task, session, keys, text });
+            }
+            return;
+        }
+        // live with no session: Enter opens a terminal of the operator's own
+        if cx.global::<Outbox>().is_live() {
+            if k.key == "enter" {
+                open_terminal(&self.store, cx);
             }
             return;
         }
@@ -246,23 +275,53 @@ impl TermView {
         cx.global::<Outbox>().send(j4n_wire::Client::TermResize { id: crate::source::next_id(), task, session, cols, rows });
     }
 
-    /// Enter at the prompt. Live this is `term.input` (§Data "Terminal"), which the core does not serve yet; a fixture shows the
-    /// line as the operator's block, run nowhere.
+    /// Enter at a fixture's prompt: the line is shown as the operator's block, run nowhere (live, the keys go to a session).
     fn run_line(&mut self, cx: &mut Context<TermView>) {
         let cmd = std::mem::take(&mut self.line);
         if cmd.trim().is_empty() {
             return;
         }
-        let live = cx.global::<Outbox>().is_live();
         self.store.update(cx, |s, cx| {
-            if live {
-                s.shell.note = Some(Note { text: "not sent: J4n serves no terminal yet".into(), bad: true });
-            } else {
-                s.term.blocks.push(TermBlock { cmd, output: vec!["(a fixture: nothing ran)".into()], by: "you".into(), exit: Some(0), ..TermBlock::default() });
-            }
+            s.term.blocks.push(TermBlock { cmd, output: vec!["(a fixture: nothing ran)".into()], by: "you".into(), exit: Some(0), ..TermBlock::default() });
             cx.notify();
         });
     }
+
+    /// The wheel over a session: one of the operator's own scrolls back (a line a row of wheel), a program on the alternate screen
+    /// gets arrow keys, as terminals give a pager or an editor the wheel.
+    fn wheel(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<TermView>) {
+        let Some(sc) = &self.store.read(cx).term.screen else { return };
+        self.wheel += f32::from(ev.delta.pixel_delta(px(GRID_ROW)).y);
+        let lines = (self.wheel / GRID_ROW).trunc();
+        if lines == 0.0 || sc.exited {
+            return;
+        }
+        self.wheel -= lines * GRID_ROW;
+        let (task, session, n) = (sc.task.clone(), sc.session.clone(), lines as i32);
+        let out = cx.global::<Outbox>();
+        if sc.alt {
+            let key = if n > 0 { "Up" } else { "Down" };
+            out.send(j4n_wire::Client::TermInput { id: crate::source::next_id(), task, session, keys: vec![key.to_string(); n.unsigned_abs().min(10) as usize], text: String::new() });
+        } else if sc.yours() {
+            out.send(j4n_wire::Client::TermScroll { id: crate::source::next_id(), task, session, lines: n * 3 });
+        }
+        cx.stop_propagation();
+    }
+}
+
+/// Text to paste as the program reads it: inside the bracketed-paste marks when it asked for them (a mark inside the text is
+/// dropped, so a paste cannot end itself early), else as it is.
+fn pasted(text: &str, bracketed: bool) -> String {
+    if bracketed { format!("\x1b[200~{}\x1b[201~", text.replace("\x1b[201~", "")) } else { text.to_string() }
+}
+
+/// A new terminal of the operator's own (`term.open`): the login shell in the project's folder. The ack picks it.
+fn open_terminal(store: &Entity<Store>, cx: &mut App) {
+    cx.global::<Outbox>().send(j4n_wire::Client::TermOpen { id: crate::source::next_id(), argv: Vec::new(), cwd: String::new() });
+    store.update(cx, |s, cx| {
+        s.term.pick = None;
+        cx.notify();
+    });
 }
 
 impl Render for TermView {
@@ -277,14 +336,12 @@ impl Render for TermView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_action(cx.listener(|this, _: &TakeOver, _, cx| this.prefix(cx)))
-            .track_scroll(&self.scroll)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.focus)))
             .flex()
             .flex_col()
             .gap(px(sp::S8))
             .size_full()
             .p(px(sp::S10))
-            .overflow_y_scroll()
             .text_size(px(ty::ROW));
         if term.screen.is_some() {
             self.follow_pane(window, cx);
@@ -293,13 +350,36 @@ impl Render for TermView {
         if let Some(sc) = &term.screen {
             let seen = self.seen.clone();
             let sizer = canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full();
-            return body.relative().child(sizer).gap(px(0.0)).font_family(MONO_FONT).line_height(px(GRID_ROW)).children((0..sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)));
+            // the screen fills the pane it was sized for: it never scrolls as a list (the wheel scrolls the program's own lines)
+            return body
+                .relative()
+                .overflow_hidden()
+                .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| this.wheel(ev, cx)))
+                .child(sizer)
+                .gap(px(0.0))
+                .font_family(MONO_FONT)
+                .line_height(px(GRID_ROW))
+                .children((0..sc.rows.len()).map(|n| screen_line(&t, sc, n, focused)));
+        }
+        if cx.global::<Outbox>().is_live() {
+            let store = self.store.clone();
+            let hover = t.text;
+            let new = div()
+                .id("term-new")
+                .text_color(t.text_muted)
+                .press_with(&t, move |st| st.text_color(hover))
+                .child(with_key(&t, "new terminal", "Enter"))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    open_terminal(&store, cx);
+                });
+            return body.p_0().child(empty_state(&t, "No terminal open.", None).child(div().flex().child(new)));
         }
         if term.blocks.is_empty() && term.place.label.is_empty() {
             return body.p_0().child(empty_state(&t, "No terminal open.", Some("J4n opens one when a task runs a program.")));
         }
         let now = crate::now_ms();
-        body.children(term.blocks.iter().enumerate().map(|(n, b)| match b.held {
+        body.track_scroll(&self.scroll).overflow_y_scroll().children(term.blocks.iter().enumerate().map(|(n, b)| match b.held {
             Some(letter) => held_line(&t, b, letter),
             None => block(&theme, n, b, now),
         }))
@@ -430,38 +510,74 @@ fn grid_fits(w: f32, h: f32, cell: f32) -> Option<(u16, u16)> {
     Some((cols, rows))
 }
 
-/// A key of the terminal as `term.input` takes it: key names (`term_send`'s), or the text a plain key types.
+/// A key of the terminal as `term.input` takes it: key names (`term_send`'s) where the program's cursor mode changes the bytes
+/// (the arrows, Home, End), else the bytes a terminal sends, as text: a chord with Ctrl or Alt, the function keys, Shift+Tab.
 fn term_key(k: &gpui::Keystroke) -> Option<(Vec<String>, String)> {
     let m = &k.modifiers;
-    let named = match k.key.as_str() {
-        "enter" => Some("Enter"),
-        "escape" => Some("Esc"),
-        "tab" => Some("Tab"),
-        "backspace" => Some("Backspace"),
-        "up" => Some("Up"),
-        "down" => Some("Down"),
-        "left" => Some("Left"),
-        "right" => Some("Right"),
-        "home" => Some("Home"),
-        "end" => Some("End"),
-        "pageup" => Some("PgUp"),
-        "pagedown" => Some("PgDn"),
-        "delete" => Some("Delete"),
-        "f1" => Some("F1"),
-        "f2" => Some("F2"),
-        "f3" => Some("F3"),
-        "f4" => Some("F4"),
-        _ => None,
-    };
-    if let Some(n) = named {
-        return Some((vec![n.to_string()], String::new()));
+    let name = |n: &str| Some((vec![n.to_string()], String::new()));
+    let text = |t: String| Some((Vec::new(), t));
+    // xterm's modifier number: 1 + shift + 2·alt + 4·ctrl
+    let mods = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
+    let arrow = |c: char| if mods > 1 { text(format!("\x1b[1;{mods}{c}")) } else { None };
+    let tilde = |n: u8| text(if mods > 1 { format!("\x1b[{n};{mods}~") } else { format!("\x1b[{n}~") });
+    let alt = |t: &str| if m.alt { format!("\x1b{t}") } else { t.to_string() };
+    match k.key.as_str() {
+        "up" => return arrow('A').or_else(|| name("Up")),
+        "down" => return arrow('B').or_else(|| name("Down")),
+        "right" => return arrow('C').or_else(|| name("Right")),
+        "left" => return arrow('D').or_else(|| name("Left")),
+        "home" => return arrow('H').or_else(|| name("Home")),
+        "end" => return arrow('F').or_else(|| name("End")),
+        "pageup" => return tilde(5),
+        "pagedown" => return tilde(6),
+        "insert" => return tilde(2),
+        "delete" => return tilde(3),
+        "enter" => return text(alt("\r")),
+        "escape" => return text("\x1b".into()),
+        "tab" if m.shift => return text("\x1b[Z".into()),
+        "tab" => return text("\t".into()),
+        "backspace" if m.control => return text(alt("\x08")),
+        "backspace" => return text(alt("\x7f")),
+        "space" if m.control => return text("\0".into()),
+        "space" => return text(alt(" ")),
+        f if f.len() >= 2 && f.starts_with('f') && f[1..].chars().all(|c| c.is_ascii_digit()) => {
+            return match f[1..].parse::<u8>().ok()? {
+                n @ 1..=4 if mods == 1 => text(format!("\x1bO{}", (b'P' + n - 1) as char)),
+                n @ 1..=4 => text(format!("\x1b[1;{mods}{}", (b'P' + n - 1) as char)),
+                5 => tilde(15),
+                n @ 6..=10 => tilde(n + 11),
+                n @ 11..=12 => tilde(n + 12),
+                _ => None,
+            };
+        }
+        _ => {}
     }
-    if m.control && !m.alt && k.key.chars().count() == 1 && k.key.chars().all(|c| c.is_ascii_alphabetic()) {
-        return Some((vec![format!("C-{}", k.key.to_ascii_lowercase())], String::new()));
+    if m.platform {
+        return None;
     }
-    match &k.key_char {
-        Some(ch) if !(m.control || m.alt || m.platform) && !ch.chars().any(char::is_control) => Some((Vec::new(), ch.clone())),
-        _ if k.key == "space" && !(m.control || m.alt || m.platform) => Some((Vec::new(), " ".into())),
+    let mut chars = k.key.chars();
+    let one = chars.next().filter(|_| chars.next().is_none());
+    if m.control {
+        // Ctrl and a letter, or one of the six other control chords a terminal sends
+        let byte = match one? {
+            c if c.is_ascii_alphabetic() => (c.to_ascii_lowercase() as u8) & 0x1f,
+            '[' => 0x1b,
+            '\\' => 0x1c,
+            ']' => 0x1d,
+            '^' | '6' => 0x1e,
+            '/' | '_' | '-' => 0x1f,
+            '@' | '2' => 0,
+            _ => return None,
+        };
+        return text(alt(&(byte as char).to_string()));
+    }
+    match (&k.key_char, m.alt) {
+        (Some(ch), false) if !ch.chars().any(char::is_control) => text(ch.clone()),
+        // Alt and a key: Esc before the character, as xterm's meta sends it
+        (_, true) => {
+            let c = one?;
+            text(alt(&if m.shift { c.to_uppercase().to_string() } else { c.to_string() }))
+        }
         _ => None,
     }
 }
@@ -483,11 +599,17 @@ fn screen_line(t: &Tokens, sc: &TermScreen, n: usize, focused: bool) -> AnyEleme
             text.push_str(&" ".repeat(sc.cursor.1 + 1 - len));
         }
     }
+    // a background that runs past the text (a status bar, a meter) has cells to colour
+    let reach = sc.runs.get(n).into_iter().flatten().filter(|r| r.bg.is_some() || r.inv).map(|r| r.to).max().unwrap_or(0);
+    let len = text.chars().count();
+    if reach > len {
+        text.push_str(&" ".repeat(reach - len));
+    }
     if text.is_empty() {
         return div().h(px(GRID_ROW)).into_any_element();
     }
     let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = sc.runs.get(n).into_iter().flatten().filter(|r| r.to > r.from).map(|r| {
-        let (mut fg, mut bg) = (r.fg.map(|c| t.ansi(c)), r.bg.map(|c| t.ansi(c)));
+        let (mut fg, mut bg) = (r.fg.as_ref().map(|c| t.term(c)), r.bg.as_ref().map(|c| t.term(c)));
         if r.inv {
             (fg, bg) = (Some(bg.unwrap_or(t.ground)), Some(fg.unwrap_or(t.text)));
         }
@@ -496,6 +618,7 @@ fn screen_line(t: &Tokens, sc: &TermScreen, n: usize, focused: bool) -> AnyEleme
             background_color: bg,
             fade_out: r.dim.then_some(0.4),
             font_weight: r.bold.then_some(FontWeight::BOLD),
+            font_style: r.it.then_some(gpui::FontStyle::Italic),
             underline: r.ul.then(|| gpui::UnderlineStyle { thickness: px(1.0), color: fg, wavy: false }),
             ..HighlightStyle::default()
         };
@@ -511,9 +634,9 @@ fn screen_line(t: &Tokens, sc: &TermScreen, n: usize, focused: bool) -> AnyEleme
     div().h(px(GRID_ROW)).whitespace_nowrap().child(StyledText::new(text).with_highlights(runs)).into_any_element()
 }
 
-/// The move strip: who drives a session, its last move (`→ Right · jev 0.90 · 640ms`) and the moves so far by who chose them.
+/// The move strip (the tab beside it names the session): who drives a session, its last move (`→ Right · jev 0.90 · 640ms`) and the moves so far by who chose them.
 fn move_strip(t: &Tokens, sc: &TermScreen) -> AnyElement {
-    let mut row = div().flex().flex_none().items_center().gap(px(sp::S6)).text_color(t.text_muted).child(div().text_color(t.text).child(SharedString::from(sc.session.clone())));
+    let mut row = div().flex().flex_none().items_center().gap(px(sp::S6)).text_color(t.text_muted);
     let driver = match sc.driver.as_str() {
         _ if sc.exited => "ended".to_string(),
         "" => "no move yet".to_string(),
@@ -534,6 +657,53 @@ fn move_strip(t: &Tokens, sc: &TermScreen) -> AnyElement {
         row = row.when(!last.is_empty(), |r| r.child(div().font_family(MONO_FONT).child(SharedString::from(last)))).child(div().text_color(t.text_faint).child(SharedString::from(counts)));
     }
     row.into_any_element()
+}
+
+/// The sessions as tabs: each one's program (an ended one faint, a task's with its task), the one shown underlined with `×` to close
+/// it, and `+` for a new terminal of the operator's own.
+fn session_tabs(store: &Entity<Store>, t: &Tokens, sc: &TermScreen) -> AnyElement {
+    let shown = sc.id();
+    let mut tabs = div().flex().flex_none().items_center().gap(px(sp::S4));
+    for (n, s) in sc.sessions.iter().enumerate() {
+        let on = s.id == shown;
+        let label = if s.kind == "you" { s.title.clone() } else { format!("{} · {}", s.task, s.title) };
+        let colour = if on { t.text } else if s.alive { t.text_muted } else { t.text_faint };
+        let (hover, store, id) = (t.text, store.clone(), s.id.clone());
+        let tab = div()
+            .id(("term-tab", n))
+            .flex()
+            .items_center()
+            .h(px(TAG_H))
+            .px(px(sp::S6))
+            .max_w(px(TAB_W))
+            .overflow_hidden()
+            .text_color(colour)
+            .when(on, |d| d.border_b_1().border_color(t.accent))
+            .press_with(t, move |st| st.text_color(hover))
+            .child(SharedString::from(label))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let id = id.clone();
+                store.update(cx, |s, cx| {
+                    s.term.pick = Some(id);
+                    cx.notify();
+                });
+            });
+        tabs = tabs.child(tab);
+        if on {
+            let (task, session, hover) = (s.task.clone(), s.session.clone(), t.text);
+            tabs = tabs.child(div().id("term-close").px(px(sp::S2)).text_color(t.text_faint).press_with(t, move |st| st.text_color(hover)).child("×").on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                cx.global::<Outbox>().send(j4n_wire::Client::TermClose { id: crate::source::next_id(), task: task.clone(), session: session.clone() });
+            }));
+        }
+    }
+    let (store, hover) = (store.clone(), t.text);
+    let add = div().id("term-add").px(px(sp::S6)).text_color(t.text_muted).press_with(t, move |st| st.text_color(hover)).child("+").on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        open_terminal(&store, cx);
+    });
+    tabs.child(add).into_any_element()
 }
 
 /// The prompt where the next line goes; its cursor is `accent` while the operator has the keys, and hollow while the terminal
@@ -567,7 +737,14 @@ fn term_head(store: &Entity<Store>, s: &Store, theme: &Theme) -> AnyElement {
     let term = &s.term;
     let row = div().flex().items_center().gap(px(sp::S6)).w_full().min_w(px(0.0)).text_size(px(ty::ROW)).whitespace_nowrap();
     if let Some(sc) = &term.screen {
-        return row.child(move_strip(t, sc)).into_any_element();
+        let row = row.child(session_tabs(store, t, sc));
+        // a task's session says who drives it; the operator's own says only how far it is scrolled back
+        return match sc.yours() {
+            true if sc.offset > 0 => row.child(div().flex_1()).child(div().flex_none().text_color(t.text_faint).child(SharedString::from(format!("{} lines back", sc.offset)))),
+            true => row,
+            false => row.child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(move_strip(t, sc))),
+        }
+        .into_any_element();
     }
     if term.blocks.is_empty() && term.place.label.is_empty() {
         return row.into_any_element();
@@ -825,6 +1002,28 @@ mod tests {
         // 740 px less 20 of padding at 7.2 px a cell is 100 columns; 400 less 20 on 18 px rows is 21 rows
         assert_eq!(super::grid_fits(740.0, 400.0, 7.2), Some((100, 21)));
         assert_eq!(super::grid_fits(30.0, 30.0, 7.2), Some((20, 5)));
+    }
+
+    #[test]
+    fn keys_reach_the_program_as_a_terminal_sends_them() {
+        let k = |s: &str| term_key(&gpui::Keystroke::parse(s).unwrap());
+        let text = |t: &str| Some((Vec::<String>::new(), t.to_string()));
+        assert_eq!(k("ctrl-c"), text("\x03"));
+        assert_eq!(k("ctrl-["), text("\x1b"));
+        assert_eq!(k("alt-b"), text("\x1bb"));
+        assert_eq!(k("up"), Some((vec!["Up".to_string()], String::new())), "the cursor mode is the core's to apply");
+        assert_eq!(k("ctrl-right"), text("\x1b[1;5C"));
+        assert_eq!(k("pageup"), text("\x1b[5~"));
+        assert_eq!(k("f5"), text("\x1b[15~"));
+        assert_eq!(k("f12"), text("\x1b[24~"));
+        assert_eq!(k("shift-tab"), text("\x1b[Z"));
+        assert_eq!(k("escape"), text("\x1b"));
+    }
+
+    #[test]
+    fn a_paste_is_bracketed_when_the_program_asked_and_cannot_end_itself() {
+        assert_eq!(pasted("ls\n", false), "ls\n");
+        assert_eq!(pasted("a\x1b[201~b", true), "\x1b[200~ab\x1b[201~");
     }
 
     #[test]

@@ -134,7 +134,7 @@ impl Front {
 
     /// Say each end a chat's item has come to that was not said (done, sent back or blocked), and wake Main for the ones that need a decision. Called with the plan's step.
     pub(super) fn digest_step(&self, thread: &str) {
-        if thread != self.0.cfg().thread || !self.main_works() {
+        if (thread != self.0.cfg().thread || !self.main_works()) && !self.planned(thread) {
             return;
         }
         let Some(plan) = self.0.keeper.as_ref().and_then(|k| k.plan(thread)) else { return };

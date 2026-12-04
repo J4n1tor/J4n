@@ -104,6 +104,17 @@ pub fn acked(store: &mut Store, said: &Said) {
             store.palette.view.query = CHATS_QUERY.into();
             store.ui.palette_open = true;
         }
+        // `:shell` opened a terminal: the panel shows it, the newest of the operator's
+        if node == "terminal" {
+            store.term.pick = None;
+            store.show_panel(crate::model::panels::Panel::Terminal);
+        }
+        return;
+    }
+    // a terminal the panel's `+` opened: the panel shows it
+    if let Said::Term { task, session } = said {
+        store.term.pick = Some(format!("{task}/{session}"));
+        store.show_panel(crate::model::panels::Panel::Terminal);
         return;
     }
     let text = match said {

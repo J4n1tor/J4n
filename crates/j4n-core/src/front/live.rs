@@ -410,6 +410,8 @@ impl Cfg {
         self.session_big = settings.num("session.big", 40_000.0) as u64;
         // the doers the tool `chat` is offered to were set by the start and are not a setting
         self.orchestrate = super::look::Orchestrate { scouts: std::mem::take(&mut self.orchestrate.scouts), ..super::look::Orchestrate::from(settings) };
+        self.intake = super::look::Intake::from(settings);
+        self.summary = crate::compact::Summary::of(|k, or| settings.word(k, or).to_string());
         self.weigh.answer = settings.word("weigh.answer", "light").to_string();
         self.librarian.more = settings.num("librarian.more", super::librarian::MORE as f64) as usize;
         (self.chats.chars, self.chats.hops, self.chats.rate) = (settings.num("chats.message.chars", 2000.0) as usize, settings.num("chats.message.hops", 3.0) as u32, settings.num("chats.message.rate", 6.0) as u32);

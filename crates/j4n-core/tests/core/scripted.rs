@@ -107,6 +107,9 @@ pub struct Started {
     pub resume: Option<String>,
     pub text: Option<String>,
     pub compacting: bool,
+    /// The model and effort the run was started on.
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub dir: PathBuf,
     /// The login it was started as (none: the doer's own).
     pub account: Option<String>,
@@ -280,6 +283,8 @@ impl Doer for Scripted {
                 resume: cx.resume.as_ref().map(|s| s.id.clone()),
                 text: cx.text.clone(),
                 compacting: cx.compacting,
+                model: cx.spec.tune.model.clone(),
+                effort: cx.spec.tune.effort.clone(),
                 dir: cx.site.dir.clone(),
                 account: cx.spec.account.clone(),
             });

@@ -73,11 +73,13 @@ pub struct Turn {
     pub chips: Vec<String>,
     /// The folded steps, one line each, shown when the `▸ n steps` chip is opened.
     pub steps: Vec<String>,
+    /// What the turn's agent does right now, while it works: the core's live row of the lane.
+    pub tail: Option<Tail>,
     /// New, §Data "OPERATOR items" and "Done when, open count": a line split into items, each checked at the stop.
     pub split: Option<Split>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
     Text { text: String },
@@ -96,6 +98,147 @@ pub enum Block {
     },
     Table { head: Vec<String>, rows: Vec<Vec<String>> },
     Code { text: String },
+    /// A tool call, a shell line or a piece of reasoning, in its place among the words: the live feed draws it, the folded
+    /// view leaves it to the `▸ n steps` chip.
+    Step(Step),
+}
+
+/// One step of the agent, as the live feed draws it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Step {
+    /// The core's mark: `think`, `read`, `search`, `run`, `edit`, `new`, `fetch`, `todo`, `todo-done`, or `tool`.
+    pub icon: String,
+    /// What it is about: a path, a command, the reasoning's words. Reads in a row are one step with each path.
+    pub targets: Vec<String>,
+    /// A shell line's last lines of output, or why a call failed.
+    pub out: Vec<String>,
+    /// The shell line ran: its command, output and exit came (a call's step waits for them).
+    pub ran: bool,
+    pub failed: bool,
+    /// A failed shell line's exit code.
+    pub exit: String,
+    /// An edit's lines added and taken away, when the core knows them.
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+    /// How long a shell line ran; 0: not known.
+    pub took_ms: u64,
+}
+
+/// The marks of the steps the live feed draws; the rest (the Gate's allows, a rule's answers, J4n's marks) fold.
+const FEED_ICONS: [&str; 10] = ["think", "read", "search", "run", "edit", "new", "fetch", "tool", "todo", "todo-done"];
+
+impl Step {
+    /// The verb the feed says before the target.
+    pub fn verb(&self) -> &str {
+        match self.icon.as_str() {
+            "think" => "thinking",
+            "read" => "read",
+            "search" => "search",
+            "run" => "run",
+            "edit" => "edit",
+            "new" => "write",
+            "fetch" => "fetch",
+            "todo" | "todo-done" => "list",
+            _ => "",
+        }
+    }
+}
+
+/// The core's live row of a working lane: its mark, its words (`replying`, `running cargo test`) and since when.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tail {
+    pub icon: String,
+    pub text: String,
+    pub since_ms: u64,
+}
+
+impl Tail {
+    /// The words the feed's last line says: what the agent writes or thinks; at a call, only its verb (`running…`), since the
+    /// call's own step above already names what it runs.
+    pub fn words(&self) -> String {
+        match self.text.as_str() {
+            "replying" => "writing the answer…".into(),
+            t => format!("{}…", t.split_whitespace().next().unwrap_or("working")),
+        }
+    }
+}
+
+/// How a turn shows its steps: the setting `chat.steps`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Feed {
+    /// Each step in its place as it comes; a finished turn keeps its last few, the earlier ones behind a chip.
+    #[default]
+    Live,
+    /// Every step behind one `▸ n steps` chip.
+    Folded,
+}
+
+impl Feed {
+    pub const ALL: [Feed; 2] = [Feed::Live, Feed::Folded];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Feed::Live => "live",
+            Feed::Folded => "folded",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<Feed> {
+        Feed::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    pub fn next(self) -> Feed {
+        match self {
+            Feed::Live => Feed::Folded,
+            Feed::Folded => Feed::Live,
+        }
+    }
+}
+
+/// A finished turn keeps this many of its steps open in the live feed.
+pub const KEEP_STEPS: usize = 3;
+
+/// A piece of a turn as drawn.
+#[derive(Debug, PartialEq)]
+pub enum Shown<'a> {
+    Block(&'a Block),
+    /// Steps one after another, drawn as one column.
+    Steps(Vec<&'a Step>),
+    /// `▸ n earlier steps`: the steps a finished turn hides, or shows when `open`.
+    Earlier { n: usize, open: bool },
+}
+
+/// What a turn draws, in order. `folded`: its words, no steps (the chip says them). `live`: the steps too, in their place; a
+/// finished turn with more than [`KEEP_STEPS`] hides the earlier ones behind one chip where the first was, unless `open`.
+pub fn shown(turn: &Turn, feed: Feed, open: bool) -> Vec<Shown<'_>> {
+    let mut out: Vec<Shown<'_>> = Vec::new();
+    if feed == Feed::Folded {
+        return turn.blocks.iter().filter(|b| !matches!(b, Block::Step(_))).map(Shown::Block).collect();
+    }
+    let total = turn.blocks.iter().filter(|b| matches!(b, Block::Step(_))).count();
+    let finished = !matches!(turn.state, RunState::Running | RunState::Waiting | RunState::Cooling);
+    let hide = if finished { total.saturating_sub(KEEP_STEPS) } else { 0 };
+    let mut seen = 0;
+    for block in &turn.blocks {
+        let Block::Step(step) = block else {
+            out.push(Shown::Block(block));
+            continue;
+        };
+        seen += 1;
+        if seen == 1 && hide > 0 {
+            out.push(Shown::Earlier { n: hide, open });
+        }
+        if seen <= hide && !open {
+            continue;
+        }
+        match out.last_mut() {
+            Some(Shown::Steps(run)) => run.push(step),
+            _ => out.push(Shown::Steps(vec![step])),
+        }
+    }
+    out
 }
 
 /// A line J4n split into items, each on its own model.
@@ -372,6 +515,12 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         }
         let Some(at) = row.parent.as_deref().and_then(|p| owner.get(p).copied()).or(turns.len().checked_sub(1)) else { continue };
         let turn = &mut turns[at];
+        // the core's live row of a working lane (`w:<lane>`): what the agent does now, not a step of its own
+        if row.key.starts_with(LIVE_ROW) || row.data.as_ref().and_then(|d| d.get("live")).and_then(|v| v.as_bool()) == Some(true) {
+            let first = row.cells.first();
+            turn.tail = Some(Tail { icon: first.map(|c| c.icon.clone()).unwrap_or_default(), text: Keyed::first_cell(row).to_string(), since_ms: num(row, "at_ms") });
+            continue;
+        }
         if let Some(verdict) = verdict(row) {
             turn.blocks.push(verdict);
             owner.insert(row.key.as_str(), at);
@@ -416,6 +565,9 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
                     if !text.is_empty() {
                         turn.steps.push(text.to_string());
                     }
+                    if matches!(row.by, By::Doer | By::Model) && kind(row) == "step" {
+                        place_step(turn, row);
+                    }
                 }
             }
             _ => continue,
@@ -437,6 +589,49 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
         out.push(turn);
     }
     out
+}
+
+/// The key the core gives a working lane's live row: `w:` and the lane's key.
+const LIVE_ROW: &str = "w:";
+
+/// A doer's step row as a step of the feed, put in its place on the turn. A shell line fills in the call step that asked for it
+/// (a call says what it is for, the shell line what ran and what it printed); reads one after another are one step.
+fn place_step(turn: &mut Turn, row: &Row) {
+    let Some(first) = row.cells.first() else { return };
+    if !FEED_ICONS.contains(&first.icon.as_str()) {
+        return;
+    }
+    let ended = row.cells.iter().skip(1).find(|c| matches!(c.icon.as_str(), "done" | "no"));
+    let failed = ended.is_some_and(|c| c.icon == "no");
+    let step = Step {
+        icon: first.icon.clone(),
+        targets: vec![first.text.trim().to_string()],
+        out: row.detail.iter().map(|c| c.text.trim_end().to_string()).collect(),
+        ran: first.icon == "run" && ended.is_some(),
+        failed,
+        exit: if failed { ended.map(|c| c.text.trim().to_string()).unwrap_or_default() } else { String::new() },
+        added: row.data.as_ref().and_then(|d| d.get("added")).and_then(|v| v.as_u64()),
+        removed: row.data.as_ref().and_then(|d| d.get("removed")).and_then(|v| v.as_u64()),
+        took_ms: num(row, "took_ms"),
+    };
+    let last_step = turn.blocks.iter().rposition(|b| matches!(b, Block::Step(_)));
+    if step.ran
+        && let Some(Block::Step(call)) = last_step.map(|at| &mut turn.blocks[at])
+        && call.icon == "run"
+        && !call.ran
+    {
+        *call = step;
+        return;
+    }
+    if row.merge
+        && let Some(Block::Step(prev)) = turn.blocks.last_mut()
+        && prev.icon == step.icon
+        && !prev.failed
+    {
+        prev.targets.extend(step.targets);
+        return;
+    }
+    turn.blocks.push(Block::Step(step));
 }
 
 #[cfg(test)]
@@ -466,7 +661,117 @@ mod tests {
         assert_eq!((t.task.as_str(), t.state, t.you.as_deref()), ("t1", RunState::Running, Some("list the files")));
         assert_eq!(t.steps, vec!["ls".to_string(), "gate ✓".to_string()]);
         assert_eq!(t.chips, vec!["▸ 2 steps".to_string()]);
-        assert!(matches!(&t.blocks[..], [Block::Text { text }] if text == "Two files."));
+        assert!(matches!(&words(t)[..], [Block::Text { text }] if text == "Two files."));
+        assert!(matches!(&t.blocks[0], Block::Step(s) if s.icon == "run" && s.targets == ["ls"]), "the call is a step in its place: {:?}", t.blocks);
+    }
+
+    /// A turn's blocks without its steps: what the folded view draws.
+    fn words(t: &Turn) -> Vec<&Block> {
+        t.blocks.iter().filter(|b| !matches!(b, Block::Step(_))).collect()
+    }
+
+    fn steps_of<'a>(shown: &[Shown<'a>]) -> Vec<Vec<&'a Step>> {
+        shown.iter().filter_map(|s| if let Shown::Steps(run) = s { Some(run.clone()) } else { None }).collect()
+    }
+
+    /// A running claude turn as the core sends it: reasoning, three reads with the Gate's allow and a rule's yes between them,
+    /// a Bash call and the shell line it ran, an edit, the words, and the lane's live row.
+    fn claude_turn(state: &str) -> Vec<Row> {
+        let step = |key: &str, icon: &str, text: &str| row(serde_json::json!({"key": key, "cells": [{"text": text, "icon": icon}, {"text": ""}], "parent": "l", "by": "doer", "data": {"kind": "step"}}));
+        let read = |key: &str, path: &str| {
+            let mut r = step(key, "read", path);
+            r.merge = true;
+            r
+        };
+        let mut shell = step("s21", "run", "sleep 1; cargo build 2>&1 | tail -3");
+        shell.cells.push(serde_json::from_value(serde_json::json!({"text": "", "icon": "done"})).expect("a cell"));
+        shell.detail = ["   Compiling demo v0.1.0", "    Finished `dev` profile", "", "built"].iter().map(|l| serde_json::from_value(serde_json::json!({"text": l})).expect("a cell")).collect();
+        vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "read, build, edit"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": state}})),
+            step("s1", "think", "The user wants three files read.\nThen a build."),
+            read("s2", "/p/README.md"),
+            row(serde_json::json!({"key": "s3", "cells": [{"text": "allow read /p/Cargo.toml", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note", "verdict": "allow"}})),
+            read("s4", "/p/Cargo.toml"),
+            row(serde_json::json!({"key": "s5", "cells": [{"text": "allow Read: /p/src/main.rs?", "icon": "yes"}, {"text": "yes"}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            read("s6", "/p/src/main.rs"),
+            step("s10", "run", "Build the project quietly"),
+            row(serde_json::json!({"key": "s11", "cells": [{"text": "allow shell sleep 1; cargo build", "icon": "notice"}], "parent": "l", "by": "core", "data": {"kind": "note", "verdict": "allow"}})),
+            shell,
+            step("s30", "edit", "/p/README.md"),
+            row(serde_json::json!({"key": "s40", "cells": [{"text": "Built it and added the line."}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            row(serde_json::json!({"key": "w:l", "cells": [{"text": "replying", "icon": "think"}, {"text": ""}, {"text": ""}, {"text": "1.2k tok"}, {"text": "4s"}], "parent": "l", "by": "doer", "data": {"kind": "step", "at_ms": 77}})),
+        ]
+    }
+
+    /// Live, the steps stay in their place: reads one after another (the Gate's and a rule's marks between them fold) are one
+    /// step, a Bash call is the command it ran with its output, and the lane's live row is what it does now, not a step.
+    #[test]
+    fn steps_stay_in_their_place_live() {
+        let turn = &fold(&claude_turn("working"))[0];
+        assert_eq!(turn.chips, vec!["▸ 10 steps".to_string()], "folded, every row but the live one counts as before");
+        let shown_live = shown(turn, Feed::Live, false);
+        let runs = steps_of(&shown_live);
+        assert_eq!(runs.len(), 1, "{shown_live:?}");
+        let icons: Vec<&str> = runs[0].iter().map(|s| s.icon.as_str()).collect();
+        assert_eq!(icons, ["think", "read", "run", "edit"]);
+        assert_eq!(runs[0][1].targets, ["/p/README.md", "/p/Cargo.toml", "/p/src/main.rs"], "three reads, one line");
+        let ran = runs[0][2];
+        assert!(ran.ran && !ran.failed && ran.targets == ["sleep 1; cargo build 2>&1 | tail -3"], "the call took the command it ran: {ran:?}");
+        assert_eq!(ran.out.last().map(String::as_str), Some("built"));
+        assert!(matches!(shown_live.last(), Some(Shown::Block(Block::Text { text })) if text == "Built it and added the line."));
+        let tail = turn.tail.as_ref().expect("the live row");
+        assert_eq!((tail.words().as_str(), tail.since_ms), ("writing the answer…", 77));
+        let at_call = Tail { icon: "run".into(), text: "running cargo build".into(), since_ms: 0 };
+        assert_eq!(at_call.words(), "running…", "the call's step names what runs");
+        // a running turn hides none of its steps
+        assert!(!shown_live.iter().any(|s| matches!(s, Shown::Earlier { .. })));
+        // folded: the words alone, as before
+        let folded = shown(turn, Feed::Folded, false);
+        assert!(matches!(&folded[..], [Shown::Block(Block::Text { .. })]), "{folded:?}");
+    }
+
+    /// A finished turn keeps its last steps open and the earlier ones behind one chip where the first was; opened, all show.
+    #[test]
+    fn a_finished_turn_keeps_its_last_steps() {
+        let mut rows = claude_turn("done");
+        rows.pop();
+        let more = |key: &str, icon: &str, text: &str| row(serde_json::json!({"key": key, "cells": [{"text": text, "icon": icon}], "parent": "l", "by": "doer", "data": {"kind": "step"}}));
+        rows.insert(12, more("s31", "search", "fn main"));
+        rows.insert(13, more("s32", "new", "/p/NOTES.md"));
+        let turn = &fold(&rows)[0];
+        assert!(turn.tail.is_none());
+        let closed = shown(turn, Feed::Live, false);
+        assert_eq!(closed[0], Shown::Earlier { n: 3, open: false }, "{closed:?}");
+        let icons: Vec<Vec<&str>> = steps_of(&closed).iter().map(|r| r.iter().map(|s| s.icon.as_str()).collect()).collect();
+        assert_eq!(icons, [["edit", "search", "new"]], "the last three");
+        let open = shown(turn, Feed::Live, true);
+        assert_eq!(open[0], Shown::Earlier { n: 3, open: true });
+        assert_eq!(steps_of(&open)[0].len(), 6, "opened: all of them");
+        // a step after the words starts a column of its own
+        let mut rows = claude_turn("done");
+        rows.pop();
+        rows.push(more("s50", "run", "git status"));
+        let turn = &fold(&rows)[0];
+        let shown_all = shown(turn, Feed::Live, true);
+        assert!(matches!(&shown_all[..], [Shown::Earlier { n: 2, .. }, Shown::Steps(a), Shown::Block(Block::Text { .. }), Shown::Steps(b)] if a.len() == 4 && b.len() == 1), "{shown_all:?}");
+    }
+
+    /// A shell line that failed says its exit; a failed read is not joined with the reads after it.
+    #[test]
+    fn a_failed_step_says_so() {
+        let rows = vec![
+            row(serde_json::json!({"key": "t", "cells": [{"text": "test it"}], "data": {"kind": "turn"}})),
+            row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "codex", "state": "done"}})),
+            row(serde_json::json!({"key": "a", "cells": [{"text": "cargo test", "icon": "run"}, {"text": ""}, {"text": "101", "icon": "no"}], "detail": [{"text": "test x ... FAILED"}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            row(serde_json::json!({"key": "b", "cells": [{"text": "/p/gone.rs", "icon": "read"}, {"text": ""}, {"text": "", "icon": "no"}], "detail": [{"text": "failed: no such file"}], "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+            row(serde_json::json!({"key": "c", "cells": [{"text": "/p/a.rs", "icon": "read"}], "merge": true, "parent": "l", "by": "doer", "data": {"kind": "step"}})),
+        ];
+        let turn = &fold(&rows)[0];
+        let steps: Vec<&Step> = turn.blocks.iter().filter_map(|b| if let Block::Step(s) = b { Some(s) } else { None }).collect();
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert!(steps[0].failed && steps[0].exit == "101" && steps[0].out == ["test x ... FAILED"]);
+        assert!(steps[1].failed && steps[2].targets == ["/p/a.rs"]);
     }
 
     /// The Gate's block and an approval you answered are said on the turn, in their place among the words; the Gate's allow

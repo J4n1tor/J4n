@@ -66,7 +66,14 @@ impl Store {
             }
             Server::Value { topic: Topic::Usage, value, .. } => settings::from_usage_value(self, &value),
             Server::Value { topic: Topic::Busy, value, .. } => shell::from_busy_value(self, &value),
-            Server::Value { topic: Topic::Term, value, .. } => term_browser::from_term_value(&mut self.term, &value),
+            Server::Value { topic: Topic::Term, value, .. } => {
+                term_browser::from_term_value(&mut self.term, &value);
+                // a tab of the operator's that opened while the app watched (`:shell`, a doer's `j4n term run`) comes forward
+                if let Some(new) = self.term.came() {
+                    self.term.pick = Some(new);
+                    self.show_panel(panels::Panel::Terminal);
+                }
+            }
             Server::Value { .. } | Server::Same { .. } => {}
             Server::Asks { open, .. } => {
                 approval::from_asks(self, &open);

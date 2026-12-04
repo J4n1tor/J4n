@@ -8,6 +8,7 @@ use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px
 use j4n_app::model::shell::ConnState;
 use j4n_app::model::panels::Panel;
 use j4n_app::model::{Store, Surface};
+use j4n_app::model::chat::Feed;
 use j4n_app::private::Private;
 use j4n_app::theme::{Mode, Palette, Theme};
 use j4n_app::model::Note;
@@ -15,15 +16,17 @@ use j4n_app::remember::{self, Look};
 use j4n_app::{fonts, icons, screens, shell, source};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: j4n-app [--fixture FILE] [--screen NAME] [--size WxH] [--palette NAME] [--mode dark|light] [--private off|on|bars] [--no-motion] [--project NAME]
+const USAGE: &str = "usage: j4n-app [--fixture FILE] [--screen NAME] [--size WxH] [--palette NAME] [--mode dark|light] [--private off|on|bars] [--steps live|folded] [--no-motion] [--project NAME]
   --fixture FILE  show a fixture (app/fixtures/*.json) instead of a running J4n
-  --screen NAME   open on: shell chat split approval[-open|-closed][:X[n]] tasks log palette settings usage connect packs first-run terminal browser,
+  --screen NAME   open on: shell chat split approval[-open|-closed][:X[n]] tasks[-open] log palette settings usage connect packs first-run terminal browser,
                   then panels to show, after commas: `chat,waiting,terminal` (one that cannot dock opens as the drawer)
   --size WxH      the window's size in logical pixels (default 1280x800)
   --palette NAME  tidewater verdigris lichen damson sumi (default tidewater)
   --mode          dark or light (default: dark, or the mode chosen in the app)
   --private WORD  off, on (no account's usage) or bars (the windows' % only), while the screen is shared (default: off,
                   or the word chosen in the app)
+  --steps WORD    live (each step of a turn in its place as it comes) or folded (under one chip) (default: live, or the
+                  word chosen in the app)
   --no-motion     nothing moves
   --project NAME  the served project to attach to (default: the first in the run folder)
   --list          the served projects in the run folder, and quit";
@@ -36,6 +39,7 @@ struct Args {
     palette: Option<Palette>,
     mode: Option<Mode>,
     private: Option<Private>,
+    steps: Option<Feed>,
     motion: Option<bool>,
     project: Option<String>,
     list: bool,
@@ -66,6 +70,10 @@ fn args() -> Result<Args, String> {
                 let v = value()?;
                 a.private = Some(Private::by_name(&v).ok_or_else(|| format!("--private {v}: off, on or bars"))?);
             }
+            "--steps" => {
+                let v = value()?;
+                a.steps = Some(Feed::by_name(&v).ok_or_else(|| format!("--steps {v}: live or folded"))?);
+            }
             "--no-motion" => a.motion = Some(false),
             "--project" => a.project = Some(value()?),
             "--list" => a.list = true,
@@ -86,6 +94,12 @@ fn open_on(store: &mut Store, screen: &str) -> Result<(), String> {
     }
     if screen.starts_with("approval") {
         return screens::approval::open_on(store, screen);
+    }
+    // the Tasks page with Done and J4n's own helper tasks open, for a shot of every row
+    if screen == "tasks-open" {
+        (store.tasks.view.done_open, store.tasks.view.helpers) = (true, true);
+        store.ui.surface = Surface::Tasks;
+        return Ok(());
     }
     let ui = &mut store.ui;
     match screen {
@@ -182,12 +196,14 @@ fn main() {
         let mode = remember::start_mode(args.mode, file_look.as_ref());
         let motion = args.motion.or_else(|| file_look.as_ref().map(|l| l.motion)).unwrap_or(true);
         let private = args.private.or_else(|| file_look.as_ref().and_then(|l| l.private())).unwrap_or_default();
+        let steps = args.steps.or_else(|| file_look.as_ref().and_then(|l| l.steps())).unwrap_or_default();
         let opened = cx.open_window(options, move |window, cx| {
             window.set_window_title("J4n");
             let mode = mode.unwrap_or_else(|| Mode::of(window.appearance()));
             let mut theme = Theme::new(palette, mode, motion);
             theme.follow = follow;
             theme.private = private;
+            theme.steps = steps;
             cx.set_global(theme);
             cx.set_global(source::Outbox::default());
             let store = cx.new(|_| store);

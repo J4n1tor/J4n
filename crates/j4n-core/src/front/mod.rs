@@ -28,6 +28,7 @@ pub mod session;
 pub mod command;
 pub mod complete;
 pub mod connect;
+pub mod desk;
 pub mod hints;
 pub mod keys;
 pub mod library;
@@ -123,6 +124,9 @@ const WINDOW: usize = 128_000;
 
 /// The answers the ask point `intake` takes. The point's own `options` (`packs/base/asks/points.toml`) say the same.
 pub const INTAKE: [&str; 5] = ["answer", "command", "setting", "task", "flow"];
+
+/// Opens a terminal of the operator's own with a program (none: the shell): what to say of it, or why not.
+pub type OpenShell = Arc<dyn Fn(&[String]) -> Result<String, String> + Send + Sync>;
 
 /// What the front is set to.
 #[derive(Clone)]
@@ -230,6 +234,10 @@ pub struct Cfg {
     pub weigh: weigh::Weigh,
     /// The quick look of `lanes = orchestrate` and the catalogue it is shown (`orchestrate.*`): off by default.
     pub orchestrate: look::Orchestrate,
+    /// The intake read of every plain line (`intake.*`): off in a front with no settings.
+    pub intake: look::Intake,
+    /// Who writes a summary a later model reads (`summary.*`): none in a front with no settings, and the session's own model writes it.
+    pub summary: crate::compact::Summary,
     /// The librarian (`librarian.on`): a task's context made for the task and the doer; off by default.
     pub librarian: librarian::Librarian,
     /// Chats (`chats.on`): every prompt its own, the orchestrator above them; off by default.
@@ -243,6 +251,10 @@ pub struct Cfg {
     pub keys: Option<crate::keys::Keys>,
     /// The free model lists kept for the library (`<home>/cache/models.json`); none: the library has only what J4n read for a model word.
     pub listing: Option<crate::listing::Cache>,
+    /// Opens a terminal of the operator's own (`:shell [program]`): what to say of it, or why not; none: no terminal is held here.
+    pub shell: Option<OpenShell>,
+    /// What the operator sees in the desktop app (its layout, the operator's terminals); none: no app is served here.
+    pub desk: Option<Arc<desk::Desk>>,
 }
 
 /// How the Table is read again from the files (after an edit).
@@ -391,12 +403,16 @@ impl Cfg {
             skills: None,
             weigh: Default::default(),
             orchestrate: Default::default(),
+            intake: Default::default(),
+            summary: Default::default(),
             librarian: Default::default(),
             chats: Default::default(),
             reflexes: Default::default(),
             tunes: Vec::new(),
             keys: None,
             listing: None,
+            shell: None,
+            desk: None,
         }
     }
 }
@@ -555,6 +571,8 @@ struct Core {
     cools: std::sync::Mutex<std::collections::BTreeMap<String, acct::Cooled>>,
     /// The doer the read found a line to ask for, by thread: the election of the line's doer takes it (cleared by the next line).
     asked: std::sync::Mutex<std::collections::BTreeMap<String, read::Asked>>,
+    /// What the intake read took a thread's line for and who read it: the first line of a thread is not asked again (cleared by the next line).
+    took_as: std::sync::Mutex<std::collections::BTreeMap<String, (look::Decision, String)>>,
     /// The card of a feature's need: held while it waits for its answer, and the needs asked this run.
     needs: needs::Held,
     /// The Setup card: held while it waits for its answer.
@@ -640,7 +658,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -895,6 +913,8 @@ impl Front {
         }
         // taken from before it is written, so whoever hears of the line's event finds it being taken
         let _took = self.took(thread, text);
+        // what the intake read took the last line for is that line's alone
+        self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
         if !self.write(thread, "chat.say", Actor::Operator, json!({ "text": text })) {
             return Said::Refused("the Log does not take events".into());
         }
@@ -1033,6 +1053,8 @@ impl Front {
     fn answer(&self, thread: &str, ask: &str, answer: Answer) -> Said {
         match self.0.tasks.ctl(ask, Ctl::Answer(answer), Actor::Operator) {
             Ok(()) => Said::Answered { ask: ask.into() },
+            // a second answer to a question already answered (a screen that sent it twice) is no news: no row
+            Err(p) if self.0.tasks.book().get(ask).is_some_and(|r| matches!(r.state, State::Done { .. })) => Said::Refused(p.msg),
             Err(p) => self.refuse(thread, p.msg),
         }
     }
@@ -1069,6 +1091,7 @@ impl Front {
                 };
                 return match self.0.tasks.ctl(ask, Ctl::Grant(scope), Actor::Operator) {
                     Ok(()) => Said::Answered { ask: ask.into() },
+                    Err(p) if self.0.tasks.book().get(ask).is_some_and(|r| matches!(r.state, State::Done { .. })) => Said::Refused(p.msg),
                     Err(p) => self.refuse(thread, p.msg),
                 };
             }
@@ -1309,6 +1332,15 @@ impl Front {
         Ok(spec)
     }
 
+    /// The app's layout and how to run a program where the operator sees it: for a turn of the operator's work that may write, while an
+    /// app is attached. A doer with no shell of its own (one that takes a Brief) is not told.
+    fn desk_line(&self, spec: &TaskSpec) -> Option<String> {
+        if spec.tune.mode == Mode::Read || spec.helper().is_some() {
+            return None;
+        }
+        self.0.cfg().desk.as_ref()?.tell()
+    }
+
     /// A doer that takes a Brief is given one with the line: the contract for it (small talk is the first line of a thread,
     /// not a "yes" in a going one), and that it may only read, when it may only read. What was rendered is an event, so the numbers
     /// of a turn can be read back.
@@ -1359,6 +1391,10 @@ impl Front {
                 let before = spec.input.get("context").and_then(Json::as_str).map(|c| format!("{c} ")).unwrap_or_default();
                 spec.input["context"] = json!(format!("{before}{line}"));
             }
+            if let Some(line) = self.desk_line(spec) {
+                let before = spec.input.get("context").and_then(Json::as_str).map(|c| format!("{c} ")).unwrap_or_default();
+                spec.input["context"] = json!(format!("{before}{line}"));
+            }
             if let Some(text) = skills.filter(|_| alone) {
                 spec.input["cli_text"] = json!(format!("A skill that fits this task:
 {text}"));
@@ -1388,6 +1424,10 @@ impl Front {
         }
         if let Some(line) = self.tell_line(thread, spec, in_session, caps.brief) {
             contract = format!("{contract} {line}");
+        }
+        // every turn, not once a session: the layout moves, and a later line is the one that asks to run something
+        if let Some(line) = self.desk_line(spec).filter(|_| !caps.brief) {
+            contract = format!("{contract} {line}").trim_start().to_string();
         }
         let mut brief = Brief::new().with("contract", DataClass::Public, &if plain && !to_text { format!("{contract} {}", brief::PLAIN) } else { contract });
         brief = brief.with("seat", DataClass::Public, &voice);
@@ -1657,6 +1697,12 @@ impl Front {
 
     /// What the first line of a thread is. Written down, so the Log shows that it was asked once.
     fn intake(&self, thread: &str, text: &str) -> (String, Option<AnswerRef>) {
+        // the intake read already said what this line is: it is not asked again (a plan begins only where plans begin from a line)
+        if let Some((d, by)) = self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).remove(thread) {
+            let what = if d == look::Decision::Split && self.0.keeper.is_some() && self.lanes_now().begins_plans() { "flow" } else { "task" };
+            self.write(thread, "intake.decided", Actor::Core, json!({ "pick": what, "by": format!("read:{by}"), "why": format!("the read took the line as {}", d.said()) }));
+            return (what.into(), None);
+        }
         // where no plan can begin from a line, every answer goes to a doer as a task: code says so, and nobody is asked
         let lanes = self.lanes_now();
         if !lanes.begins_plans() {
@@ -2201,6 +2247,17 @@ impl Front {
                     false => found.iter().map(|h| format!("{}  {}", h.word, h.doc)).chain(std::iter::once("`:help <words>` finds one".to_string())).collect::<Vec<_>>().join("\n"),
                 };
                 self.note(thread, &text, "dim");
+            }
+            // a terminal of the operator's own, opened in the app's Terminal panel
+            "shell" => {
+                let Some(open) = self.0.cfg().shell.clone() else { return self.refuse(thread, "no terminal is held here: the app's Terminal panel opens one where J4n serves its data socket".into()) };
+                return match open(&cmd.args) {
+                    Ok(text) => {
+                        self.note(thread, &text, "dim");
+                        Said::Open("terminal".into())
+                    }
+                    Err(why) => self.refuse(thread, why),
+                };
             }
             _ => return self.refuse(thread, format!("`{}` is not a command this version has", cmd.name)),
         }

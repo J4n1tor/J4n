@@ -374,6 +374,15 @@ impl Who {
         (self.offered(good, found).0, pending)
     }
 
+    /// The doers ready for `role` as far as a line needs to know: what the probes found, waiting only for a doer never probed. A doer whose last probe
+    /// did not find it ready is left out without a new wait, so a missing doer costs a line nothing; its probe is made again on a thread of its own.
+    pub fn ready_known(&self, role: &str, exclude: &[String]) -> Vec<Opt> {
+        match self.ready_now(role, exclude) {
+            (ready, false) => ready,
+            (_, true) => self.ready(role, exclude),
+        }
+    }
+
     /// How many probes have landed: a page that showed [`Who::ready_now`] is drawn again when this moves.
     pub fn landed(&self) -> u64 {
         self.probes.count.load(Ordering::SeqCst)

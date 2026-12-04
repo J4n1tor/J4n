@@ -11,6 +11,7 @@
 # A hyprctl call that is refused is said on stderr, never thrown away.
 # In:  CARGO_TARGET_DIR  where app-check built the binary (default $HOME/.cache/j4n-app-target)
 #      APP_SHOT_ARGS     more arguments for the app (`--palette sumi --mode light`)
+#      APP_SHOT_WAIT     seconds to wait after the first frame (default 1.2): time for a live change to show
 # Out: <out.png>; exit 0 when it was written, 1 when the window did not come or the capture failed, 2 on bad arguments.
 set -uo pipefail
 [ $# -eq 4 ] || { echo "usage: app-shot <screen> <fixture> <W>x<H> <out.png>" >&2; exit 2; }
@@ -124,7 +125,7 @@ for try in 1 2 3; do
 done
 [ -n "$geo" ] || { echo "app-shot: no window came for $screen" >&2; exit 1; }
 # The first frame: gpui draws once the surface is configured; a short wait covers the fonts and the first layout.
-sleep 1.2
+sleep "${APP_SHOT_WAIT:-1.2}"
 geo=$(hyprctl clients -j | jq -r --argjson p "$pid" '.[] | select(.pid == $p) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -1)
 got=${geo#* }
 [ "$got" = "${w}x$h" ] || echo "app-shot: the window is $got, not ${w}x$h (a tiling rule?)" >&2

@@ -167,7 +167,10 @@ fn py_takes_a_cell_from_the_argument_or_a_file_and_the_task_and_time_it_is_for()
     assert_eq!(cell(&["py", "-c", "x + 1"]), Cmd::Py { task: None, code: PyCode::Text("x + 1".into()), timeout: None });
     assert_eq!(cell(&["py", "-f", "cells/a.py", "--task", "t3", "--timeout", "120"]), Cmd::Py { task: Some("t3".into()), code: PyCode::File("cells/a.py".into()), timeout: Some(120) });
     assert!(matches!(cell(&["py", "--help"]), Cmd::Help(h) if h.contains("j4n py")));
-    for bad in [&["py"][..], &["py", "-c"], &["py", "-q", "x"], &["py", "-c", "1", "--timeout", "0"], &["py", "--task"]] {
+    assert_eq!(cell(&["term", "run", "python3 snake.py"]), Cmd::Term { task: None, req: j4n::cli::TermReq::Run("python3 snake.py".into()) });
+    assert_eq!(cell(&["term", "--task", "t3", "read", "you/2"]), Cmd::Term { task: Some("t3".into()), req: j4n::cli::TermReq::Read("you/2".into()) });
+    assert!(matches!(cell(&["term", "--help"]), Cmd::Help(h) if h.contains("j4n term [--task ID] run")));
+    for bad in [&["py"][..], &["py", "-c"], &["py", "-q", "x"], &["py", "-c", "1", "--timeout", "0"], &["py", "--task"], &["term"], &["term", "run"], &["term", "read"], &["term", "kill", "1"]] {
         assert!(parse(&args(bad)).is_err(), "{bad:?}");
     }
 }

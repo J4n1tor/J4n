@@ -3,6 +3,8 @@
 //! The values are `palettes.toml`, the role tokens of `docs/dev/gpui-research/palettes.md` as that file ships them. A view asks
 //! `cx.theme().t.accent`; the palette and the mode change at run time and every view is drawn again.
 
+use crate::model::chat::Feed;
+use crate::model::term_browser::TermColour;
 use crate::private::Private;
 use gpui::{App, Global, Hsla, Rgba, WindowAppearance};
 
@@ -52,6 +54,19 @@ impl Tokens {
     pub fn chart(&self, n: u8) -> Hsla {
         [self.chart_1, self.chart_2, self.chart_3, self.chart_4, self.chart_5, self.chart_6, self.chart_7, self.chart_8]
             [(n.max(1) as usize - 1) % 8]
+    }
+
+    /// A terminal run's colour: the palette's ANSI 16 for the first 16 indices, the xterm 6×6×6 cube and grey ramp for the rest,
+    /// and an RGB the program set as it is.
+    pub fn term(&self, c: &TermColour) -> Hsla {
+        match c {
+            TermColour::Index(n) if *n < 16 => self.ansi(*n),
+            TermColour::Index(n) => {
+                let (r, g, b) = xterm256(*n);
+                Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }.into()
+            }
+            TermColour::Rgb(text) => hex(text).unwrap_or(self.text),
+        }
     }
 
     /// The terminal's colour `n` of the ANSI 16.
@@ -141,13 +156,15 @@ pub struct Theme {
     pub follow: bool,
     /// `app.private`, what is left out while the screen is shared ([`crate::private`]).
     pub private: Private,
+    /// `chat.steps`: a turn's steps in their place as they come, or folded under one chip.
+    pub steps: Feed,
 }
 
 impl Global for Theme {}
 
 impl Theme {
     pub fn new(palette: Palette, mode: Mode, motion: bool) -> Theme {
-        Theme { t: tokens(palette, mode).unwrap_or_default(), palette, mode, motion, follow: false, private: Private::Off }
+        Theme { t: tokens(palette, mode).unwrap_or_default(), palette, mode, motion, follow: false, private: Private::Off, steps: Feed::Live }
     }
 
     /// Dark or light, chosen here: the desktop's is no longer followed.
@@ -200,6 +217,17 @@ pub fn tokens(palette: Palette, mode: Mode) -> Option<Tokens> {
     (seen == Tokens::NAMES.len()).then_some(out)
 }
 
+/// Index 16–255 of the xterm palette: the 6×6×6 cube (each step 0, 95, 135, 175, 215, 255), then 24 greys from 8 by 10.
+fn xterm256(n: u8) -> (u8, u8, u8) {
+    if n >= 232 {
+        let v = 8 + 10 * (n - 232);
+        return (v, v, v);
+    }
+    let k = n.saturating_sub(16);
+    let step = |x: u8| if x == 0 { 0 } else { 55 + 40 * x };
+    (step(k / 36), step((k / 6) % 6), step(k % 6))
+}
+
 fn hex(text: &str) -> Option<Hsla> {
     let digits = text.strip_prefix('#')?;
     if digits.len() != 6 {
@@ -213,6 +241,15 @@ fn hex(text: &str) -> Option<Hsla> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_256_colours_are_xterms_and_an_rgb_is_itself() {
+        assert_eq!((xterm256(16), xterm256(21), xterm256(196), xterm256(231)), ((0, 0, 0), (0, 0, 255), (255, 0, 0), (255, 255, 255)));
+        assert_eq!((xterm256(232), xterm256(255)), ((8, 8, 8), (238, 238, 238)));
+        let t = Tokens { ansi_3: hex("#808000").unwrap(), ..Tokens::default() };
+        assert_eq!(t.term(&TermColour::Index(3)), t.ansi_3, "the first 16 are the palette's");
+        assert_eq!(t.term(&TermColour::Rgb("#0a141e".into())), hex("#0a141e").unwrap());
+    }
 
     #[test]
     fn every_palette_has_every_token_in_both_modes() {

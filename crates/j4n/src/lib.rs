@@ -61,6 +61,7 @@ pub fn run(args: Vec<String>) -> i32 {
         Cmd::Trust { give, jev, status } => trust_folder(give, jev, status),
         Cmd::Look { doer, model, line, forced } => look(doer.as_deref(), model.as_deref(), &line, &forced),
         Cmd::Py { task, code, timeout } => py(task.as_deref(), &code, timeout),
+        Cmd::Term { task, req } => term(task.as_deref(), &req),
         Cmd::Relay(argv) => relay::run(&argv),
         Cmd::Serve(opts) => serve(&opts),
         Cmd::Run(opts, goal) => with_world(&opts, false, &fresh("run"), |w| lines::drive_goal(w, &opts, &goal.join(" "), &mut std::io::stdout(), &mut std::io::stderr())),
@@ -124,7 +125,7 @@ fn serve(opts: &cli::Opts) -> i32 {
     for n in &world.notices {
         eprintln!("j4n: {n}");
     }
-    let served = if world.wire_on { sock::serve(&world.front, &home, &root, world.terms.clone()) } else { Err("the data socket is off: the setting wire.on turns it on (Settings › All)".into()) };
+    let served = if world.wire_on { sock::serve(&world.front, &home, &root, world.terms.clone(), world.you.clone()) } else { Err("the data socket is off: the setting wire.on turns it on (Settings › All)".into()) };
     let status = match served {
         Ok(served) => {
             world.front.drive();
@@ -280,6 +281,24 @@ fn look(doer: Option<&str>, model: Option<&str>, line: &str, forced: &j4n_core::
     })
 }
 
+/// `j4n term`: a tab of the app's Terminal panel for the task whose socket is in this folder. No world is opened: the running J4n answers.
+fn term(task: Option<&str>, req: &cli::TermReq) -> i32 {
+    let req = match req {
+        cli::TermReq::Run(line) => serde_json::json!({ "do": "run", "line": line }),
+        cli::TermReq::Read(id) => serde_json::json!({ "do": "read", "id": id }),
+    };
+    match j4n_connect::kitsock::term(&std::env::current_dir().unwrap_or_default(), task, req) {
+        Ok((ok, said)) => {
+            println!("{said}");
+            i32::from(!ok)
+        }
+        Err(why) => {
+            eprintln!("j4n: {why}");
+            1
+        }
+    }
+}
+
 /// `j4n py`: a cell for the kernel of the task whose socket is in this folder, its answer on stdout. No world is opened: the running J4n answers.
 fn py(task: Option<&str>, code: &cli::PyCode, timeout: Option<u64>) -> i32 {
     let text = match code {
@@ -407,7 +426,7 @@ fn screen(opts: &cli::Opts, thread: &str, new_folder: Option<String>) -> i32 {
     };
     let _ = give.send(attach(&world, new_folder));
     // the data socket, when `wire.on` is set: nothing else is started for it
-    let served = world.wire_on.then(|| sock::serve(&world.front, &home, &root, world.terms.clone())).and_then(|s| s.inspect_err(|why| world.front.note("main", &format!("j4n: the data socket: {why}"), "warn")).ok());
+    let served = world.wire_on.then(|| sock::serve(&world.front, &home, &root, world.terms.clone(), world.you.clone())).and_then(|s| s.inspect_err(|why| world.front.note("main", &format!("j4n: the data socket: {why}"), "warn")).ok());
     let done = shown.join();
     drop(served);
     for n in &world.notices {

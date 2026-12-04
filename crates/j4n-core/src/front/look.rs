@@ -19,6 +19,8 @@ use std::time::Duration;
 /// What the look may spend, and how long a line waits for it: for its first reply (a slow service holds the request before any word comes), then for
 /// its answer from that reply on.
 const LOOK_USD: f64 = 0.05;
+/// What the strong read may spend: it reads the whole context and may write a plan.
+const STRONG_USD: f64 = 2.0;
 pub const LOOK_FIRST: Duration = Duration::from_secs(120);
 pub const LOOK_WAIT: Duration = Duration::from_secs(45);
 /// The events that say the model has begun to answer (not `run.served`, said before the model is asked, nor `run.tokens`, said as 0 by a request asked again).
@@ -94,24 +96,89 @@ impl Orchestrate {
     }
 }
 
+/// What the intake read is set to (`intake.*`): whether every plain line is read, by which doer and model (empty: pi on its quick model when pi is
+/// ready, else claude's haiku), and the one deadline of its model step. A front with no settings reads nothing; the base pack's row turns it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Intake {
+    pub read: bool,
+    pub doer: String,
+    pub model: String,
+    pub wait: Duration,
+    /// The effort of the planning turn of a line read as `plan` (`plan.effort`).
+    pub plan_effort: String,
+    /// The strong read of a line the fast one did not settle (`intake.strong`, off in a front with no settings): its doer, model and effort
+    /// (empty doer: claude's opus where claude is ready, else the thread's own doer at its strongest model), and its own deadline.
+    pub strong: bool,
+    pub strong_doer: String,
+    pub strong_model: String,
+    pub strong_effort: String,
+    pub strong_wait: Duration,
+}
+
+/// The planner of a line the intake read as `plan` when `plan.doer` and `plan.model` name none: claude's strong model, where claude is ready (a pin, so the tiers'
+/// rule that never picks it does not apply).
+pub const PLAN_AUTO: (&str, &str) = ("claude", "opus");
+
+/// The read's doer and model when `intake.read_doer` names none: the first that is ready.
+pub const INTAKE_AUTO: [(&str, &str); 2] = [("pi", "deepseek/deepseek-v4.1-flash-1017"), ("claude", "haiku")];
+
+impl Default for Intake {
+    fn default() -> Intake {
+        Intake { read: false, doer: String::new(), model: String::new(), wait: Duration::from_millis(6000), plan_effort: "high".into(), strong: false, strong_doer: String::new(), strong_model: String::new(), strong_effort: "high".into(), strong_wait: Duration::from_millis(90_000) }
+    }
+}
+
+impl Intake {
+    pub fn from(s: &Settings) -> Intake {
+        Intake {
+            read: s.flag("intake.read", true), doer: s.word("intake.read_doer", "").trim().to_string(), model: s.word("intake.read_model", "").trim().to_string(), wait: Duration::from_millis(s.num("intake.wait_ms", 6000.0).max(500.0) as u64), plan_effort: s.word("plan.effort", "high").trim().to_string(),
+            strong: s.flag("intake.strong", true),
+            strong_doer: s.word("intake.strong_doer", "").trim().to_string(),
+            strong_model: s.word("intake.strong_model", "").trim().to_string(),
+            strong_effort: s.word("intake.strong_effort", "high").trim().to_string(),
+            strong_wait: Duration::from_millis(s.num("intake.strong_wait_ms", 90_000.0).max(1000.0) as u64),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Answer,
     One,
     Split,
+    /// The line asks J4n for one of its own commands, in plain words.
+    Action,
+    /// Too vague to act on: the operator is asked which way.
+    Unsure,
 }
 
 impl Decision {
+    /// The word the Log keeps (`one` and `split` as before).
     pub fn word(self) -> &'static str {
         match self {
             Decision::Answer => "answer",
             Decision::One => "one",
             Decision::Split => "split",
+            Decision::Action => "action",
+            Decision::Unsure => "unsure",
+        }
+    }
+
+    /// The word the intake's row says: `direct` and `plan` for one lane and a split.
+    pub fn said(self) -> &'static str {
+        match self {
+            Decision::One => "direct",
+            Decision::Split => "plan",
+            d => d.word(),
         }
     }
 
     pub fn from_word(w: &str) -> Option<Decision> {
-        [Decision::Answer, Decision::One, Decision::Split].into_iter().find(|d| d.word() == w)
+        match w {
+            "direct" => Some(Decision::One),
+            "plan" => Some(Decision::Split),
+            _ => [Decision::Answer, Decision::One, Decision::Split, Decision::Action, Decision::Unsure].into_iter().find(|d| d.word() == w),
+        }
     }
 }
 
@@ -277,9 +344,15 @@ impl Front {
     /// it: it is not read, and the Log and the screen say so. A line typed while only J4n's own steps work has ended them before it gets here (`steps`). What the read says of a doer the line asks for is kept for the election of the line's doer.
     pub(super) fn read_plain(&self, thread: &str, text: &str, keys: &[String]) -> Option<super::read::Read> {
         self.0.asked.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
-        if !self.0.cfg().orchestrate.look || !self.main_works() || thread != self.0.cfg().thread || !keys.is_empty() || text.trim().is_empty() || text.starts_with([':', '/', '@']) {
+        let cfg = self.0.cfg();
+        // the orchestrate ladder reads Main's lines under its switch; the intake reads every other plain line, in any thread and under any lanes
+        let ladder = cfg.orchestrate.look && self.main_works() && thread == cfg.thread;
+        let intake = !ladder && cfg.intake.read && !self.0.who.headless();
+        if !(ladder || intake) || !keys.is_empty() || text.trim().is_empty() || text.starts_with([':', '/', '@']) {
             return None;
         }
+        // the intake's doer: none ready, no read (claude's lean read measured p50 about 2.2 s, so it reads every line as pi does)
+        let pin = if intake { Some(self.intake_pin(thread)?) } else { None };
         if let Some(last) = self.settled(thread).is_none().then(|| self.last_task(thread)) {
             // as the order does with the line (`turn`): words go with the answer of an approval only; a bare answer word, and a line typed
             // while a choice or a question of words waits, are not sent
@@ -290,16 +363,73 @@ impl Front {
                 None => "a task works: the line steers it",
             };
             self.write(thread, "orchestrate.looked", Actor::Core, json!({ "line": crate::text::clip(text, super::thread::CHAT_LINE), "skipped": why }));
-            self.note(thread, &format!("the line was not read: {why}"), "dim");
+            if ladder {
+                self.note(thread, &format!("the line was not read: {why}"), "dim");
+            }
             return None;
         }
         // marked as the read's: the group view puts the read's own head in its place
         self.write(thread, "chat.note", Actor::Core, json!({ "text": "reading the line …", "tone": "dim", "read": "reading" }));
-        let read = self.read_line(thread, text);
+        let read = match &pin {
+            Some(p) => {
+                let read = self.read_over(thread, text, p, &super::read::Forced::default(), Some(cfg.intake.wait));
+                // the auto pick's first doer could not read (no key, no model, down): the next ready one of the list reads instead
+                let read = match self.intake_next(p) {
+                    Some(next) if read.kind.is_none() && read.model_error.is_some() => self.read_over(thread, text, &next, &super::read::Forced::default(), Some(cfg.intake.wait)),
+                    _ => read,
+                };
+                // what the fast read did not settle, a strong model reads with the whole context
+                match read.unsettled().filter(|_| cfg.intake.strong) {
+                    Some(why) => self.think(thread, text, read, why),
+                    None => read,
+                }
+            }
+            None => self.read_line(thread, text),
+        };
         if let Some(a) = read.asked.as_ref().and_then(|a| a.value.clone()) {
             self.0.asked.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string(), a);
         }
         Some(read)
+    }
+
+    /// The doer and model of the intake read: the ones `intake.read_doer` and `intake.read_model` name, else the first of [`INTAKE_AUTO`] that is ready.
+    /// `None`: no doer can read, or the read's doer is claude and the thread already has its doer (claude is too slow to hold every line).
+    fn intake_pin(&self, thread: &str) -> Option<super::Pin> {
+        let (cfg, ready) = (self.0.cfg(), self.0.who.ready_known("scout", &[]));
+        let named = |w: &str| Some(w.to_string()).filter(|w| !w.is_empty());
+        let pin = match named(&cfg.intake.doer) {
+            Some(d) => super::Pin { doer: Some(d), model: named(&cfg.intake.model) },
+            None => INTAKE_AUTO.iter().find(|(d, _)| ready.iter().any(|r| r.id == *d)).map(|(d, m)| super::Pin { doer: Some(d.to_string()), model: named(&cfg.intake.model).or_else(|| named(m)) })?,
+        };
+        let _ = thread;
+        Some(pin)
+    }
+
+    /// The doer after `pin`'s in [`INTAKE_AUTO`] that is ready, when the intake's doer is the auto pick (none named by `intake.read_doer`).
+    fn intake_next(&self, pin: &super::Pin) -> Option<super::Pin> {
+        let cfg = self.0.cfg();
+        if !cfg.intake.doer.is_empty() {
+            return None;
+        }
+        let ready = self.0.who.ready_known("scout", &[]);
+        let at = INTAKE_AUTO.iter().position(|(d, _)| pin.doer.as_deref() == Some(*d))?;
+        INTAKE_AUTO[at + 1..].iter().find(|(d, _)| ready.iter().any(|r| r.id == *d)).map(|(d, m)| super::Pin { doer: Some(d.to_string()), model: Some(m.to_string()) })
+    }
+
+    /// A line the intake read as `plan`: under `orchestrate`, Main's split of it; under `single`, the planner's plan, whose parts start as chats at once
+    /// (`split.rs`); under the lanes that plan from a line, the lane's own planning takes it.
+    pub(super) fn read_plan(&self, thread: &str, text: &str, read: &super::read::Read) -> super::split::After {
+        let looked = Looked { decision: Decision::Split, chats: read.parts.clone(), features: read.features.clone(), why: read.why.clone() };
+        if self.main_works() && thread == self.0.cfg().thread {
+            return self.split(thread, text, &looked, &self.catalogue());
+        }
+        if self.lanes_now() == crate::branch::Switch::Single {
+            // the strong read's plan is the planner's: no second planner is asked
+            let made = read.plan.clone().map(|answer| (answer, json!({ "doer": read.model["doer"], "model": read.model["model"], "effort": read.model["effort"], "ms": read.ms, "usd": read.model["usd"], "task": read.model["task"], "by": "read" })));
+            return self.intake_plan(thread, text, &looked, made);
+        }
+        self.note(thread, &format!("read as plan: under lanes `{}` the lane's own planning takes it", self.lanes_now().word()), "dim");
+        super::split::After::Send(None)
     }
 
     /// What the read comes to, before Main works the line: the row and the Log say what the line was taken as and by whom, or why it was not read. Returns when
@@ -316,12 +446,38 @@ impl Front {
         let mut unsure: Option<(Looked, String)> = None;
         let note;
         let mut level = "dim";
+        let mut next: Option<Decision> = None;
         if read.kind.is_none() {
             // nothing settled the kind: Main works the line as typed, and the row says which rung was missing
             let why = read.model_error.clone().unwrap_or_else(|| "no Decider was sure and the model did not say".into());
             event["error"] = json!(why);
-            note = format!("the line was not read: {why} · the line goes to Main as typed");
-            level = "warn";
+            if read.intake {
+                note = format!("the line was not read: {why} · it goes on as typed");
+            } else {
+                note = format!("the line was not read: {why} · the line goes to Main as typed");
+                level = "warn";
+            }
+        } else if read.intake {
+            // the intake: what the model said is what the line is taken as; an action is checked by code before it runs
+            let d = read.decision();
+            let (head, who) = self.read_words(&read, d);
+            let act = read.action.as_ref().map(|(c, a)| format!(" `:{}`", format!("{} {a}", c.trim_start_matches([':', '/'])).trim_end())).unwrap_or_default();
+            (event["decision"], event["taken"], event["why"], event["intake"]) = (json!(d.word()), json!(d.word()), json!(read.why), json!(true));
+            if let Some((c, a)) = &read.action {
+                event["action"] = json!({ "command": c, "args": a });
+            }
+            let cost = event["usd"].as_f64().map(|u| format!(" · ${u:.4}")).unwrap_or_default();
+            // who decided: the fast read, or the strong one after it
+            let decider = if read.strong { format!("strong after fast ({})", read.escalated.as_deref().unwrap_or_default()) } else { "fast".to_string() };
+            (event["decided"], event["sure"], event["refers_back"]) = (json!(if read.strong { "strong" } else { "fast" }), json!(read.sure), json!(read.refers_back));
+            if let Some(t) = &read.task {
+                event["task_written"] = json!({ "goal": t.goal, "done_when": t.done_when, "files": t.files, "notes": t.notes });
+            }
+            note = format!("read as {head}{act} · {decider} · {who}{cost} · {:.1}s{}", read.ms as f64 / 1000.0, if read.why.is_empty() { String::new() } else { format!(" · {}", read.why) });
+            if matches!(d, Decision::Answer | Decision::One | Decision::Split) {
+                self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string(), (d, who));
+            }
+            next = Some(d);
         } else {
             let (looked, said, decision, why) = self.judged(read.looked(), text);
             let features: Vec<String> = looked.features.iter().filter(|f| self.catalogue().packs.contains(f)).cloned().collect();
@@ -354,6 +510,14 @@ impl Front {
         self.write(thread, "orchestrate.looked", Actor::Core, event);
         // the group view draws a read that came to something as a head of its own, from the event above: this note says it to every other reader
         self.write(thread, "chat.note", Actor::Core, json!({ "text": note, "tone": level, "read": if read_ok { "read" } else { "" } }));
+        match next {
+            Some(Decision::Action) => return self.read_action(thread, text, &read),
+            Some(Decision::Unsure) => return self.unsure(thread, text, &read),
+            Some(Decision::Split) => return self.read_plan(thread, text, &read),
+            // a direct line the strong read wrote a task for: the doer is given the line and the task
+            Some(Decision::One) if let Some(t) = &read.task => return After::Send(Some(t.told(text))),
+            _ => {}
+        }
         if let Some((looked, why)) = unsure {
             return self.way(thread, text, looked, &why);
         }
@@ -365,7 +529,8 @@ impl Front {
 
     /// The model step of the read and of the look: a task of the role `look` on the cheap tier (or the pin `over`) in a mode that only reads, waited for, with `goal`
     /// as its whole request. Its answer text comes back; what it cost and served goes into `event`.
-    pub(super) fn look_task(&self, thread: &str, goal: String, over: &super::Pin, event: &mut Json) -> Result<String, String> {
+    /// `strong`: the strong read's effort, and its larger spend (it is the planner too).
+    pub(super) fn look_task(&self, thread: &str, (goal, line): (String, &str), over: &super::Pin, wait: Option<Duration>, strong: Option<&str>, event: &mut Json) -> Result<String, String> {
         let cfg = self.0.cfg();
         let (o, cheap) = (&cfg.orchestrate, &cfg.cheap);
         let pick = |first: &Option<String>, own: &str, tier: &Option<String>| first.clone().or_else(|| Some(own.to_string()).filter(|w| !w.is_empty())).or_else(|| tier.clone());
@@ -391,11 +556,18 @@ impl Front {
         }
         let mut spec = self.spec(thread, &goal, &b.doer).map_err(|e| e.to_string())?;
         spec.role = Some("look".into());
+        spec.input = json!({ "title": line });
         spec.tune.mode = Mode::Read;
         (spec.tune.model, spec.tune.endpoint, spec.account) = (b.model.clone(), b.endpoint.clone(), b.account.clone());
         self.login_for(thread, &mut spec);
-        spec.limits.usd_soft = Some(LOOK_USD);
-        let [first, answer] = cfg.look_wait;
+        spec.limits.usd_soft = Some(if strong.is_some() { STRONG_USD } else { LOOK_USD });
+        if let Some(effort) = strong {
+            spec.tune.effort = Some(effort.to_string()).filter(|e| !e.is_empty());
+            spec.input["strong"] = json!(true);
+        }
+        // the intake's one deadline bounds the first reply and the answer together
+        let [first, answer] = wait.map_or(cfg.look_wait, |w| [w, w]);
+        let began = std::time::Instant::now();
         spec.limits.wall_ms = Some((first + answer).as_millis() as u64);
         // the first reply is waited for apart from the answer: a look that ran out before any word came lost the split of the whole line
         let replies = self.0.log.subscribe("run.*", 64);
@@ -412,6 +584,7 @@ impl Front {
             }
         };
         drop(replies);
+        let answer = if wait.is_some() { answer.saturating_sub(began.elapsed()) } else { answer };
         let Some(row) = book.wait(&task, over, if replied { answer } else { Duration::ZERO }) else {
             let _ = self.0.tasks.ctl(&task, crate::task::Ctl::Abort, Actor::Core);
             return Err(if replied { "it did not answer in time".into() } else { format!("no reply came in {}", crate::fmt::duration(first.as_millis() as u64)) });
@@ -444,7 +617,7 @@ impl Front {
     pub fn look_once(&self, thread: &str, text: &str, doer: Option<&str>, model: Option<&str>, forced: &super::read::Forced) -> Result<Json, Json> {
         let catalogue = self.catalogue();
         let over = super::Pin { doer: doer.map(String::from), model: model.map(String::from) };
-        let read = self.read_over(thread, text, &over, forced);
+        let read = self.read_over(thread, text, &over, forced, None);
         let mut event = json!({ "tokens": catalogue.tokens, "read": read.json(), "ms": read.ms });
         if let (Some(m), Some(o)) = (read.model.as_object(), event.as_object_mut()) {
             o.extend(m.iter().map(|(k, v)| (k.clone(), v.clone())));

@@ -19,3 +19,4 @@ how = { ty = "enum:check|model|review", required = true, doc = "`check`: the pro
 check = { ty = "str", default = "", doc = "For `check`: the name of the check row to run (`lint-cargo`); empty: the one that applies to the folder." }
 usd = { ty = "num", doc = "Dollars a chore of this class may take; left out: the doer's own." }
 wall = { ty = "dur", doc = "Time a chore of this class may take, such as `2m`; left out: the doer's own." }
+summary = { ty = "bool", default = false, doc = "What it answers is a summary a later model reads (a digest): the summary model writes it (`summary.doer`, `summary.model`), not the cheap chore model." }

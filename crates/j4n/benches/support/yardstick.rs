@@ -323,6 +323,9 @@ pub fn home(dir: &Path, decider: Option<&str>) {
     let settings = dir.join("settings");
     std::fs::create_dir_all(&settings).expect("the settings folder");
     std::fs::write(settings.join("setup-card.toml"), "api = 1\n[[setting]]\nid = \"setup.card\"\nvalue = false\n").expect("a setting");
+    // the bench times J4n's own work on a line: the intake read is a model's turn of its own (seconds, shown as a row), and the recorded
+    // Claude Code would play its turns to the read instead of the line
+    std::fs::write(settings.join("intake-read.toml"), "api = 1\n[[setting]]\nid = \"intake.read\"\nvalue = false\n").expect("a setting");
     if let Some(url) = decider {
         std::fs::write(dir.join("packs-on.toml"), "api = 1\n[[enable]]\nid = \"jev\"\n").expect("the pack row");
         std::fs::create_dir_all(dir.join("connectors")).expect("the connectors folder");

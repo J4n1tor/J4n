@@ -135,6 +135,8 @@ impl Front {
             let credits = || self.0.cfg().credits.as_ref().and_then(|c| c.left(now).ok()).and_then(|l| l.remaining);
             let facts = Facts { main: (&b.doer, b.account.as_deref().unwrap_or("")), ready: &ready, pro: &pro, window: &window, spent: self.spent_today("chore"), main_model: b.model.as_deref().unwrap_or(""), credits: &credits };
             match route(&self.0.cfg().offload, &facts, chore.usd.unwrap_or(USD)) {
+                // a summary goes where the summary model is, whatever the cheap route says
+                _ if chore.summary => self.summary_place(thread, b, &ready),
                 Route::Stay { why } => {
                     self.stay(thread, chore, &why);
                     return None;
@@ -163,6 +165,9 @@ impl Front {
                 }
             }
         }
+        if chore.summary && doer == self.0.cfg().summary.doer {
+            spec.tune.effort = Some(self.0.cfg().summary.effort.clone()).filter(|e| !e.is_empty());
+        }
         self.login_for(thread, &mut spec);
         spec.limits.usd_soft = [spec.limits.usd_soft, (doer != "check").then_some(chore.usd.unwrap_or(USD))].into_iter().flatten().reduce(f64::min);
         spec.limits.wall_ms = [spec.limits.wall_ms, chore.wall.as_deref().and_then(crate::expr::Expr::dur)].into_iter().flatten().reduce(u64::min);
@@ -179,6 +184,26 @@ impl Front {
             }
             Err(p) => Some(self.refuse(thread, p.msg)),
         }
+    }
+
+    /// Where a summary is written: `summary.doer` on `summary.model` (raised to the floor) where that doer is ready, else the main lane's own doer
+    /// and model, with a row.
+    fn summary_place(&self, thread: &str, b: &Binding, ready: &[String]) -> (String, String, Option<String>, String) {
+        let s = self.0.cfg().summary.clone();
+        let own = (b.doer.clone(), b.model.clone().unwrap_or_default(), b.account.clone(), "the summary model is not set: the main lane's own model".to_string());
+        if s.model.is_empty() || !ready.contains(&s.doer) {
+            if !s.model.is_empty() {
+                self.note(thread, &format!("{} is not ready: the summary is written by the main lane's {}", s.doer, crate::task::who(&b.doer, b.model.as_deref().unwrap_or_default(), "")), "dim");
+            }
+            return own;
+        }
+        let (model, note) = crate::compact::floor(&s.doer, &s.model, &self.0.cfg().prices);
+        if let Some(n) = note {
+            self.note(thread, &n, "dim");
+        }
+        let model = model.or_else(|| self.tier_model(&s.doer, super::tiers::Tier::Strong).map(|p| p.model)).unwrap_or_default();
+        let account = (s.doer == b.doer).then(|| b.account.clone()).flatten();
+        (s.doer.clone(), model.clone(), account, format!("a summary: the summary model {model}"))
     }
 
     /// What the chores that ended came to, told to the main lane once: its next Brief carries it as the section `branches`. A check that passed

@@ -46,8 +46,9 @@ pub enum Topic {
     Log,
     /// Any binding the terminal screen can watch, by its name.
     Bind,
-    /// A terminal J4n holds (the pack `drive`, while it is on): the newest session's screen as one value, rows with their colour runs,
-    /// the cursor, and the last move with who chose it.
+    /// The terminals J4n holds: the operator's own (`term.open`) and a task's (the pack `drive`, while it is on). One session's screen
+    /// as one value: rows with their colour runs (an index of the 256 or `#rrggbb`), the cursor, the scroll, the last move with who
+    /// chose it, and `sessions`, every session there is. `watch`'s `session` (`you/1`) picks it; none: the operator's newest, else a task's.
     Term,
     #[serde(other)] Other,
 }
@@ -67,6 +68,8 @@ pub enum Client {
         #[serde(default, skip_serializing_if = "String::is_empty")] view: String,
         #[serde(default, skip_serializing_if = "String::is_empty")] kinds: String,
         #[serde(default, skip_serializing_if = "String::is_empty")] bind: String,
+        /// The `term` topic's session, `task/name`.
+        #[serde(default, skip_serializing_if = "String::is_empty")] session: String,
     },
     Unwatch { #[serde(default)] topic: Topic },
     /// Which rows of a watched topic the client shows; `older` asks for the turns before the chat's window.
@@ -130,9 +133,46 @@ pub enum Client {
         #[serde(default)] cols: u16,
         #[serde(default)] rows: u16,
     },
+    /// A terminal of the operator's own: `argv` (none: the operator's login shell) in `cwd` (none: the project's folder), in the
+    /// operator's environment, with no walls. The ack says the new session ([`Said::Term`]).
+    #[serde(rename = "term.open")]
+    TermOpen {
+        #[serde(default)] id: Json,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] argv: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")] cwd: String,
+    },
+    /// End a session's program and let it go.
+    #[serde(rename = "term.close")]
+    TermClose {
+        #[serde(default)] id: Json,
+        #[serde(default)] task: String,
+        #[serde(default)] session: String,
+    },
+    /// Scroll an operator's session back `lines` (forward when negative); 0 brings it to the program's screen.
+    #[serde(rename = "term.scroll")]
+    TermScroll {
+        #[serde(default)] id: Json,
+        #[serde(default)] task: String,
+        #[serde(default)] session: String,
+        #[serde(default)] lines: i32,
+    },
+    /// Where the app shows its panels now, sent when it connects and when they move: J4n tells its doers and its read of a line, while
+    /// the connection that said it is open.
+    Layout {
+        #[serde(default)] chat: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] panels: Vec<PanelAt>,
+    },
     /// Close this connection only.
     Bye,
     #[serde(other)] Other,
+}
+
+/// A panel of the app's layout: its id (`terminal`), its place (`bottom`, `right`, `window`, `hidden`) and whether it is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelAt {
+    #[serde(default)] pub id: String,
+    #[serde(default)] pub place: String,
+    #[serde(default)] pub open: bool,
 }
 
 /// What a line a client sent could not be, with the id it carried.
@@ -266,6 +306,8 @@ pub enum Said {
     /// A question was put first (which chat takes the line, or what becomes of it while the work cools).
     Asking { #[serde(default)] ask: String },
     Open { #[serde(default)] node: String },
+    /// A terminal was opened: its task and name, as `term.input` takes them.
+    Term { #[serde(default)] task: String, #[serde(default)] session: String },
     Enter { #[serde(default)] chat: String },
     /// A judge looks at the line first.
     Held,

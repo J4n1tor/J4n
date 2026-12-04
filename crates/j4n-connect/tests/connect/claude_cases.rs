@@ -479,6 +479,17 @@ fn the_profile_of_a_task_is_picked_by_the_setting_and_under_auto_by_its_role() {
     }
 }
 
+/// A read of one line (role `look`) starts lean under every setting, with no tool and the short system prompt in place of the CLI's own.
+#[test]
+fn a_read_of_one_line_starts_lean_with_no_tool_and_a_short_system_prompt() {
+    for pick in [Pick::Full, Pick::Auto, Pick::Lean] {
+        let args = started_as(pick, Some("look"));
+        assert!(args.contains("--safe-mode --tools  --system-prompt You sort one line"), "{pick:?}: {args}");
+        assert!(!args.contains("--tools Read"), "{args}");
+    }
+    assert!(!started_as(Pick::Full, Some("work")).contains("--system-prompt"));
+}
+
 /// What a child is started with when nothing is said: the setting is `full` (its default), the row's `lean` is not empty and the task's role is a lean one.
 /// Byte for byte, so a change of the default's argv shows here and not only as a missing flag.
 #[test]

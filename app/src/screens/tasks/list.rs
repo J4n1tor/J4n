@@ -228,6 +228,14 @@ impl TasksView {
             }));
         row = row.when(selected, |r| r.bg(t.selection));
         let done = group == TaskGroup::Done;
+        // J4n's own helper (a read of a line, a card, a check): one dim line, what it was, on what, how long, what it cost
+        if !task.helper.is_empty() {
+            return row
+                .text_color(t.text_muted)
+                .child(div().w(px(DOT_W)).flex_none().child(status_dot(theme, SharedString::from(format!("dot-{}", task.id)), Dot::of(task.state), 6.0)))
+                .child(div().flex_none().whitespace_nowrap().child(SharedString::from(task.helper_words(ms))))
+                .child(div().flex_1().min_w(px(0.0)).truncate().text_color(t.text_faint).child(SharedString::from(task.line().to_string())));
+        }
         let mut tail = div().w(px(MARK_W)).flex().flex_none().overflow_hidden();
         if let Some(m) = &task.mark {
             tail = tail.child(mark(theme, m));
@@ -236,7 +244,7 @@ impl TasksView {
             tail = tail.text_color(t.text_muted).child(SharedString::from(format!("{} left", task.plan_left)));
         }
         row.child(div().w(px(DOT_W)).flex_none().child(status_dot(theme, SharedString::from(format!("dot-{}", task.id)), Dot::of(task.state), 8.0)))
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if done { t.text_muted } else { t.text }).child(SharedString::from(task.goal.clone())))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if done { t.text_muted } else { t.text }).child(SharedString::from(task.line().to_string())))
             .child(div().w(px(LABEL_W)).flex().flex_none().overflow_hidden().child(model_label(t, &task.by)))
             .when(cols.place, |r| r.child(div().w(px(PLACE_W)).flex().flex_none().overflow_hidden().child(place(t, &task.place))))
             .when(cols.mark, |r| r.child(tail))
@@ -286,6 +294,7 @@ impl Render for TasksView {
         let cols = Cols { place: tasks.list.iter().any(|t| !t.place.label.is_empty()), mark: tasks.list.iter().any(|t| t.mark.is_some() || t.plan_left > 0) };
         let spent_day: u64 = tasks.list.iter().filter(|t| now.saturating_sub(t.started_ms) < DAY_MS).map(|t| t.spent_micros).sum();
         let selected = tasks.view.selected.clone();
+        let helpers = tasks.helpers();
         // The key hints show only what a key would do now.
         let picked = selected.as_ref().and_then(|id| tasks.list.iter().find(|t| t.id == *id));
         let can_stop = picked.is_some_and(|t| TaskGroup::of(t.state) != TaskGroup::Done);
@@ -302,6 +311,21 @@ impl Render for TasksView {
             // The day's spend is left out while the screen is shared (`app.private`).
             .when(theme.private.shows_spend(), |d| d.child(SharedString::from(format!("{} in 24h", usd(spent_day)))))
             .child(div().flex_1())
+            // J4n's own helpers are counted, and listed on a click
+            .when(helpers > 0, |d| {
+                d.child(
+                    div()
+                        .id("tasks-helpers")
+                        .press(&t)
+                        .child(SharedString::from(format!("{} {helpers} internal", if tasks.view.helpers { "▾" } else { "▸" })))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.store.update(cx, |s, cx| {
+                                s.tasks.view.helpers = !s.tasks.view.helpers;
+                                cx.notify();
+                            })
+                        })),
+                )
+            })
             .when(can_stop, |d| d.child(with_key(&t, "stop", "x")))
             .when(picked.is_some(), |d| d.child(with_key(&t, "open", "↵")));
 
@@ -311,7 +335,7 @@ impl Render for TasksView {
         for (n, p) in tasks.plan.iter().enumerate() {
             body = body.child(self.plan_row(&theme, p, n, cx));
         }
-        if tasks.list.is_empty() {
+        if groups(&tasks).iter().all(|(_, ts)| ts.is_empty()) {
             body = body.child(div().p(px(sp::S12)).text_color(t.text_muted).child("No tasks yet: a line in a chat starts one."));
         }
         for (g, ts) in groups(&tasks) {

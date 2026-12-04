@@ -401,7 +401,7 @@ impl Look {
             now,
             sent: s.asks.sent.contains(&c.ask),
             by,
-            goal: task.map(|t| t.goal.clone()).unwrap_or_default(),
+            goal: task.map(|t| t.line().to_string()).unwrap_or_default(),
             keys,
         }
     }

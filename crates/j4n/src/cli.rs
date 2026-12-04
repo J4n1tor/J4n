@@ -45,6 +45,8 @@ pub enum Cmd {
     Word(Opts, Vec<String>),
     /// `j4n py -c CODE` / `-f FILE`: a cell for the kernel of the task whose socket is in this folder.
     Py { task: Option<String>, code: PyCode, timeout: Option<u64> },
+    /// `j4n term run LINE` / `read ID`: a tab of the app's Terminal panel, from the shell of the task whose socket is in this folder.
+    Term { task: Option<String>, req: TermReq },
     /// `j4n serve [options]`: no screen; the project's data socket served for a client of another process, until a signal ends it.
     Serve(Opts),
     /// `j4n relay -- PROGRAM ARGS…`: run a program and print what it printed with every secret in it replaced. No world is opened.
@@ -101,6 +103,21 @@ pub enum PyCode {
     Text(String),
     File(String),
 }
+
+/// What `j4n term` asks: a tab for a command line, or the screen of a tab the task opened.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TermReq {
+    Run(String),
+    Read(String),
+}
+
+pub const TERM_HELP: &str = "Usage: j4n term [--task ID] run 'COMMAND LINE'
+       j4n term [--task ID] read ID
+
+run opens a tab in the Terminal panel of J4n's desktop app, where the operator sees it and can use it, and runs the command line there
+through the operator's shell, in this folder; it prints the tab's id and its first lines. read prints the screen of a tab this task
+opened. Only while the app is attached, from the shell of a task J4n started. Exit status: 0 done, 1 refused, 2 the arguments make no sense.
+";
 
 pub const PY_HELP: &str = "Usage: j4n py [--task ID] [--timeout SECS] (-c CODE | -f FILE)
 
@@ -337,6 +354,20 @@ fn py(args: &[String]) -> Result<Cmd, String> {
     Ok(Cmd::Py { task, code: code.ok_or("`py` needs -c CODE or -f FILE")?, timeout })
 }
 
+fn term(args: &[String]) -> Result<Cmd, String> {
+    let (task, rest) = match args {
+        [t, id, rest @ ..] if t == "--task" => (Some(id.clone()), rest),
+        _ => (None, args),
+    };
+    let req = match rest {
+        [h, ..] if h == "--help" || h == "-h" => return Ok(Cmd::Help(TERM_HELP)),
+        [w, line @ ..] if w == "run" && !line.is_empty() && !line.join(" ").trim().is_empty() => TermReq::Run(line.join(" ")),
+        [w, id] if w == "read" => TermReq::Read(id.clone()),
+        _ => return Err("`term` takes `run 'COMMAND LINE'` or `read ID` (j4n term --help)".into()),
+    };
+    Ok(Cmd::Term { task, req })
+}
+
 fn lab(args: &[String]) -> Result<Cmd, String> {
     if args.first().map(String::as_str) == Some("lab-draft") {
         return Ok(Cmd::LabDraft(args[1..].join(" ")));
@@ -378,6 +409,9 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     if args.first().map(String::as_str) == Some("py") {
         return py(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("term") {
+        return term(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("relay") {
         let rest = &args[1..];

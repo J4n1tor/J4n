@@ -924,3 +924,31 @@ fn closing_stops_the_open_tasks_as_interrupted_and_begins_nothing_after() {
     rig.tasks.sync().unwrap();
     assert_eq!(told(&rig), 1, "no rule answers the stop of the way out:\n{}", rig.dump());
 }
+
+#[test]
+fn a_shrinking_is_written_by_the_summary_model_on_its_run_alone_and_a_cheaper_word_is_raised_to_sonnet() {
+    let claude = |turns| ("claude", Scripted::with_caps("claude", Caps { live: true, resume: true, compact: true, ..Caps::default() }, turns));
+    let run = |(name, doer): (&str, Arc<Scripted>), mine: &str| {
+        let rig = Rig::based(vec![doer.clone()], mine, |_| {});
+        let id = rig.spawn("go", name);
+        rig.finished(&id);
+        rig.finished("t2");
+        let said: Vec<String> = rig.of_kind("run.notice").iter().filter_map(|e| e.data["text"].as_str().map(String::from)).collect();
+        (doer.starts().iter().map(|s| (s.compacting, s.model.clone(), s.effort.clone())).collect::<Vec<_>>(), said, rig.of_kind("task.compacting")[0].data.clone())
+    };
+    let opus = (Some("opus".to_string()), Some("medium".to_string()));
+    // the base pack's summary model: claude's opus at medium, for the shrinking only
+    let (starts, _, data) = run(claude(vec![leaving(2, 0.9), vec![end("shrunk")], vec![end("turn 2")]]), "");
+    assert_eq!(starts, [(false, None, None), (true, opus.0.clone(), opus.1.clone()), (false, None, None)], "the next turn is on the task's own model again");
+    assert_eq!((data["model"].as_str(), data["effort"].as_str()), (Some("opus"), Some("medium")), "{data}");
+    // a word below the floor is raised, and a row says so
+    let (starts, said, _) = run(claude(vec![leaving(2, 0.9), vec![end("shrunk")], vec![end("turn 2")]]), &setting("summary.model", "\"haiku\""));
+    assert_eq!(starts[1].1.as_deref(), Some("sonnet"));
+    assert!(said.iter().any(|s| s == "summary.model `haiku` is below sonnet: raised to sonnet"), "{said:?}");
+    // a session of another doer is shrunk by its own model: no other doer's model can shrink it
+    let (starts, _, _) = run(("script", shrinking(vec![leaving(2, 0.9), vec![end("shrunk")], vec![end("turn 2")]])), "");
+    assert_eq!(starts[1], (true, None, None));
+    // empty: the session's own model
+    let (starts, _, _) = run(claude(vec![leaving(2, 0.9), vec![end("shrunk")], vec![end("turn 2")]]), &setting("summary.model", "\"\""));
+    assert_eq!(starts[1], (true, None, None));
+}

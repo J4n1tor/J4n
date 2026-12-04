@@ -6,6 +6,8 @@
 //! - a chat feed per chat on screen (the tab in front, and the split's second) watches that chat: a connection shows the chat
 //!   it is in, so a feed of another chat than the one J4n opened on `enter`s it first; a feed whose chat leaves the screen is
 //!   stopped and its connection closed;
+//! - the terminal feed watches the `term` topic for the session the operator picked, and on a new pick watches again on the same
+//!   connection (a watch ends the one before it), so one connection alone shows the terminal;
 //! - the sender takes the screens' actions from [`super::Outbox`] and writes each; a line for another chat than the one the
 //!   sender's connection is in `enter`s that chat first, as J4n takes a line only for the chat in hand. J4n's acks are read
 //!   on a thread of their own, so a slow ack never reads as a failure.
@@ -55,6 +57,11 @@ pub fn servers() -> Vec<(Place, PathBuf, PathBuf)> {
 /// The J4n every connection goes to: `--project`, else the first served found, kept once found. Each thread connects and
 /// reconnects on its own; without this, two J4ns serving would let a `say` reach another J4n than the one the window shows.
 static ATTACHED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The project the window is attached to: its folder once found (`--project` gives its name until then); none on a fixture.
+pub fn attached() -> Option<String> {
+    ATTACHED.lock().ok().and_then(|a| a.clone())
+}
 
 /// The socket and its key of the attached J4n (attaching to the first served when none is yet).
 fn find() -> Result<(PathBuf, String), String> {
@@ -109,9 +116,21 @@ pub fn start(store: Entity<Store>, project: Option<String>, cx: &mut App) {
         let tx = to_window.clone();
         std::thread::Builder::new().name("j4n-app send".into()).spawn(move || send(actions, tx)).ok();
     }
+    // The terminal feed: the pick is read by its thread at each (re)connect, and a new pick is watched at once on its connection.
+    let term = TermFeed::default();
+    {
+        let (tx, term) = (to_window.clone(), term.clone());
+        std::thread::Builder::new().name("j4n-app term".into()).spawn(move || term_feed(&term, &tx)).ok();
+    }
     // The chat feeds follow the chats on screen.
     let mut feeds = Feeds { writers, ..Feeds::default() };
-    cx.observe(&store, move |store, cx| feeds.follow(store.read(cx), &to_window)).detach();
+    cx.observe(&store, move |store, cx| {
+        let s = store.read(cx);
+        term.follow(s.term.pick.as_deref().unwrap_or_default());
+        term.layout(s.layout_said());
+        feeds.follow(s, &to_window);
+    })
+    .detach();
     cx.spawn(async move |cx| {
         while let Some(event) = incoming.next().await {
             let ok = store.update(cx, |s, cx| {
@@ -142,6 +161,7 @@ fn watch(topic: Topic, thread: &str, from: Option<u64>) -> Client {
         view: String::new(),
         kinds: String::new(),
         bind: String::new(),
+        session: String::new(),
     }
 }
 
@@ -168,7 +188,8 @@ fn read(tx: UnboundedSender<Incoming>) {
         if tx.unbounded_send(Incoming::Msg(Server::Hello(hello))).is_err() {
             return;
         }
-        let topics = [Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log, Topic::Term];
+        // the terminal has a connection of its own (the terminal feed)
+        let topics = [Topic::Chats, Topic::Asks, Topic::Tasks, Topic::Usage, Topic::Settings, Topic::Busy, Topic::Log];
         let mut sent = Ok(());
         for topic in topics {
             let name = serde_json::to_value(topic).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
@@ -222,6 +243,94 @@ fn pump(link: &mut Link, tx: &UnboundedSender<Incoming>, last_log: &mut Option<u
         }
     }
     Ok(Pumped::Ended)
+}
+
+/// The terminal feed's shared state: the session picked (`you/2`; empty: the operator's newest), and the writing half of its
+/// connection while it is connected.
+#[derive(Clone, Default)]
+struct TermFeed {
+    pick: Arc<Mutex<String>>,
+    writer: Arc<Mutex<Option<Writer>>>,
+    /// Where the panels are, as J4n was last told (`layout`): said on this connection, at each connect and when it changes, so J4n
+    /// knows the app is there while the connection lasts.
+    layout: Arc<Mutex<Option<Client>>>,
+    /// The J4n on the connection takes `layout` (an older one has no such action).
+    takes_layout: Arc<AtomicBool>,
+}
+
+impl TermFeed {
+    /// A new pick is watched at once on the feed's connection; the same pick sends nothing.
+    fn follow(&self, pick: &str) {
+        let Ok(mut now) = self.pick.lock() else { return };
+        if *now == pick {
+            return;
+        }
+        pick.clone_into(&mut now);
+        if let Ok(mut w) = self.writer.lock()
+            && let Some(writer) = w.as_mut()
+            && writer.send(&term_watch(pick)).is_err()
+        {
+            *w = None;
+        }
+    }
+}
+
+impl TermFeed {
+    /// A layout unlike the last is said at once on the feed's connection.
+    fn layout(&self, now: Client) {
+        let Ok(mut last) = self.layout.lock() else { return };
+        if last.as_ref() == Some(&now) {
+            return;
+        }
+        if self.takes_layout.load(Ordering::SeqCst)
+            && let Ok(mut w) = self.writer.lock()
+            && let Some(writer) = w.as_mut()
+            && writer.send(&now).is_err()
+        {
+            *w = None;
+        }
+        *last = Some(now);
+    }
+}
+
+fn term_watch(session: &str) -> Client {
+    let mut w = watch(Topic::Term, "", None);
+    if let Client::Watch { session: s, .. } = &mut w {
+        session.clone_into(s);
+    }
+    w
+}
+
+/// The terminal feed: connect, watch the picked session, pass its values on; reconnect after an end, until the window is gone.
+fn term_feed(feed: &TermFeed, tx: &UnboundedSender<Incoming>) {
+    loop {
+        if let Ok((mut conn, hello)) = connect_conn()
+            && hello.topics.iter().any(|t| t == "term")
+        {
+            let pick = feed.pick.lock().map(|p| p.clone()).unwrap_or_default();
+            // an older J4n has no `layout`: it is not said there
+            let takes = hello.actions.iter().any(|a| a == "layout");
+            feed.takes_layout.store(takes, Ordering::SeqCst);
+            let layout = feed.layout.lock().ok().and_then(|l| l.clone()).filter(|_| takes);
+            if conn.send(&term_watch(&pick)).is_ok() && layout.is_none_or(|l| conn.send(&l).is_ok()) {
+                if let (Ok(writer), Ok(mut slot)) = (conn.writer(), feed.writer.lock()) {
+                    *slot = Some(writer);
+                }
+                while let Ok(Some(msg)) = conn.take() {
+                    if matches!(msg, Server::Value { topic: Topic::Term, .. }) && tx.unbounded_send(Incoming::Msg(msg)).is_err() {
+                        return;
+                    }
+                }
+                if let Ok(mut slot) = feed.writer.lock() {
+                    *slot = None;
+                }
+            }
+        }
+        if tx.is_closed() {
+            return;
+        }
+        std::thread::sleep(RETRY);
+    }
 }
 
 /// The chat feeds: one per chat on screen, by pane.

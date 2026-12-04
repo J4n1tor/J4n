@@ -223,6 +223,37 @@ impl Store {
         crate::shell::layout::of(self, w, h)
     }
 
+    /// Where the chat and each panel are now, as J4n is told it (`layout`): a panel docked at the bottom or on the right, a drawer, out
+    /// in its own window, or hidden.
+    pub fn layout_said(&self) -> j4n_wire::Client {
+        let l = self.layout();
+        let panels = Panel::ALL
+            .iter()
+            .map(|&p| {
+                let st = self.ui.panels.get(p);
+                let place = if st.shown && st.out {
+                    "window"
+                } else if l.bottom.contains(&p) {
+                    "bottom"
+                } else if l.right.iter().any(|s| s.panel == p) {
+                    "right"
+                } else if l.drawer == Some(p) {
+                    "drawer"
+                } else {
+                    "hidden"
+                };
+                let id = serde_json::to_value(p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                j4n_wire::PanelAt { id, place: place.into(), open: place != "hidden" }
+            })
+            .collect();
+        let chat = match (l.right_w > 0.0, l.bottom_h > 0.0) {
+            (true, _) => "left",
+            (false, true) => "top",
+            (false, false) => "the whole window",
+        };
+        j4n_wire::Client::Layout { chat: if l.panes > 1 { format!("{chat}, split in two") } else { chat.into() }, panels }
+    }
+
     /// The window as drawn now is `w` × `h`: kept for the layout the model asks, and a drawer whose panel docks now is closed,
     /// so a window that narrows again does not turn that dock into a drawer.
     pub fn fit_window(&mut self, w: f32, h: f32) {
@@ -519,5 +550,21 @@ mod tests {
         assert_eq!(s.ui.drawer, Some(Panel::Tasks));
         s.popped_out(Panel::Tasks);
         assert_eq!(s.ui.drawer, None);
+    }
+
+    /// J4n is told where each panel is: the Terminal docked at the bottom, Tasks on the right, the others hidden, the chat on the left.
+    #[test]
+    fn the_layout_said_names_each_panel_s_place() {
+        let mut s = Store::default();
+        s.run.win = (1280.0, 800.0);
+        s.show_panel(Panel::Terminal);
+        s.show_panel(Panel::Tasks);
+        let j4n_wire::Client::Layout { chat, panels } = s.layout_said() else { panic!("a layout") };
+        let places: Vec<(String, String, bool)> = panels.into_iter().map(|p| (p.id, p.place, p.open)).collect();
+        assert_eq!(chat, "left");
+        assert_eq!(
+            places,
+            [("waiting", "hidden", false), ("tasks", "right", true), ("browser", "hidden", false), ("terminal", "bottom", true)].map(|(a, b, c)| (a.to_string(), b.to_string(), c))
+        );
     }
 }

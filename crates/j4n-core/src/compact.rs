@@ -105,3 +105,42 @@ fn clip_block(s: String, max: usize) -> String {
     out.push('…');
     out
 }
+
+/// The model that writes a summary a later model reads (`summary.*`): a compaction and the offload digest. One strong model writes them, since a
+/// summary keeps only what its writer saw was worth keeping. With no settings there is none, and the session's own model writes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub doer: String,
+    pub model: String,
+    pub effort: String,
+}
+
+/// No summary is written by a model priced below this one.
+pub const FLOOR: &str = "sonnet";
+
+impl Summary {
+    pub fn of(word: impl Fn(&str, &str) -> String) -> Summary {
+        Summary { doer: word("summary.doer", "claude").trim().to_string(), model: word("summary.model", "").trim().to_string(), effort: word("summary.effort", "").trim().to_string() }
+    }
+
+    /// The model and effort a summary on `doer` is written with (`None`: the session's own), and the row that says why the setting was not
+    /// taken as it is. Another doer's model cannot shrink a session, so a session of a doer that is not `summary.doer` keeps its own model.
+    pub fn on(&self, doer: &str, prices: &[(String, f64)]) -> (Option<String>, Option<String>, Option<String>) {
+        if self.model.is_empty() || (!self.doer.is_empty() && self.doer != doer) {
+            return (None, None, None);
+        }
+        let (model, note) = floor(doer, &self.model, prices);
+        (model, Some(self.effort.clone()).filter(|e| !e.is_empty()), note)
+    }
+}
+
+/// A summary model priced below [`FLOOR`] (`tiers.prices`) is raised to it on claude; on another doer it is not taken (`None`), and the
+/// caller keeps the session's own or the doer's strongest. The row says so.
+pub fn floor(doer: &str, model: &str, prices: &[(String, f64)]) -> (Option<String>, Option<String>) {
+    use crate::front::tiers::price_of;
+    match (price_of(prices, model), price_of(prices, FLOOR)) {
+        (Some(p), Some(f)) if p < f && doer == "claude" => (Some(FLOOR.into()), Some(format!("summary.model `{model}` is below {FLOOR}: raised to {FLOOR}"))),
+        (Some(p), Some(f)) if p < f => (None, Some(format!("summary.model `{model}` is below {FLOOR}: not taken"))),
+        _ => (Some(model.to_string()), None),
+    }
+}

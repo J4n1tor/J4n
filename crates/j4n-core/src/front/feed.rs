@@ -60,6 +60,16 @@ pub struct Feed {
     tail: Option<Tail>,
     /// The most lines of the `log` one read makes.
     read: usize,
+    /// This connection's number, for the layout the app says on it ([`super::desk::Desk`]).
+    conn: u64,
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        if let Some(d) = &self.front.cfg().desk {
+            d.gone(self.conn);
+        }
+    }
 }
 
 fn rows_line(topic: Topic, seq: u64) -> Server {
@@ -111,7 +121,7 @@ impl Feed {
     /// `serve` is made a client of data.
     pub fn of(serve: Serve) -> Feed {
         let front = serve.front().clone();
-        Feed { serve: serve.data(), front, held: Vec::new(), tail: None, read: READ }
+        Feed { serve: serve.data(), front, held: Vec::new(), tail: None, read: READ, conn: super::desk::conn() }
     }
 
     fn seq(&self) -> u64 {
@@ -153,11 +163,19 @@ impl Feed {
             }
             Client::Hello { .. } => return (vec![self.hello()], false),
             Client::Bye => return (Vec::new(), true),
+            Client::Layout { chat, panels } => {
+                if let Some(d) = &self.front.cfg().desk {
+                    d.said(self.conn, chat, panels);
+                }
+                return (Vec::new(), false);
+            }
             Client::Other => return (vec![error(Json::Null, Code::UnknownAction, "this J4n has no such action")], false),
-            // served by the data socket beside the feed while the pack `drive` is on
-            Client::TermInput { id, .. } | Client::TermResize { id, .. } => return (vec![error(id, Code::UnknownAction, "this J4n holds no terminal: the pack drive is off")], false),
+            // served by the data socket beside the feed
+            Client::TermInput { id, .. } | Client::TermResize { id, .. } | Client::TermOpen { id, .. } | Client::TermClose { id, .. } | Client::TermScroll { id, .. } => {
+                return (vec![error(id, Code::UnknownAction, "the terminals are served on the data socket")], false);
+            }
             Client::Watch { id, topic: Topic::Busy, thread, .. } => return (self.watch_busy(id, thread), false),
-            Client::Watch { id, topic, from, thread: _, view, kinds, bind } => return (self.watch(id, topic, from, (view, kinds, bind), now), false),
+            Client::Watch { id, topic, from, thread: _, view, kinds, bind, session: _ } => return (self.watch(id, topic, from, (view, kinds, bind), now), false),
             Client::Unwatch { topic } => {
                 self.unwatch(topic);
                 return (Vec::new(), false);
@@ -244,7 +262,7 @@ impl Feed {
             thread: self.serve.home().to_string(),
             head: self.seq(),
             topics: words(&["chat", "chats", "asks", "tasks", "usage", "settings", "busy", "log", "bind"]),
-            actions: words(&["say", "answer", "control", "set", "run", "enter", "leave", "window", "watch", "unwatch", "bye"]),
+            actions: words(&["say", "answer", "control", "set", "run", "enter", "leave", "window", "watch", "unwatch", "layout", "bye"]),
         })
     }
 

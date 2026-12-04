@@ -17,9 +17,10 @@
 {"t":"ack","id":18,"said":{"is":"kept","id":"i1"}}
 {"t":"ack","id":19,"said":{"is":"asking","ask":"route:3"}}
 {"t":"ack","id":20,"said":{"is":"open","node":"settings"}}
-{"t":"ack","id":21,"said":{"is":"enter","chat":"c3"}}
-{"t":"ack","id":22,"said":{"is":"held"}}
-{"t":"ack","id":23,"said":{"is":"nothing"}}
+{"t":"ack","id":21,"said":{"is":"term","task":"you","session":"1"}}
+{"t":"ack","id":22,"said":{"is":"enter","chat":"c3"}}
+{"t":"ack","id":23,"said":{"is":"held"}}
+{"t":"ack","id":24,"said":{"is":"nothing"}}
 {"t":"ack","id":"w1","said":{"is":"nothing"}}
 {"t":"error","id":null,"code":"bad_json","why":"words the operator can read"}
 {"t":"error","id":9,"code":"too_long","why":"words the operator can read"}

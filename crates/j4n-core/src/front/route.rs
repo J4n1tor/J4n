@@ -82,7 +82,7 @@ impl Front {
     /// run of parts the operator started with `:parts go`, which steps its own items.
     pub fn plan_drive(&self, thread: &str) {
         let switch = self.lanes_now();
-        let Some(keeper) = self.0.keeper.as_ref().filter(|_| switch != Switch::Single || self.part_run(thread)) else { return };
+        let Some(keeper) = self.0.keeper.as_ref().filter(|_| switch != Switch::Single || self.part_run(thread) || self.planned(thread)) else { return };
         let _one = self.0.plan_lock.lock().unwrap_or_else(|e| e.into_inner());
         let Some(plan) = keeper.plan(thread).filter(|p| p.open() && p.asked.is_none() && p.pending.is_none()) else { return };
         let Some(b) = self.binding(thread) else { return };

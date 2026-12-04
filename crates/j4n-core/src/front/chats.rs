@@ -135,7 +135,18 @@ impl Front {
     /// `:lanes single` and `:undo` end it at once and nothing of it is kept.
     pub fn chats_on(&self) -> bool {
         let c = self.0.cfg();
-        c.chats.on || (c.chats.screen && self.lanes_now() == crate::branch::Switch::Orchestrate)
+        c.chats.on || (c.chats.screen && self.lanes_now() == crate::branch::Switch::Orchestrate) || (self.lanes_now() != crate::branch::Switch::Orchestrate && self.plan_chats())
+    }
+
+    /// A plan started chats (a chat of the top level opened for a brief): from then on the chats are shown and step under any lanes. Read from the chats
+    /// the Log keeps, so it holds after a restart.
+    fn plan_chats(&self) -> bool {
+        self.0.binds.chats().iter().any(|c| c.parent.is_none() && !c.item.is_empty())
+    }
+
+    /// `thread` is where a plan of the intake started its chats, outside `orchestrate`: their ends gather here (the digests, the join).
+    pub(super) fn planned(&self, thread: &str) -> bool {
+        !self.main_works() && self.0.keeper.as_ref().and_then(|k| k.plan(thread)).is_some_and(|p| p.items.iter().any(|i| self.is_chat_item(i)))
     }
 
     /// Main is a chat with a session of its own: the word is `orchestrate` and the chats act.

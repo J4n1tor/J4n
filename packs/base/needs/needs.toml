@@ -75,3 +75,36 @@ when = "orchestrate"
 optional = true
 covers = ["orchestrate.read_model"]
 without = "the quick model reads what the line is; whether it goes on, its chat and its doer stay as typed"
+
+# The intake read names its doer and model only when the operator pins them: empty, the first ready of pi (its quick model) and claude (haiku) reads.
+[[need]]
+id = "intake"
+doc = "The intake read runs on pi's quick model when pi is ready, else on claude's haiku, so claude signed in is enough; without a doer that can read, lines go on as typed, so this never asks."
+kind = "login"
+doer = "claude"
+feature = "intake.read"
+optional = true
+covers = ["intake.read_doer", "intake.read_model"]
+without = "lines go on as typed, unread"
+
+# The strong read names its doer and model only when the operator pins them: empty, claude's opus where claude is ready, else the chat's own doer.
+[[need]]
+id = "intake-strong"
+doc = "The strong read runs on claude's opus when claude is ready, else on the chat's own doer at its strongest model; without either, the fast read's answer stands, so this never asks."
+kind = "login"
+doer = "claude"
+feature = "intake.strong"
+optional = true
+covers = ["intake.strong_doer", "intake.strong_model"]
+without = "the fast read's answer stands"
+
+# The summary model: a doer that is not ready leaves summaries to the session's own model, with a row.
+[[need]]
+id = "summary"
+doc = "Summaries a later model reads (compactions, the offload digest) are written by claude's opus; when claude is not ready the session's own doer and model write them, so this never asks."
+kind = "login"
+doer = "claude"
+feature = "summary.doer"
+optional = true
+covers = ["summary.doer", "summary.model"]
+without = "the session's own model writes summaries"

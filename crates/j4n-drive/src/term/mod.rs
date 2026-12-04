@@ -9,6 +9,9 @@
 //!   window title is never passed on. The program's replies to the terminal's questions (where is the cursor) are written back.
 //! - **A change counter** ([`Screen::seq`]) moves with every read of the PTY that changed the screen, so a wait starts from the last screen a
 //!   verb returned and nothing between two calls is lost.
+//! - **The operator's own terminals** are a second [`Terms`] ([`Terms::operator`]): the task [`YOU`], the operator's shell in the operator's
+//!   environment, no walls (the operator types there), no idle close, at most [`PER_YOU`]. No verb of a task reaches them: a task finds its
+//!   sessions in the agents' [`Terms`] only. The data socket shows them in full colour ([`Session::value`]) and scrolls them back.
 
 pub mod class;
 pub mod keys;
@@ -36,6 +39,9 @@ use std::time::{Duration, Instant};
 /// Sessions a task may hold, and the process.
 pub const PER_TASK: usize = 4;
 pub const PER_PROCESS: usize = 8;
+/// The task of the operator's own terminals, and how many it holds.
+pub const YOU: &str = "you";
+pub const PER_YOU: usize = 6;
 /// A session with no verb on it this long is closed.
 pub const IDLE: Duration = Duration::from_secs(600);
 /// The size of a screen when the start gives none, and the bounds of one.
@@ -96,11 +102,117 @@ impl Run {
     }
 }
 
+/// A cell's colour in full: an index of the 256 (the 16 named ones first), or an RGB the program set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Col {
+    Idx(u8),
+    Rgb(u8, u8, u8),
+}
+
+impl Col {
+    /// The colour of a cell; the default colours are none.
+    pub fn of(c: Color) -> Option<Col> {
+        match c {
+            Color::Named(n) => {
+                let i = n as usize;
+                match n {
+                    NamedColor::Foreground | NamedColor::Background | NamedColor::Cursor | NamedColor::BrightForeground | NamedColor::DimForeground => None,
+                    _ if i < 16 => Some(Col::Idx(i as u8)),
+                    // the dim colours sit after the 16 and the defaults, in the same order
+                    _ if (259..267).contains(&i) => Some(Col::Idx((i - 259) as u8)),
+                    _ => None,
+                }
+            }
+            Color::Indexed(i) => Some(Col::Idx(i)),
+            Color::Spec(rgb) => Some(Col::Rgb(rgb.r, rgb.g, rgb.b)),
+        }
+    }
+
+    /// The nearest of ANSI 16, as [`ansi16`] says it.
+    pub fn ansi16(self) -> Option<u8> {
+        match self {
+            Col::Idx(i) => ansi16(Color::Indexed(i)),
+            Col::Rgb(r, g, b) => ansi16(Color::Spec(alacritty_terminal::vte::ansi::Rgb { r, g, b })),
+        }
+    }
+
+    /// An index as a number, an RGB as `#rrggbb`.
+    pub fn json(self) -> Json {
+        match self {
+            Col::Idx(i) => json!(i),
+            Col::Rgb(r, g, b) => json!(format!("#{r:02x}{g:02x}{b:02x}")),
+        }
+    }
+}
+
+/// A run in full colour, with italics: what the data socket shows of a screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Full {
+    pub from: usize,
+    pub to: usize,
+    pub fg: Option<Col>,
+    pub bg: Option<Col>,
+    pub dim: bool,
+    pub inv: bool,
+    pub ul: bool,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Full {
+    fn look(&self) -> (Option<Col>, Option<Col>, bool, bool, bool, bool, bool) {
+        (self.fg, self.bg, self.dim, self.inv, self.ul, self.bold, self.italic)
+    }
+
+    fn says(&self) -> bool {
+        self.fg.is_some() || self.bg.is_some() || self.dim || self.inv || self.ul || self.bold || self.italic
+    }
+
+    pub fn json(&self) -> Json {
+        let mut v = json!({ "from": self.from, "to": self.to });
+        if let Some(c) = self.fg {
+            v["fg"] = c.json();
+        }
+        if let Some(c) = self.bg {
+            v["bg"] = c.json();
+        }
+        for (k, on) in [("dim", self.dim), ("inv", self.inv), ("ul", self.ul), ("bold", self.bold), ("it", self.italic)] {
+            if on {
+                v[k] = json!(true);
+            }
+        }
+        v
+    }
+}
+
+/// Runs in full colour as ANSI 16 runs: what a task's verbs read. Runs that look the same once cut to 16 are one run.
+fn cut16(full: &[Full]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    for f in full {
+        let r = Run { from: f.from, to: f.to, fg: f.fg.and_then(Col::ansi16), bg: f.bg.and_then(Col::ansi16), dim: f.dim, inv: f.inv, ul: f.ul, bold: f.bold };
+        if !(r.fg.is_some() || r.bg.is_some() || r.dim || r.inv || r.ul || r.bold) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(l) if l.to == r.from && (l.fg, l.bg, l.dim, l.inv, l.ul, l.bold) == (r.fg, r.bg, r.dim, r.inv, r.ul, r.bold) => l.to = r.to,
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 /// The screen as it leaves the core: redacted rows, their runs, the cursor and the modes.
 #[derive(Debug, Clone, Default)]
 pub struct Screen {
     pub rows: Vec<String>,
     pub runs: Vec<Vec<Run>>,
+    /// The same runs in full colour.
+    pub full: Vec<Vec<Full>>,
+    /// How far the view is scrolled back, and the lines kept above the screen.
+    pub offset: usize,
+    pub history: usize,
+    /// The program asked for bracketed paste.
+    pub paste: bool,
     /// Row and column.
     pub cursor: (usize, usize),
     /// The program shows its cursor (a game hides it).
@@ -247,7 +359,37 @@ impl Session {
             *lm = Some(Move { key: String::new(), by: "you".into(), counts, ..Move::default() });
         }
         self.changed.notify_all();
+        // a key typed while the view is scrolled back brings it to the program's screen, as in any terminal
+        self.scroll(0);
         self.write(bytes)
+    }
+
+    /// Scroll the view back `lines` (forward when negative); 0 brings it to the program's screen.
+    pub fn scroll(&self, lines: i32) {
+        use alacritty_terminal::grid::Scroll;
+        let moved = {
+            let mut emu = lock(&self.emu);
+            let before = emu.term.grid().display_offset();
+            emu.term.scroll_display(if lines == 0 { Scroll::Bottom } else { Scroll::Delta(lines) });
+            emu.term.grid().display_offset() != before
+        };
+        if moved {
+            *lock(&self.seq) += 1;
+            self.changed.notify_all();
+        }
+    }
+
+    /// What a picker calls the session: its program with its arguments, a shell by its name alone.
+    pub fn title(&self) -> String {
+        let prog = self.argv.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+        if matches!(prog.as_str(), "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu") {
+            // a command line run through the shell ([`Terms::run`]) is called by its line
+            return match self.argv.get(1..3) {
+                Some([c, line]) if c == "-c" => line.clone(),
+                _ => prog,
+            };
+        }
+        std::iter::once(prog).chain(self.argv.iter().skip(1).cloned()).collect::<Vec<_>>().join(" ")
     }
 
     /// Whether the operator typed into this session: code's sends are refused from then on.
@@ -257,7 +399,12 @@ impl Session {
 
     /// The `term` topic's value: the screen with its runs, who drives and the last move.
     pub fn value(&self) -> Json {
-        let mut v = self.screen().json(true);
+        let sc = self.screen();
+        let mut v = sc.json(false);
+        v["runs"] = Json::Array(sc.full.iter().map(|r| Json::Array(r.iter().map(Full::json).collect())).collect());
+        v["offset"] = json!(sc.offset);
+        v["history"] = json!(sc.history);
+        v["paste"] = json!(sc.paste);
         v["task"] = json!(self.task);
         v["session"] = json!(self.name);
         // the argv as the screen is: after the Redactor, since a client of the socket shows it
@@ -282,12 +429,13 @@ impl Session {
         let (cols, lines) = (term.columns(), term.screen_lines());
         let grid = term.grid();
         let mut texts: Vec<String> = Vec::with_capacity(lines);
-        let mut runs: Vec<Vec<Run>> = Vec::with_capacity(lines);
+        let mut runs: Vec<Vec<Full>> = Vec::with_capacity(lines);
         let mut wraps: Vec<bool> = Vec::with_capacity(lines);
+        let offset = grid.display_offset();
         for l in 0..lines {
-            let row = &grid[Line(l as i32)];
+            let row = &grid[Line(l as i32 - offset as i32)];
             let mut text = String::with_capacity(cols);
-            let mut rr: Vec<Run> = Vec::new();
+            let mut rr: Vec<Full> = Vec::new();
             let mut at = 0usize;
             for c in 0..cols {
                 let cell = &row[Column(c)];
@@ -296,9 +444,19 @@ impl Session {
                 }
                 let ch = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
                 text.push(ch);
-                let look = Run { from: at, to: at + 1, fg: ansi16(cell.fg), bg: ansi16(cell.bg), dim: cell.flags.intersects(Flags::DIM), inv: cell.flags.contains(Flags::INVERSE), ul: cell.flags.intersects(Flags::ALL_UNDERLINES), bold: cell.flags.contains(Flags::BOLD) };
+                let look = Full {
+                    from: at,
+                    to: at + 1,
+                    fg: Col::of(cell.fg),
+                    bg: Col::of(cell.bg),
+                    dim: cell.flags.intersects(Flags::DIM),
+                    inv: cell.flags.contains(Flags::INVERSE),
+                    ul: cell.flags.intersects(Flags::ALL_UNDERLINES),
+                    bold: cell.flags.contains(Flags::BOLD),
+                    italic: cell.flags.contains(Flags::ITALIC),
+                };
                 match rr.last_mut() {
-                    Some(r) if r.to == at && (r.fg, r.bg, r.dim, r.inv, r.ul, r.bold) == (look.fg, look.bg, look.dim, look.inv, look.ul, look.bold) => r.to += 1,
+                    Some(r) if r.to == at && r.look() == look.look() => r.to += 1,
                     _ => rr.push(look),
                 }
                 at += 1;
@@ -336,13 +494,17 @@ impl Session {
                     r.to = r.to.min(n);
                 }
             }
-            rr.retain(|r| r.to > r.from && (r.fg.is_some() || r.bg.is_some() || r.dim || r.inv || r.ul || r.bold));
+            rr.retain(|r| r.to > r.from && r.says());
         }
         let point = grid.cursor.point;
         let alt = term.mode().contains(TermMode::ALT_SCREEN);
-        let cursor_on = term.mode().contains(TermMode::SHOW_CURSOR);
+        // scrolled back, the cursor moves down with its line, and off the screen it is not shown
+        let at = point.line.0.max(0) as usize + offset;
+        let cursor_on = term.mode().contains(TermMode::SHOW_CURSOR) && at < lines;
+        let (history, paste) = (grid.history_size(), term.mode().contains(TermMode::BRACKETED_PASTE));
         drop(emu);
-        Screen { rows, runs, cursor: (point.line.0.max(0) as usize, point.column.0), cursor_on, alt, cols: cols as u16, lines: lines as u16, exited: *lock(&self.exit), seq }
+        let cut: Vec<Vec<Run>> = runs.iter().map(|r| cut16(r)).collect();
+        Screen { rows, runs: cut, full: runs, offset, history, paste, cursor: (at.min(lines.saturating_sub(1)), point.column.0), cursor_on, alt, cols: cols as u16, lines: lines as u16, exited: *lock(&self.exit), seq }
     }
 
     /// Whether the program reads arrows as an application's (`ESC O A`).
@@ -487,15 +649,74 @@ fn set_size(fd: i32, cols: u16, rows: u16) {
 pub struct Terms {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     pub idle: Duration,
+    /// How many sessions a task may hold, and all of them; whether idle ones are closed.
+    per_task: usize,
+    cap: usize,
+    reaps: bool,
     /// The walls a start puts around a program (the scope's tool may be left out in tests).
     pub walls: wall::Walls,
     red: Redactor,
     reaper: std::sync::Once,
+    /// The size the app's pane last gave a session: a new one starts at it, so a program draws once for the pane it is shown in.
+    pane: Mutex<(u16, u16)>,
 }
 
 impl Terms {
     pub fn new(walls: wall::Walls, red: Redactor, idle: Duration) -> Arc<Terms> {
-        Arc::new(Terms { sessions: Mutex::default(), idle, walls, red, reaper: std::sync::Once::new() })
+        Arc::new(Terms { sessions: Mutex::default(), idle, walls, red, reaper: std::sync::Once::new(), per_task: PER_TASK, cap: PER_PROCESS, reaps: true, pane: Mutex::default() })
+    }
+
+    /// The operator's own terminals: the task [`YOU`], at most [`PER_YOU`], none closed for being idle, started with no walls by
+    /// [`Terms::open`]. Apart from the agents' sessions: a task's verbs never see them.
+    pub fn operator(red: Redactor) -> Arc<Terms> {
+        let walls = wall::Walls { mem: None, path: None, manager: Vec::new() };
+        Arc::new(Terms { sessions: Mutex::default(), idle: Duration::MAX, walls, red, reaper: std::sync::Once::new(), per_task: PER_YOU, cap: PER_YOU, reaps: false, pane: Mutex::default() })
+    }
+
+    /// Start a terminal of the operator's: `argv` (none: the operator's login shell, `$SHELL -l`) in `cwd`, in the operator's own
+    /// environment with the terminal's names set, as the lowest free name `1`…`6`.
+    pub fn open(self: &Arc<Self>, argv: Vec<String>, cwd: PathBuf, cols: u16, rows: u16) -> Result<Arc<Session>, String> {
+        let argv = if argv.iter().all(|w| w.trim().is_empty()) { vec![std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into()), "-l".into()] } else { argv };
+        if !cwd.is_dir() {
+            return Err(format!("{} is not a folder", cwd.display()));
+        }
+        let name = {
+            let m = lock(&self.sessions);
+            (1..=self.per_task).map(|n| n.to_string()).find(|n| m.get(&Session::key(YOU, n)).is_none_or(|s| s.exited().is_some()))
+        };
+        let name = name.ok_or_else(|| format!("at most {} terminals are open at once; close one first", self.per_task))?;
+        // an ended terminal of that name gives its place to the new one
+        self.close(YOU, &name);
+        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "COLUMNS" | "LINES" | "J4N_IN_TASK")).collect();
+        env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
+        let (cols, rows) = if cols == 0 || rows == 0 { *lock(&self.pane) } else { (cols, rows) };
+        let spec = Spec { task: YOU.into(), name, argv: argv.clone(), cwd, cols, rows, env, project: false };
+        self.start(&spec, argv).map(|(s, _)| s)
+    }
+
+    /// Start the command line `line` in a terminal of the operator's, through their shell (`$SHELL -c`), in `cwd`: the line runs as it
+    /// was written, its quotes, pipes and `&&` as the shell reads them.
+    pub fn run(self: &Arc<Self>, line: &str, cwd: PathBuf) -> Result<Arc<Session>, String> {
+        if line.trim().is_empty() {
+            return Err("no command line to run".into());
+        }
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        self.open(vec![shell, "-c".into(), line.trim().to_string()], cwd, 0, 0)
+    }
+
+    /// The app's pane is `cols` × `rows` now: the size a new session starts at.
+    pub fn sized(&self, cols: u16, rows: u16) {
+        *lock(&self.pane) = (cols, rows);
+    }
+
+    /// Every session with what a picker shows of it: `you/1`, the task, the name, the title, `you` or `agent`, and whether its
+    /// program runs.
+    pub fn list(&self) -> Vec<Json> {
+        let mut v = self.all();
+        v.sort_by_key(|s| s.born);
+        v.iter()
+            .map(|s| json!({ "id": Session::key(&s.task, &s.name), "task": s.task, "session": s.name, "title": s.red.scrub(&s.title()), "kind": if s.task == YOU { "you" } else { "agent" }, "alive": s.exited().is_none() }))
+            .collect()
     }
 
     pub fn get(&self, task: &str, name: &str) -> Option<Arc<Session>> {
@@ -558,7 +779,9 @@ impl Terms {
     /// Start `spec` on a PTY as `launched` (the argv the walls made: [`wall::Walls::argv`]). A live session of the same name in the task
     /// with the same argv is returned as it is (`true`: resumed); with another argv the start is refused.
     pub fn start(self: &Arc<Self>, spec: &Spec, launched: Vec<String>) -> Result<(Arc<Session>, bool), String> {
-        self.reap_on();
+        if self.reaps {
+            self.reap_on();
+        }
         let key = Session::key(&spec.task, &spec.name);
         let mut m = lock(&self.sessions);
         if let Some(s) = m.get(&key) {
@@ -574,11 +797,11 @@ impl Terms {
         if let Some(old) = m.remove(&key) {
             old.kill();
         }
-        if m.values().filter(|s| s.task == spec.task).count() >= PER_TASK {
-            return Err(format!("a task holds at most {PER_TASK} terminal sessions; close one first"));
+        if m.values().filter(|s| s.task == spec.task).count() >= self.per_task {
+            return Err(format!("a task holds at most {} terminal sessions; close one first", self.per_task));
         }
-        if m.len() >= PER_PROCESS {
-            return Err(format!("J4n holds at most {PER_PROCESS} terminal sessions at once; close one first"));
+        if m.len() >= self.cap {
+            return Err(format!("J4n holds at most {} terminal sessions at once; close one first", self.cap));
         }
         let (spec2, red) = (spec.clone(), self.red.clone());
         let s = on_spawner(move || spawn(&spec2, launched, red))?;
