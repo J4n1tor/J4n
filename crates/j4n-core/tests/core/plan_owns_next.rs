@@ -81,3 +81,19 @@ fn a_plain_task_with_its_list_open_is_carried_on_as_ever() {
     f.rig.until_event("the rule carried it on", |e| e.kind == "task.queued" && e.by == Actor::Rule("followups".into()));
     assert_eq!(carried_on(&f), 1, "{}", f.rig.dump());
 }
+
+#[test]
+fn an_inline_turn_that_stops_at_once_with_its_list_open_is_the_items_and_is_not_carried_on() {
+    // no pause: the doer may stop before the plan writes that the turn is the item's, and the turn says so itself
+    let planning = vec![Beat::Session("sess".into()), say(&three()), end(&three())];
+    let open = vec![Beat::Session("sess".into()), Beat::List(2, 3, "writing tests"), Beat::End(Some("half of a".into()), 2)];
+    let (f, doer) = fx(vec![planning, open, vec![say("did a"), end("did a")], vec![say("did b"), end("did b")], vec![say("did c"), end("did c")]]);
+    let Said::Started { task } = f.say("plan how to do a, b and c, then do them") else { panic!("{}", f.rig.dump()) };
+    f.rig.finished(&task);
+    f.front.plan_collect("main");
+    f.front.plan_step("main");
+    settle(&f);
+    let turn = f.tasks().pop().unwrap();
+    assert_eq!(turn.spec.input["inline"], "a", "the item is in the turn's input from its start: {}", f.rig.dump());
+    assert_eq!((carried_on(&f), doer.starts().len()), (0, 2), "the plan owns what comes next: {}", f.rig.dump());
+}

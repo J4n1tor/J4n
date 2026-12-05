@@ -8,6 +8,7 @@ listed by `app/Cargo.lock`; their licenses are in each crate's source.
 |---|---|---|---|---|
 | Hanken Grotesk | `HankenGrotesk-Regular.ttf` (400), `HankenGrotesk-SemiBold.ttf` (600), `HankenGrotesk-ExtraBold.ttf` (800) | 3.014 | SIL Open Font License 1.1 (`HankenGrotesk-OFL.txt`) | https://github.com/marcologous/hanken-grotesk, `fonts/ttf/` at commit eff37d18946b018ad239cf5fd3992db5d19b82a0 |
 | Fragment Mono | `FragmentMono-Regular.ttf` (400) | 1.011 | SIL Open Font License 1.1 (`FragmentMono-OFL.txt`) | https://github.com/google/fonts, `ofl/fragmentmono/` at commit 8f6cd0c1cdf938a8a31e246d8a9ba09b5f6cc830 |
+| Fragment Mono | `FragmentMono-Italic.ttf` (400 italic) | 1.011 | SIL Open Font License 1.1 (`FragmentMono-OFL.txt`) | https://github.com/google/fonts, `ofl/fragmentmono/` at commit 8db5a9256b34ffad61e53aafeecb4a612faa0080 |
 
 | icons | files | version | license | source |
 |---|---|---|---|---|

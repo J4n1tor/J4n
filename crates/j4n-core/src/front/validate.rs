@@ -77,6 +77,9 @@ impl Ledger {
     }
 }
 
+/// The block of a chat's part the operator stopped in its chat: no replan, retry or drive brings it back.
+pub const STOPPED: &str = "stopped";
+
 fn ok(row: &Row) -> bool {
     matches!(row.state, State::Done { ok: true })
 }
@@ -191,6 +194,12 @@ impl Front {
         false
     }
 
+    /// Whether the operator stopped `row` (an abort or a kill of theirs), not a cap, a wall or J4n.
+    fn stopped_by_operator(&self, row: &Row) -> bool {
+        matches!(row.state, State::Stopped { why: Why::Aborted | Why::Killed })
+            && self.0.log.read(0).filter(|e| e.kind == "task.stopped" && e.task.as_deref() == Some(row.id.as_str())).last().is_some_and(|e| e.by == Actor::Operator)
+    }
+
     /// A branch that is over, for its item: past its cap it is blocked with its report kept and the main lane is told; one that did not
     /// finish is started again or blocked; one that did is `reported`, with its report checked.
     pub(super) fn branch_ended(&self, thread: &str, item: &Item, row: &Row) {
@@ -200,6 +209,10 @@ impl Front {
             let why = format!("{} passed its cap ({}) and was stopped; its report is kept: {kept}", row.id, row.reason.clone().unwrap_or_else(|| row.state.word().into()));
             self.note(thread, &format!("{}: {why}; the item is blocked", item.id), "warn");
             self.to(thread, item, "blocked", &why, "", "cap");
+        } else if item.chat && self.stopped_by_operator(row) {
+            // the operator stopped this part in its own chat: it is held as it is, never sent again; the rest of the plan goes on
+            self.note(thread, &format!("{}: stopped in its chat; it is held and not sent again", item.id), "dim");
+            self.to(thread, item, "blocked", "stopped by the operator", "", STOPPED);
         } else if !ok(row) {
             self.doer_out(thread, item, row);
             let (state, block) = if item.tries >= TRIES + item.sends { ("blocked", "failed") } else { ("todo", "") };

@@ -918,7 +918,7 @@ fn j4n_term_run_opens_a_tab_of_the_operator_s_terminals_in_the_task_s_folder_whi
         let you = you.clone();
         move || you.list()
     }));
-    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone(), walls: no_scope() };
+    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone(), walls: no_scope(), seal: Default::default(), views: Default::default() };
     let run = json!({ "do": "run", "line": "echo from-the-tab-$((40+2)); pwd; sleep 5" });
     // no app attached: the socket is not opened for a doer with no kit, so there is nothing to ask
     let r = term_rig(terms.clone(), run.clone());
@@ -956,7 +956,7 @@ fn j4n_term_view_opens_a_walled_tab_with_no_network() {
     let near = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = near.local_addr().unwrap().port();
     let line = format!("python3 -c 'import socket\ntry:\n socket.create_connection((\"127.0.0.1\", {port}), timeout=2); print(\"net-open\")\nexcept OSError: print(\"net-cut\")'; sleep 5");
-    let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope() };
+    let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope(), seal: Default::default(), views: Default::default() };
     let r = term_rig(terms, json!({ "do": "view", "line": line }));
     let said = term_turn(&r, Mode::Write);
     assert!(said.starts_with("true opened tab 1"), "{said}");
@@ -964,6 +964,173 @@ fn j4n_term_view_opens_a_walled_tab_with_no_network() {
     let (screen, _) = s.wait(&j4n_drive::term::Until::parse("text(net-)").unwrap(), Duration::from_secs(5));
     assert!(screen.rows.iter().any(|r| r.contains("net-cut")), "{:?}", screen.rows);
     assert_eq!(you.list()[0]["kind"], json!("view"));
+    you.end(j4n_drive::term::YOU);
+}
+
+fn bwrap_here() -> bool {
+    std::process::Command::new("bwrap").args(["--new-session", "--ro-bind", "/", "/", "true"]).output().is_ok_and(|o| o.status.success())
+}
+
+/// The box `box` of the pack's rows (`bwrap`) over the project's own folder, pinned to it.
+fn bwrap_box(project: &Scratch, home: &Scratch) -> j4n_connect::place::Boxed {
+    use j4n_connect::place::{Boxed, boxed};
+    use j4n_core::table::{Layer, LayerKind, SourceFile};
+    let rows = Layer::new(LayerKind::Pack, "boxes", vec![SourceFile { path: "boxes/b.toml".into(), text: include_str!("../../../../packs/base/boxes/bwrap.toml").into() }]);
+    let (walls, problems) = boxed::rows(&Tables::load(vec![rows]).0);
+    assert!(problems.is_empty(), "{problems:?}");
+    let here = Arc::new(j4n_core::place::Here::new(home.path(), project.path(), j4n_core::place::checkpoint::Cfg::default()));
+    Boxed::new("box", here, walls, &j4n_core::setting::Settings::from_pairs([]), home.path(), &home.join(".j4n")).pinned("bwrap")
+}
+
+/// A line the tab runs that says what its walls let it do: the box it is in, a write in the project and one outside it, a connect to
+/// this host.
+fn reach_line(outside: &Path, port: u16) -> String {
+    format!(
+        "echo boxed=[$J4N_BOXED]; touch inside.txt && echo in-ok; touch {out}/outside.txt 2>/dev/null; python3 -c 'import socket\ntry:\n socket.create_connection((\"127.0.0.1\", {port}), timeout=2); print(\"net-open\")\nexcept OSError: print(\"net-cut\")'; echo said-all; sleep 5",
+        out = outside.display()
+    )
+}
+
+fn term_turn_in(r: &Rig, mode: Mode, place: &str) -> String {
+    let mut spec = TaskSpec::new("run the game", "shell");
+    spec.tune.mode = mode;
+    spec.place = place.into();
+    let id = r.tasks.spawn(spec, Actor::Operator).expect("spawns");
+    r.finished(&id).answer.unwrap_or_default()
+}
+
+/// `j4n term run` of a boxed task runs behind the task's box, as the doer's own shell does: the project writable, the rest of the host
+/// not, and the network as the task has it (on: it is no view's wall). The operator's yes to the line is no way out of the box.
+#[test]
+fn j4n_term_run_of_a_boxed_task_runs_in_its_box_with_the_reach_of_the_doer_s_shell() {
+    if !bwrap_here() {
+        return;
+    }
+    let you = j4n_drive::term::Terms::operator(Redactor::new());
+    let desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    desk.said(1, "left".into(), Vec::new());
+    let near = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let outside = Scratch::new("ks-outside");
+    let line = reach_line(outside.path(), near.local_addr().unwrap().port());
+    let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope(), seal: Default::default(), views: Default::default() };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let req = json!({ "do": "run", "line": line });
+    let play: Play = Arc::new(move |cx: &Cx| match kitsock::term(&cx.dir, Some(&cx.task), req.clone()) {
+        Ok((ok, text)) => format!("{ok} {text}"),
+        Err(why) => format!("err {why}"),
+    });
+    let r = Rig::over(
+        move |py| {
+            let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+            vec![Arc::new(Kitted::plain(inner).with_desk(Some(terms), Some(gate()))) as Arc<dyn Doer>]
+        },
+        seen,
+        |lp, project, home| lp.places.push(Arc::new(bwrap_box(project, home))),
+    );
+    let said = term_turn_in(&r, Mode::Write, "box");
+    assert!(said.starts_with("true opened tab 1"), "{said}\n{}", r.dump());
+    let tab = you.get(j4n_drive::term::YOU, "1").expect("the tab");
+    let (screen, _) = tab.wait(&j4n_drive::term::Until::parse("text(said-all)").unwrap(), Duration::from_secs(10));
+    let text = screen.rows.join("\n");
+    assert!(text.contains("boxed=[bwrap]") && text.contains("in-ok") && text.contains("net-open"), "{text}");
+    assert!(r.project.join("inside.txt").exists(), "the project is writable");
+    assert!(!outside.join("outside.txt").exists(), "the host past the project is not: {text}");
+    assert_eq!(you.list()[0]["kind"], json!("you"), "a tab the operator runs a line in, not a view");
+    you.end(j4n_drive::term::YOU);
+}
+
+/// The view of a task that runs unwalled (`here`) is put in the sealed box J4n made for views, asked for no network; a box that cannot
+/// be put up here refuses the view with its reason, and no tab opens.
+#[test]
+fn j4n_term_view_of_a_here_task_is_sealed() {
+    if !bwrap_here() {
+        return;
+    }
+    let you = j4n_drive::term::Terms::operator(Redactor::new());
+    let desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    desk.said(1, "left".into(), Vec::new());
+    let near = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let outside = Scratch::new("ks-view-outside");
+    let line = reach_line(outside.path(), near.local_addr().unwrap().port());
+    let (p, h) = (Scratch::new("ks-seal-p"), Scratch::new("ks-seal-h"));
+    let seal = Arc::new(std::sync::OnceLock::new());
+    let _ = seal.set(Arc::new(bwrap_box(&p, &h)) as Arc<dyn j4n_core::place::Place>);
+    let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone(), walls: no_scope(), seal, views: Default::default() };
+    let r = term_rig(terms, json!({ "do": "view", "line": line }));
+    let said = term_turn(&r, Mode::Write);
+    assert!(said.starts_with("true opened tab 1"), "{said}\n{}", r.dump());
+    let tab = you.get(j4n_drive::term::YOU, "1").expect("the tab");
+    let (screen, _) = tab.wait(&j4n_drive::term::Until::parse("text(said-all)").unwrap(), Duration::from_secs(10));
+    let text = screen.rows.join("\n");
+    assert!(text.contains("boxed=[bwrap]") && text.contains("in-ok") && text.contains("net-cut"), "{text}");
+    assert!(!outside.join("outside.txt").exists(), "{text}");
+    assert!(tab.launched.iter().any(|w| w == "--unshare-net"), "{:?}", tab.launched);
+    you.end(j4n_drive::term::YOU);
+    // the sealed row runs J4n's helper first, which a test has not: the view is refused with why
+    let (rows, _) = j4n_connect::place::boxed::rows(&Tables::load(vec![j4n_core::table::Layer::new(
+        j4n_core::table::LayerKind::Pack,
+        "boxes",
+        vec![j4n_core::table::SourceFile { path: "boxes/b.toml".into(), text: include_str!("../../../../packs/base/boxes/bwrap.toml").into() }],
+    )])
+    .0);
+    let here = Arc::new(j4n_core::place::Here::new(h.path(), p.path(), j4n_core::place::checkpoint::Cfg::default()));
+    let sealed = j4n_connect::place::Boxed::new("sealed", here, rows, &j4n_core::setting::Settings::from_pairs([]), h.path(), &h.join(".j4n")).pinned(j4n_connect::place::boxed::SEALED);
+    let seal = Arc::new(std::sync::OnceLock::new());
+    let _ = seal.set(Arc::new(sealed) as Arc<dyn j4n_core::place::Place>);
+    let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope(), seal, views: Default::default() };
+    let r = term_rig(terms, json!({ "do": "view", "line": "echo never" }));
+    let said = term_turn(&r, Mode::Write);
+    assert!(said.starts_with("err not started: bwrap-sealed"), "{said}");
+    assert!(you.list().is_empty(), "{:?}", you.list());
+}
+
+/// With the guard on, the sealed box shows a view's program the task's secret files as their views, which it keeps for the view; no settle
+/// of the task reaches the sealed box, so the view's end lets them go, and a second view makes them again.
+#[test]
+fn the_covers_the_sealed_box_made_for_a_view_are_let_go_when_the_view_ends() {
+    if !bwrap_here() {
+        return;
+    }
+    let you = j4n_drive::term::Terms::operator(Redactor::new());
+    let desk = Arc::new(j4n_core::front::desk::Desk::new({
+        let you = you.clone();
+        move || you.list()
+    }));
+    desk.said(1, "left".into(), Vec::new());
+    let (p, h) = (Scratch::new("ks-cover-p"), Scratch::new("ks-cover-h"));
+    let settings = j4n_core::setting::Settings::from_pairs([("guard.files", j4n_core::value::Value::text(".env"))]);
+    let seal = Arc::new(std::sync::OnceLock::new());
+    let _ = seal.set(Arc::new(bwrap_box(&p, &h).guarded(&Redactor::new(), &settings)) as Arc<dyn j4n_core::place::Place>);
+    let views = h.join(".j4n/views");
+    let kept = || std::fs::read_dir(&views).map(|d| d.count()).unwrap_or(0);
+    for round in 0..2 {
+        let terms = kitsock::DeskTerms { desk: desk.clone(), you: you.clone(), walls: no_scope(), seal: seal.clone(), views: Default::default() };
+        let r = term_rig(terms, json!({ "do": "view", "line": "sh show.sh" }));
+        std::fs::write(r.project.join(".env"), "DB_PASSWORD=Canary9xK2mQ7vL4pT8\n").unwrap();
+        // the program reads the file, as a game's config loader would; a line that names the file itself is the Gate's to refuse
+        std::fs::write(r.project.join("show.sh"), "cat .env; echo said-all; sleep 1\n").unwrap();
+        let said = term_turn(&r, Mode::Write);
+        assert!(said.starts_with("true opened tab"), "round {round}: {said}\n{}", r.dump());
+        let tab = you.list().into_iter().filter_map(|t| t["session"].as_str().map(String::from)).next_back().unwrap();
+        let tab = you.get(j4n_drive::term::YOU, &tab).unwrap();
+        let (screen, _) = tab.wait(&j4n_drive::term::Until::parse("text(said-all)").unwrap(), Duration::from_secs(10));
+        let text = screen.rows.join("\n");
+        assert!(text.contains("DB_PASSWORD=") && !text.contains("Canary9xK2mQ7vL4pT8"), "the program sees the view: {text}");
+        assert_eq!(kept(), 1, "round {round}: the view's covers are kept while it runs");
+        tab.wait(&j4n_drive::term::Until::Exit, Duration::from_secs(10));
+        let t0 = std::time::Instant::now();
+        while kept() > 0 && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(kept(), 0, "round {round}: let go once the view ended");
+    }
     you.end(j4n_drive::term::YOU);
 }
 

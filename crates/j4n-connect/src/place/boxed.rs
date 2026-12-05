@@ -1598,6 +1598,14 @@ impl Place for Boxed {
         settled
     }
 
+    fn let_go(&self, task: &str) {
+        // a view's covers are read-only: nothing was written into them to put back
+        let covers = self.covers.lock().unwrap_or_else(|e| e.into_inner()).remove(task).unwrap_or_default();
+        if let Some(c) = covers.first() {
+            drop(std::fs::remove_dir_all(c.src.parent().unwrap_or(&c.src)));
+        }
+    }
+
     fn site_of(&self, task: &str) -> Option<Site> {
         self.inner.site_of(task).map(|mut site| {
             site.wall = self.wall_word(&site);

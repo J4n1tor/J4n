@@ -79,6 +79,49 @@ fn a_bash_with_the_marks_gives_a_block_per_command() {
     t.end("m1");
 }
 
+/// A zsh started from J4n's `ZDOTDIR` speaks the same marks through precmd and preexec, after the operator's own `.zshrc`: a block per
+/// command with its line, output and exit status. Skipped where no zsh is installed.
+#[test]
+fn a_zsh_with_the_marks_gives_a_block_per_command() {
+    if !std::process::Command::new("sh").args(["-c", "command -v zsh"]).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("no zsh here: skipped");
+        return;
+    }
+    let dir = scratch("zmarks");
+    let zdot = dir.join("zdot");
+    std::fs::create_dir_all(&zdot).unwrap();
+    for (name, text) in j4n_drive::term::marks::zsh() {
+        std::fs::write(zdot.join(name), text).unwrap();
+    }
+    // the operator's own files, in a home of its own: a prompt, and a precmd of theirs the marks go round
+    std::fs::write(dir.join(".zshrc"), "PS1='%% '\nunsetopt PROMPT_SP\nmine() { : }\nprecmd_functions+=(mine)\n").unwrap();
+    let mut e = env();
+    e.push(("HOME".into(), dir.display().to_string()));
+    e.push(("ZDOTDIR".into(), zdot.display().to_string()));
+    let argv: Vec<String> = vec!["zsh".into(), "-i".into()];
+    let t = terms();
+    let spec = Spec { task: "z1".into(), name: "zsh".into(), argv: argv.clone(), cwd: dir.clone(), cols: 60, rows: 12, env: e, ..Spec::default() };
+    let s = t.start(&spec, t.walls.argv(&argv, false).unwrap()).unwrap().0;
+    let count = |s: &j4n_drive::term::Session| s.value()["count"].as_u64().unwrap_or(0);
+    for (n, line) in ["echo one", "false", "printf 'a\\nb\\n'"].iter().enumerate() {
+        s.type_in(format!("{line}\r").as_bytes()).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while count(&s) < n as u64 + 1 && std::time::Instant::now() < end {
+            s.wait(&Until::Change, Duration::from_millis(200));
+        }
+    }
+    s.set_look("blocks").unwrap();
+    let v = s.value();
+    assert_eq!(v["marks"], json!(true), "{v}");
+    let b = v["blocks"].as_array().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(b.len(), 3, "{v}");
+    assert_eq!((b[0]["cmd"].clone(), b[0]["out"].clone(), b[0]["exit"].clone()), (json!("echo one"), json!(["one"]), json!(0)), "{v}");
+    assert_eq!((b[1]["cmd"].clone(), b[1]["exit"].clone()), (json!("false"), json!(1)), "{v}");
+    assert_eq!(b[2]["out"], json!(["a", "b"]), "{v}");
+    assert_eq!(b[0]["prompt"], json!("%"), "{v}");
+    t.end("z1");
+}
+
 /// A spec reads with its kinds and options, refuses what is not one, and loses its control characters.
 #[test]
 fn a_form_spec_reads_and_refuses() {

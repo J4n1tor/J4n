@@ -145,11 +145,37 @@ impl Front {
                 // once stopped, a task of the thread or its chats from before the stop is one the stop already ended
                 match plan.stopped {
                     Some(at) => mine && row.queued_ms <= at,
-                    None => mine && split(&plan),
+                    None => mine && self.plan_works(top, &plan),
                 }
             })
         };
         find(true).or_else(|| find(false))
+    }
+
+    /// Whether the plan of `thread` runs in chats and still works: a part is open, or every part is over and the join of them is at work.
+    fn plan_works(&self, thread: &str, plan: &Plan) -> bool {
+        split(plan) || (plan.items.iter().any(|i| i.chat) && !self.joining(thread).is_empty())
+    }
+
+    /// The tasks of the join of `thread`'s parts that are still open: the turn `second.wire` started (its input names the wire), the reviews of it, and
+    /// Main's answers to those reviews. A later line of the operator's is none of them.
+    pub(super) fn joining(&self, thread: &str) -> Vec<String> {
+        let rows = self.0.tasks.book().rows();
+        let Some(join) = rows.iter().filter(|r| r.spec.thread.as_deref() == Some(thread) && r.spec.input.pointer("/second/wire").is_some()).max_by_key(|r| r.queued_ms) else { return Vec::new() };
+        let mut chain = BTreeSet::from([join.id.clone()]);
+        loop {
+            let more: Vec<String> = rows
+                .iter()
+                .filter(|r| !chain.contains(&r.id) && r.queued_ms >= join.queued_ms)
+                .filter(|r| r.spec.parent.as_deref().is_some_and(|p| chain.contains(p)) || r.spec.input.pointer("/second/review").and_then(Json::as_str).is_some_and(|v| chain.contains(v)))
+                .map(|r| r.id.clone())
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            chain.extend(more);
+        }
+        rows.iter().filter(|r| chain.contains(&r.id) && !r.state.is_terminal() && r.spec.doer != crate::task::HUMAN).map(|r| r.id.clone()).collect()
     }
 
     /// Stop the open plan of `thread` that runs in chats as one: what is open in it is dropped (the parts not started, the checks and reviews, the join), each of its tasks
@@ -158,9 +184,10 @@ impl Front {
         let keeper = self.0.keeper.as_ref()?;
         let (parts, tasks) = {
             let _one = self.0.plan_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let plan = keeper.plan(thread).filter(|p| split(p) && p.stopped.is_none())?;
+            let plan = keeper.plan(thread).filter(|p| self.plan_works(thread, p) && p.stopped.is_none())?;
             let open: Vec<&Item> = plan.items.iter().filter(|i| !i.done()).collect();
             let chats: BTreeSet<&str> = open.iter().map(|i| i.id.as_str()).collect();
+            let join = self.joining(thread);
             let book = self.0.tasks.book();
             let mut tasks: Vec<String> = book
                 .open()
@@ -168,7 +195,7 @@ impl Front {
                 .filter(|r| r.spec.doer != crate::task::HUMAN)
                 .filter(|r| {
                     let at = r.spec.thread.as_deref().unwrap_or_default();
-                    at == thread || open.iter().any(|i| i.task == r.id || i.side == r.id) || chats.contains(at)
+                    at == thread || open.iter().any(|i| i.task == r.id || i.side == r.id) || chats.contains(at) || join.contains(&r.id)
                 })
                 .map(|r| r.id)
                 .collect();
@@ -177,7 +204,9 @@ impl Front {
             self.write(thread, "plan.stopped", Actor::Operator, json!({ "parts": parts, "tasks": tasks }));
             (parts.len(), tasks)
         };
-        self.note(thread, &format!("plan stopped: {parts} part{} stopped", if parts == 1 { "" } else { "s" }), "warn");
+        // every part was done and the join was at work: it is the join that stopped
+        let said = if parts == 0 { "the join stopped".to_string() } else { format!("{parts} part{} stopped", if parts == 1 { "" } else { "s" }) };
+        self.note(thread, &format!("plan stopped: {said}"), "warn");
         for t in &tasks {
             let _ = self.0.tasks.ctl(t, ctl.clone(), Actor::Operator);
         }
@@ -197,9 +226,11 @@ impl Front {
     fn inline_start(&self, thread: &str, item: &Item, verdict: &Verdict, b: &Binding) {
         // refused: the note says why, and the item stays what it was
         // a part starts as its runner says (in session, shrunk past `compact.at`, or a new session) with the section `parts`
+        // the task is the item's from its first write: a doer that stops at once is not taken for a plain task by the rules (`fold.tasks[…].inline`)
+        let mine = json!({ "inline": item.id });
         let said = match self.0.cfg().parts.as_ref().filter(|p| p.on()).and_then(|p| p.boundary(thread, item)) {
-            Some(how) => self.begin(thread, &text_of(item), b, &[], super::Turn { item: false, compact: how.compact, fresh: how.fresh, carry: None, operator: false, brief: Some(how.brief), input: None }),
-            None => self.turn_as(thread, &text_of(item), b, &[], (false, true, false)),
+            Some(how) => self.begin(thread, &text_of(item), b, &[], super::Turn { item: false, compact: how.compact, fresh: how.fresh, carry: None, operator: false, brief: Some(how.brief), input: Some(mine) }),
+            None => self.turn_with(thread, &text_of(item), b, &[], (false, true, false), Some(mine)),
         };
         if let Said::Started { task } = said {
             self.routed(thread, item, "inline", verdict, &task, json!({ "via": "" }));

@@ -180,6 +180,10 @@ pub trait Place: Send + Sync {
     /// The task is over: say what it changed, and let go of what the site held.
     fn settle(&self, site: &Site) -> Settled;
 
+    /// Let go of what `wrap` made for `task` on a site this place never prepared, which nothing settles (a view's covers of secret files
+    /// in the sealed box). A place that makes nothing in `wrap` has nothing to let go.
+    fn let_go(&self, _task: &str) {}
+
     /// The site of `task` as it is now, if this place still has it: a later task may work there (`@task`).
     fn site_of(&self, _task: &str) -> Option<Site> {
         None

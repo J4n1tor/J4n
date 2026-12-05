@@ -155,8 +155,11 @@ fn under_single_a_part_whose_turn_left_its_list_open_is_sent_back_as_often_as_pl
         say(&w, ":parts ROADMAP.md");
         say(&w, ":parts go");
         drive(&w, "a1 blocked", || state(&w, "a1") == "blocked");
-        let ran = w.front.tasks().book().rows().into_iter().filter(|r| r.spec.doer == "test").count();
-        assert_eq!(ran, turns, "plan.sends = {sends}\n{}", dump(&w));
+        // the turns the plan gave the part, and how often it sent it back: on a loaded machine a turn can end before the plan has marked it
+        // as the part's, and the loop's own follow-up of it is then one more task of the doer that is not the plan's sending
+        let given = events(&w, "plan.routed").iter().filter(|r| r["id"] == "a1").count();
+        let sent = events(&w, "plan.item").iter().filter(|e| e["id"] == "a1" && e["state"] == "sent-back").count();
+        assert_eq!((given, sent), (turns, sends), "plan.sends = {sends}\n{}", dump(&w));
         w.close();
     }
 }

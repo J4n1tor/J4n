@@ -24,7 +24,7 @@ const ABOVE_BOX: f32 = CHIP_H + 2.0 * sp::S8 + 2.0 + sp::S4;
 fn box_chip(t: &crate::theme::Tokens, label: &str, like: &Place, max_w: f32, cx: &gpui::App) -> Div {
     let dot = if like.account.is_some() && like.kind == crate::model::PlaceKind::Browser { 6.0 + sp::S4 } else { 0.0 };
     let room = max_w - 2.0 * sp::S6 - 2.0 - dot;
-    let label = fit_words(label, ty::CAPS, room, cx).to_string();
+    let label = fit_words(label, ty::CAPS, gpui::FontWeight::NORMAL, room, cx).to_string();
     place(t, &Place { kind: like.kind, label, account: like.account }).h(px(CHIP_H))
 }
 

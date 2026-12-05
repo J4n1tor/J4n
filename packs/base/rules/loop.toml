@@ -7,7 +7,7 @@ api = 1
 id = "done-when"
 doc = "A task whose done-when names a command or a path in backticks (a plan item's `Done when:`, or the task's own `done`) is held once at a stop whose run does not show it: the command did not end with exit 0 after the last change, or the path is not there. A stop that still does not show it is let go and the task marked unproven. Words with nothing in backticks are not judged here. Turned off, this rule holds nothing, and a done-when not shown is still marked. A turn of a plan's inline item is not held: the plan judges the item itself (a part by its gate, which J4n runs when the turn ends)."
 on = "run.stop"
-when = "ev.data.ok and ev.data.done_met == 'no' and fold.tasks[task].auto == 0 and not (task in fold.plan[fold.tasks[task].thread].inline)"
+when = "ev.data.ok and ev.data.done_met == 'no' and fold.tasks[task].auto == 0 and not (fold.tasks[task].inline or task in fold.plan[fold.tasks[task].thread].inline)"
 then = "hold"
 text = "This task is done when: {quote(ev.data.done)}. Your run does not show that yet. Run or make what it names, then say what you find."
 limit = { per = "task", max = 1 }
@@ -16,7 +16,7 @@ limit = { per = "task", max = 1 }
 id = "followups"
 doc = "A task that would end with items of its own list open is held at its stop and carries on in the same turn, told how many are left; the loop lets it go after `stop.holds` holds and marks it unproven. A doer with no stop of its own is read when it settles: there the hold is a follow-up turn in its session (shrunk first when its context is nearly full), at most `loop.followups` and `stop.holds` times in a row, and a doer with no session is marked. A turn of a plan's inline item is not held: the plan sends the item again."
 on = "run.stop"
-when = "ev.data.ok and ev.data.todo_left > 0 and fold.tasks[task].auto < set.loop.followups and not (task in fold.plan[fold.tasks[task].thread].inline)"
+when = "ev.data.ok and ev.data.todo_left > 0 and fold.tasks[task].auto < set.loop.followups and not (fold.tasks[task].inline or task in fold.plan[fold.tasks[task].thread].inline)"
 then = "hold"
 text = "{ev.data.todo_left} item(s) are still open. Carry on and finish them."
 
@@ -24,7 +24,7 @@ text = "{ev.data.todo_left} item(s) are still open. Carry on and finish them."
 id = "claims"
 doc = "A stop whose last words claim the work holds (\"the tests pass\", \"saved\", a count; the `claim` rows) with nothing in the run's own lines since its last change to show for it is held once and told what is missing; where the hold is a follow-up turn (a doer with no stop of its own), that turn is not held for a claim again. A stop that still claims it with nothing to show is let go and the task marked unproven (law 16). A turn of a plan's inline item is not held, and is marked so: the plan judges the item itself (a part by its gate, which J4n runs when the turn ends). Turned off, this rule sends nothing back, and a claim with nothing to show is still marked: the mark is the record, the hold is the send-back."
 on = "run.stop"
-when = "ev.data.ok and len(ev.data.claims) > 0 and fold.tasks[task].auto == 0 and not (task in fold.plan[fold.tasks[task].thread].inline)"
+when = "ev.data.ok and len(ev.data.claims) > 0 and fold.tasks[task].auto == 0 and not (fold.tasks[task].inline or task in fold.plan[fold.tasks[task].thread].inline)"
 then = "hold"
 text = "{ev.data.told}"
 limit = { per = "task", max = 1 }
@@ -33,7 +33,7 @@ limit = { per = "task", max = 1 }
 id = "tamper"
 doc = "A stop whose work changed what judges it (a test file modified or deleted, but not one that only grew by new tests, asserts taken out, the check's configuration, the CI or the project's check rows changed) in a task whose line is not about them (`tamper.about`, `tamper.pass`) is held once and asked to say why or put them back. A stop that still shows it is let go. The task settles marked tampered when its last look still shows it, whichever rule held it last; at the settle of a doer with no stop of its own the hold is a follow-up turn that looks from where the task began, so one that puts them back settles unmarked. A turn of a plan's inline item is not held, and is marked so: the plan judges the item itself. Turned off, this rule holds nothing, and the mark still stands: the mark is the record, the hold is the send-back."
 on = "run.stop"
-when = "ev.data.ok and ev.data.tamper and fold.tasks[task].auto == 0 and not (task in fold.plan[fold.tasks[task].thread].inline)"
+when = "ev.data.ok and ev.data.tamper and fold.tasks[task].auto == 0 and not (fold.tasks[task].inline or task in fold.plan[fold.tasks[task].thread].inline)"
 then = "hold"
 text = "This task was not about the tests or what checks the work, and the look at your work found: {quote(ev.data.tamper)}. Say why that was needed, or put them back as they were and fix the code instead."
 limit = { per = "task", max = 1 }

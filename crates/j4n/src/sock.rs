@@ -314,6 +314,14 @@ fn moves(s: &Session) -> u64 {
     s.last_move.lock().map(|m| m.as_ref().map_or(0, |m| m.counts.values().sum())).unwrap_or(0)
 }
 
+/// The question a tab of `j4n form --ask ID …` answers.
+fn form_ask(argv: &[String]) -> Option<&str> {
+    if argv.get(1).map(String::as_str) != Some("form") {
+        return None;
+    }
+    argv.windows(2).find(|w| w[0] == "--ask").map(|w| w[1].as_str())
+}
+
 /// The operator's terminal actions: open and close one, type into it, size and scroll it.
 fn term_action(terms: &Terminals, c: Client) -> Server {
     if let Client::TermOpen { id, mut argv, cwd } = c {
@@ -321,6 +329,12 @@ fn term_action(terms: &Terminals, c: Client) -> Server {
         // `j4n` is this J4n (its `form` for a question the app has no card for), whatever is on the operator's PATH
         if let (Some(first), Ok(me)) = (argv.first_mut().filter(|w| *w == "j4n"), std::env::current_exe()) {
             *first = me.display().to_string();
+        }
+        // a form for a question is opened once: a client that started again asks for the one already open
+        if let Some(ask) = form_ask(&argv)
+            && let Some(s) = terms.you.of(YOU).into_iter().find(|s| s.exited().is_none() && form_ask(&s.argv) == Some(ask))
+        {
+            return Server::Ack { id, said: Said::Term { task: s.task.clone(), session: s.name.clone() } };
         }
         return match terms.you.open(argv, cwd, 0, 0) {
             Ok(s) => Server::Ack { id, said: Said::Term { task: s.task.clone(), session: s.name.clone() } },
@@ -554,6 +568,30 @@ mod tests {
         let status = fs::read_to_string("/proc/self/status").unwrap();
         let line = status.lines().find_map(|l| l.strip_prefix("Uid:")).unwrap();
         line.split_whitespace().next().unwrap().parse().unwrap()
+    }
+
+    /// A client that starts again asks for the form of a question it opened before: the tab already open is the answer, not a second.
+    #[test]
+    fn a_form_for_a_question_opens_once() {
+        let dir = std::env::temp_dir().join(format!("j4n-sock-form-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let prog = dir.join("j4n-stand-in");
+        fs::write(&prog, "#!/bin/sh\nsleep 30\n").unwrap();
+        fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let you = Terms::operator(j4n_core::redact::Redactor::new());
+        let terms = Terminals { agents: None, you: you.clone(), root: Arc::new(dir.clone()) };
+        let form = |ask: &str| vec![prog.display().to_string(), "form".into(), "--ask".into(), ask.into(), "--json".into(), "{}".into()];
+        let open = |argv: Vec<String>| match term_action(&terms, Client::TermOpen { id: Json::Null, argv, cwd: String::new() }) {
+            Server::Ack { said: Said::Term { session, .. }, .. } => session,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(open(form("a1")), "1");
+        assert_eq!(open(form("a1")), "1", "the same question: the tab already open");
+        assert_eq!(open(form("a2")), "2", "another question: a tab of its own");
+        assert_eq!(you.of(YOU).len(), 2);
+        you.end(YOU);
+        assert_eq!(form_ask(&["j4n".into(), "term".into(), "--ask".into(), "x".into()]), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

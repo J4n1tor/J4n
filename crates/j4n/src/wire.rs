@@ -421,7 +421,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         move || you.list()
     }));
     let view_walls = j4n_drive::term::wall::Walls { mem: Some(settings.word("term.mem", "1G").to_string()), path: None, manager: j4n_drive::term::wall::Walls::manager() };
-    connectors.set_desk(Some(j4n_connect::kitsock::DeskTerms { desk: app_desk.clone(), you: you.clone(), walls: view_walls }));
+    // the sealed box a view of an unwalled task is put in: made with the places, below
+    let seal = Arc::new(std::sync::OnceLock::new());
+    connectors.set_desk(Some(j4n_connect::kitsock::DeskTerms { desk: app_desk.clone(), you: you.clone(), walls: view_walls, seal: seal.clone(), views: Default::default() }));
     // the parts of the kit the operator turned off, and the fold that counts what the cells use of it: only while it is on
     let off: Vec<String> = settings.word("kit.off", "").split_whitespace().map(String::from).collect();
     if kit {
@@ -539,6 +541,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         let base: Vec<boxed::BoxRow> = walls.iter().filter(|r| r.id != boxed::SEALED).cloned().collect();
         cfg.places.push(Arc::new(boxed("box", here.clone(), base.clone())));
         cfg.places.push(Arc::new(boxed("worktree-box", worktree.clone(), base)));
+        let _ = seal.set(Arc::new(boxed("sealed", here.clone(), walls.clone()).pinned(boxed::SEALED)) as Arc<dyn Place>);
         cfg.places.push(Arc::new(boxed("sealed", here, walls.clone()).pinned(boxed::SEALED)));
         cfg.places.push(Arc::new(boxed("worktree-sealed", worktree.clone(), walls).pinned(boxed::SEALED)));
     }

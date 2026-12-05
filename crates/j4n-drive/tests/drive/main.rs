@@ -321,4 +321,26 @@ fn the_operators_terminals_are_their_own_in_full_colour_and_scroll_back() {
     you.end(j4n_drive::term::YOU);
 }
 
+/// A program behind a wall that starts it in a session of its own (bwrap `--new-session`, as both box rows do) has no controlling
+/// terminal, so the kernel's signal of a resize never reaches it: the session sends it to the processes that left the PTY's session.
+#[test]
+fn a_program_in_a_session_of_its_own_is_told_of_a_resize() {
+    if !std::process::Command::new("bwrap").args(["--new-session", "--dev-bind", "/", "/", "true"]).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("no bwrap here: skipped");
+        return;
+    }
+    let dir = scratch("winch");
+    let script = "trap 'echo winch $(stty size)' WINCH; echo ready; while :; do sleep 0.1; done";
+    let argv: Vec<String> = ["sh", "-c", script].map(String::from).to_vec();
+    let launched: Vec<String> = ["bwrap", "--new-session", "--die-with-parent", "--dev-bind", "/", "/", "--", "sh", "-c", script].map(String::from).to_vec();
+    let t = terms();
+    let spec = j4n_drive::term::Spec { task: "w1".into(), name: "w".into(), argv, cwd: dir.clone(), cols: 40, rows: 10, env: env(), project: true };
+    let s = t.start(&spec, launched).unwrap().0;
+    wait_text(&s, "ready");
+    s.resize(70, 20);
+    let rows = wait_text(&s, "winch");
+    assert!(rows.iter().any(|r| r.contains("winch 20 70")), "{rows:?}");
+    t.end("w1");
+}
+
 mod looks;

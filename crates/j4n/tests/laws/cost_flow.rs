@@ -27,6 +27,26 @@ fn started(d: &Dirs) -> usize {
     log_events(d).iter().filter(|e| e["kind"] == "task.started").count()
 }
 
+/// The Log's events once `ready` holds for them: the screen says the request a moment before its task is queued and written down.
+fn once(world: &World, d: &Dirs, what: &str, ready: impl Fn(&[serde_json::Value]) -> bool) -> Vec<serde_json::Value> {
+    let end = std::time::Instant::now() + crate::support::PATIENCE;
+    loop {
+        world.front.log().sync();
+        let all = log_events(d);
+        if ready(&all) {
+            return all;
+        }
+        assert!(std::time::Instant::now() < end, "never: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The spec of the first task queued, once there is one.
+fn queued(world: &World, d: &Dirs) -> serde_json::Value {
+    let all = once(world, d, "a task queued", |all| all.iter().any(|e| e["kind"] == "task.queued"));
+    all.into_iter().find(|e| e["kind"] == "task.queued").map(|e| e["data"]["spec"].clone()).unwrap_or_default()
+}
+
 #[test]
 fn calibrate_says_what_it_will_spend_and_runs_only_when_told_to() {
     let d = Dirs::new("calibrate");
@@ -41,8 +61,10 @@ fn calibrate_says_what_it_will_spend_and_runs_only_when_told_to() {
     assert_eq!(started(&d), 0, "saying what it would spend spends nothing");
     op.type_line(":calibrate yes");
     op.until("a request run", |s| s.contains("1 to 3000") || s.contains("calibration"));
+    once(&world, &d, "the request started", |all| all.iter().any(|e| e["kind"] == "task.started"));
+    crate::screen_drive::wait_idle(&world);
     assert_eq!(started(&d), 1);
-    let queued = log_events(&d).into_iter().find(|e| e["kind"] == "task.queued").map(|e| e["data"]["spec"].clone()).unwrap();
+    let queued = queued(&world, &d);
     let goal = queued["goal"].as_str().unwrap_or_default();
     assert!(goal.contains("calibration of cost") && goal.contains("1 to 3000"), "the request is the one announced: {queued}");
     assert_eq!((queued["tune"]["mode"].as_str(), queued["limits"]["usd_soft"].as_f64()), (Some("read"), None), "it only reads, and has no cap of its own: {queued}");
@@ -74,7 +96,7 @@ fn the_size_of_the_request_is_the_operators_to_set() {
     let mut op = Operator::sit(&world);
     op.type_line(":calibrate yes");
     op.until("the request said", |s| s.contains("500 numbers"));
-    let goal = log_events(&d).into_iter().find(|e| e["kind"] == "task.queued").map(|e| e["data"]["spec"]["goal"].to_string()).unwrap();
+    let goal = queued(&world, &d)["goal"].to_string();
     assert!(goal.contains("1 to 500"), "{goal}");
     drop(op);
     world.close();
@@ -88,7 +110,7 @@ fn the_request_has_no_cap_of_its_own_even_when_the_operator_set_one_for_the_task
     let mut op = Operator::sit(&world);
     op.type_line(":calibrate yes");
     op.until("the request said", |s| s.contains("3000 numbers"));
-    let spec = log_events(&d).into_iter().find(|e| e["kind"] == "task.queued").map(|e| e["data"]["spec"].clone()).unwrap();
+    let spec = queued(&world, &d);
     assert_eq!(spec["limits"]["usd_soft"].as_f64(), None, "a cap of dollars would stop a request meant to cost part of a window: {spec}");
     drop(op);
     world.close();

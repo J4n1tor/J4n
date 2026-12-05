@@ -952,3 +952,21 @@ fn a_shrinking_is_written_by_the_summary_model_on_its_run_alone_and_a_cheaper_wo
     let (starts, _, _) = run(claude(vec![leaving(2, 0.9), vec![end("shrunk")], vec![end("turn 2")]]), &setting("summary.model", "\"\""));
     assert_eq!(starts[1], (true, None, None));
 }
+
+#[test]
+fn a_plan_items_turn_is_the_items_from_its_start_so_a_stop_before_the_plan_marks_it_is_not_carried_on() {
+    // the instant doer stops with its list open before any plan has listed the task: what makes it the item's is in its own input
+    let doer = Scripted::new("script", vec![leaving(2, 0.0), vec![end("again")]]);
+    let rig = Rig::based(vec![doer.clone(), idle()], "", |_| {});
+    let mut spec = TaskSpec::new("do a", "script");
+    spec.thread = Some("main".into());
+    spec.input = serde_json::json!({ "inline": "a" });
+    let id = rig.tasks.spawn(spec, Actor::Operator).unwrap();
+    rig.finished(&id);
+    barrier(&rig);
+    assert!(rig.of_kind("rule.fired").iter().all(|e| e.data["rule"] != "followups"), "{}", rig.dump());
+    assert_eq!(doer.starts().len(), 1, "no follow-up turn: {}", rig.dump());
+    // carried on by hand, the next turn is not the item's: the rule acts on it as on any task
+    let next = rig.tasks.resume(&id, Some("go on"), Actor::Operator).unwrap();
+    assert!(rig.tasks.book().get(&next).unwrap().spec.input.get("inline").is_none());
+}

@@ -132,6 +132,8 @@ pub struct PlanCard {
     pub tell_waits: bool,
     /// The operator stopped the plan: what was open in it was dropped.
     pub stopped: bool,
+    /// Every part was stopped in its own chat and none was laid in: the join started nothing.
+    pub nothing: bool,
 }
 
 /// One part of a plan: the chat it runs in and the tasks that worked it, the newest last.
@@ -168,6 +170,7 @@ impl PlanCard {
             join_task: w(&data["join"], "task"),
             tell_waits: data["tell_waits"].as_bool().unwrap_or(false),
             stopped: data["stopped"].as_bool().unwrap_or(false),
+            nothing: data["join"]["nothing"].as_bool().unwrap_or(false),
         }
     }
 
@@ -1192,6 +1195,7 @@ mod tests {
         assert_eq!(t.plan_notes, ["c2 goes back to its item"], "J4n's words on the parts are the card's");
         assert_eq!(t.part_steps["t9"].iter().map(|s| s.targets[0].as_str()).collect::<Vec<_>>(), ["go build ./cli"]);
         assert!(!p.stopped && PlanCard::of(&serde_json::json!({ "stopped": true })).stopped, "a stopped plan says so");
+        assert!(!p.nothing && PlanCard::of(&serde_json::json!({ "join": { "nothing": true } })).nothing, "a join left with nothing says so");
         let mut chats = ChatsModel::default();
         chats.list.push(Chat { id: "main".into(), turns, ..Chat::default() });
         assert_eq!(chats.part_chats("main", 6), ["c1", "c2"]);

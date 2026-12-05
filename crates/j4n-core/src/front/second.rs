@@ -114,6 +114,13 @@ impl Front {
                 }
             }
         }
+        let ids = |v: &[&crate::keeper::Item]| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        // every part was stopped in its chat and Main kept no part of its own: there is nothing to join, and no turn is started to say so
+        if laid.is_empty() && main.trim().is_empty() && held.iter().all(|i| i.block == super::validate::STOPPED) {
+            self.write(thread, "second.wire", Actor::Core, json!({ "sig": sig, "laid": [], "held": ids(&held), "task": null, "nothing": true }));
+            self.note(thread, "every part was stopped: nothing to join", "warn");
+            return;
+        }
         let Some(b) = self.binding(thread) else { return };
         let book = self.0.tasks.book();
         let mut joined: Vec<String> = Vec::new();
@@ -155,7 +162,6 @@ impl Front {
         let input = json!({ "second": { "round": 0, "line": if line.is_empty() { text.clone() } else { line.clone() }, "wire": sig, "joined": joined } });
         let said = self.begin(thread, &text, &b, &[], Turn { item: false, compact: false, fresh: false, carry: None, operator: false, brief: None, input: Some(input) });
         let task = if let Said::Started { task } = &said { Some(task.clone()) } else { None };
-        let ids = |v: &[&crate::keeper::Item]| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
         self.write(thread, "second.wire", Actor::Core, json!({ "sig": sig, "laid": ids(&laid), "held": ids(&held), "task": task }));
         let said = if held.is_empty() { format!("the chats' parts are laid in ({})", ids(&laid).join(", ")) } else { format!("laid in: {} · stopped, held: {}", if laid.is_empty() { "none".to_string() } else { ids(&laid).join(", ") }, ids(&held).join(", ")) };
         self.note(thread, &format!("{said}: Main joins what is here"), "accent");

@@ -1131,7 +1131,12 @@ impl Front {
     }
 
     /// [`turn`](Front::turn); `item`: the turn works on the current item of the open plan (a reply that touches none is not one).
-    fn turn_as(&self, thread: &str, text: &str, b: &Binding, keys: &[String], (item, compact, operator): (bool, bool, bool)) -> Said {
+    fn turn_as(&self, thread: &str, text: &str, b: &Binding, keys: &[String], flags: (bool, bool, bool)) -> Said {
+        self.turn_with(thread, text, b, keys, flags, None)
+    }
+
+    /// [`turn_as`](Front::turn_as) whose task, when one starts, carries `input` from its first write (a plan item's turn is the item's before it can stop).
+    fn turn_with(&self, thread: &str, text: &str, b: &Binding, keys: &[String], (item, compact, operator): (bool, bool, bool), input: Option<Json>) -> Said {
         let last = self.last_task(thread);
         // work that waits out a limit holds the line on a card: it is never left to wait behind it unsaid, nor started beside it. The inbox,
         // when it is on, has it first: its stop stops the task at once, and a line it keeps has its receipt
@@ -1157,7 +1162,7 @@ impl Front {
             return match row.state {
                 State::Running => match self.0.tasks.ctl(&row.id, Ctl::Steer(text.into()), Actor::Operator) {
                     Ok(()) => Said::Steered { task: row.id.clone() },
-                    Err(_) if self.0.tasks.book().get(&row.id).is_some_and(|r| r.state.is_terminal()) => return self.turn_as(thread, text, b, keys, (item, compact, operator)), // it ended between the look and the order: the line is the next turn
+                    Err(_) if self.0.tasks.book().get(&row.id).is_some_and(|r| r.state.is_terminal()) => return self.turn_with(thread, text, b, keys, (item, compact, operator), input), // it ended between the look and the order: the line is the next turn
                     Err(p) => self.refuse(thread, p.msg),
                 },
                 // words typed while an approval waits go to the doer with its answer; a bare answer word is never sent as words, and a choice or a
@@ -1170,7 +1175,7 @@ impl Front {
                 _ => self.busy(thread, &row.id, ""),
             };
         }
-        self.begin(thread, text, b, keys, Turn { item, compact, fresh: false, carry: None, operator, brief: None, input: None })
+        self.begin(thread, text, b, keys, Turn { item, compact, fresh: false, carry: None, operator, brief: None, input })
     }
 
     /// The question `task` waits on is an approval.

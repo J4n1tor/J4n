@@ -1612,6 +1612,8 @@ impl Engine {
         }
         spec.compact = compact;
         spec.input.as_object_mut().map(|o| (o.remove("reports"), o.remove("carry"), o.remove("context"))); // told once, with the turn that was resumed
+        // the turn a plan started for its item is the item's; a turn carried on after it is not, unless the plan marks it so
+        spec.input.as_object_mut().map(|o| o.remove("inline"));
         if matches!(by, Actor::Rule(_)) {
             // a task a rule carries on is the same piece of work: it has what the one before left of its time and its money, so
             // that carrying on again and again does not make the limits longer

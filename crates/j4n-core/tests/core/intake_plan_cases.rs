@@ -258,3 +258,113 @@ fn intake_plan_leaves_out_a_part_with_no_goal_and_starts_the_rest() {
     assert!(chat_tasks(&f).is_empty());
     assert!(f.notes().iter().any(|n| n.starts_with("no plan: no part has a goal (part-1)")), "{:?}", f.notes());
 }
+
+/// The rows of the chat `main` as the app gets them, and the plan's card among them.
+fn card(f: &Fx) -> Value {
+    let mut rows = j4n_core::front::rows::Rows::new();
+    rows.zone = Some(0);
+    f.rig.events().iter().filter(|e| e.thread.as_deref() == Some("main")).for_each(|e| rows.put(e));
+    rows.rows().iter().find_map(|r| r.data.as_ref().and_then(|d| d.get("plan_card")).cloned()).unwrap_or_else(|| panic!("no plan card\n{}", f.rig.dump()))
+}
+
+/// A plan of one part that is laid in, and the join that works until it is stopped; `stop` is pressed while the join runs.
+fn stopped_join(stop: impl Fn(&Rig3, &j4n_core::task::Row)) {
+    let report = json!({ "answer": "it is done", "found": [], "changed": "", "ran": [], "sure": "high", "open": [] }).to_string();
+    let held = Held::new();
+    let answer = plan(vec![json!({ "id": "part", "goal": "do the part and report", "paths": crate::branch_validate::A, "writes": ["src/a/1.rs"], "done": "it is done", "doer": "pi", "model": "", "mode": "write", "effort": "low", "features": [], "context": "brief", "checks": [] })], json!({}));
+    let claude = Scripted::with_caps("claude", caps(), [vec![vec![Beat::Session("claude-s".into()), crate::scripted::say(&answer), crate::scripted::end(&answer)]], vec![vec![Beat::Session("claude-s".into()), Beat::Forever]; 4]].concat());
+    let doers = vec![claude, doer("pi", &[&report]), doer("own", &[CLEAN; 6]), checker(4), chatty("cheap", &[READ])];
+    let f = fx_placed(doers, Some("pi"), vec![held.place()], |c| {
+        intake(c);
+        c.reviewer = j4n_core::front::Pin { doer: Some("own".into()), model: None };
+    });
+    let r = Rig3 { f, held };
+    assert_eq!(r.f.front.say("main", LINE), Said::Nothing, "{}", r.f.rig.dump());
+    r.until("the part was laid in", |r| r.item("c1").state == "merged");
+    let joining = |r: &Rig3| r.f.tasks().into_iter().find(|t| t.spec.goal.contains("Now join what is here"));
+    for _ in 0..20 {
+        if joining(&r).is_some() {
+            break;
+        }
+        r.f.front.plan_step("main");
+    }
+    let join = joining(&r).unwrap_or_else(|| panic!("the join turn\n{}", r.f.rig.dump()));
+    r.f.rig.until(&join.id, "ran", |t| t.state == j4n_core::task::State::Running);
+    stop(&r, &join);
+    r.f.rig.finished(&join.id);
+    let before = r.f.tasks().len();
+    for _ in 0..4 {
+        r.f.front.plan_step("main");
+    }
+    assert_eq!(r.f.tasks().len(), before, "nothing of the plan starts again: {}", r.f.rig.dump());
+    assert!(r.f.tasks().iter().all(|t| t.state.is_terminal()), "{}", r.f.rig.dump());
+    assert_eq!(events(&r.f, "plan.stopped").len(), 1, "the plan ends as a whole: {}", r.f.rig.dump());
+    assert_eq!(r.f.notes().iter().filter(|n| n.as_str() == "plan stopped: the join stopped").count(), 1, "{:?}", r.f.notes());
+    assert!(r.f.keeper.plan("main").is_some_and(|p| p.stopped.is_some()), "{}", r.f.rig.dump());
+    assert_eq!(card(&r.f)["stopped"], true, "the card says stopped");
+}
+
+#[test]
+fn a_stop_from_the_plan_card_while_the_join_runs_stops_the_whole_plan() {
+    stopped_join(|r, join| assert_eq!(r.f.front.control("main", &join.id, j4n_proto::Control::Abort), Said::Command("stop".into()), "{}", r.f.rig.dump()));
+}
+
+#[test]
+fn stop_typed_while_the_join_runs_stops_the_whole_plan() {
+    stopped_join(|r, _| assert!(matches!(r.f.front.say("main", ":stop"), Said::Command(_)), "{}", r.f.rig.dump()));
+}
+
+/// A plan of two parts that work until they are stopped; `:stop` is typed in the chat of each part `stop` names, one after the other.
+fn stopped_in_chats(stop: &[&str]) -> Fx {
+    let pi = Scripted::with_caps("pi", caps(), vec![vec![Beat::Session("pi-s".into()), Beat::Forever]; 6]);
+    let answer = plan(vec![part("api", &["api/app.py"], "high"), part("cli", &["cli/main.go"], "low")], json!({}));
+    let held = Held::new();
+    let f = fx_placed(vec![chatty("claude", &[&answer, "joined", "joined"]), pi, chatty("cheap", &[READ])], None, vec![held.place()], intake);
+    assert_eq!(f.say(LINE), Said::Nothing, "{}", f.rig.dump());
+    let chats = chat_tasks(&f);
+    assert_eq!(chats.len(), 2, "{}", f.rig.dump());
+    for c in &chats {
+        f.rig.until(&c.id, "ran", |r| r.state == j4n_core::task::State::Running);
+    }
+    let briefed = events(&f, "chat.briefed");
+    for id in stop {
+        let task = briefed.iter().find(|b| b["id"] == *id).and_then(|b| b["task"].as_str()).unwrap_or_else(|| panic!("the part {id}\n{}", f.rig.dump())).to_string();
+        let chat = chats.iter().find(|c| c.id == task).and_then(|c| c.spec.thread.clone()).expect("the part's chat");
+        assert!(matches!(f.front.say(&chat, ":stop"), Said::Command(_)), "{}", f.rig.dump());
+        f.rig.finished(&task);
+        for _ in 0..4 {
+            f.front.plan_step("main");
+            f.front.plan_step(&chat);
+        }
+    }
+    f
+}
+
+#[test]
+fn stop_typed_in_one_parts_chat_holds_that_part_and_the_rest_of_the_plan_goes_on() {
+    let f = stopped_in_chats(&["api"]);
+    let plan = f.keeper.plan("main").expect("the plan");
+    let item = |goal: &str| plan.items.iter().find(|i| i.goal.contains(goal)).cloned().unwrap_or_else(|| panic!("{plan:?}"));
+    let (api, cli) = (item("build the api"), item("build the cli"));
+    assert_eq!((api.state.as_str(), api.block.as_str()), ("blocked", "stopped"), "a stopped part stays stopped: {}", f.rig.dump());
+    assert_eq!(chat_tasks(&f).len(), 2, "the stopped part is not sent again: {}", f.rig.dump());
+    assert_eq!(cli.state, "running", "{}", f.rig.dump());
+    assert!(f.tasks().iter().any(|t| t.id == cli.task && !t.state.is_terminal()), "the other part works on: {}", f.rig.dump());
+    assert!(events(&f, "plan.stopped").is_empty(), "the plan as a whole is not stopped");
+    assert!(f.tasks().iter().all(|t| t.spec.doer != "claude" || t.spec.role.as_deref() == Some("split")), "Main is not woken to decide on a part the operator stopped: {}", f.rig.dump());
+}
+
+#[test]
+fn stop_typed_in_the_chat_of_every_part_leaves_the_join_nothing_and_it_says_so() {
+    let f = stopped_in_chats(&["api", "cli"]);
+    assert_eq!(chat_tasks(&f).len(), 2, "no stopped part is sent again: {}", f.rig.dump());
+    assert!(f.tasks().iter().all(|t| !t.spec.goal.contains("Now join what is here")), "no join turn: {}", f.rig.dump());
+    assert!(f.tasks().iter().all(|t| t.state.is_terminal()), "{}", f.rig.dump());
+    let wire = events(&f, "second.wire");
+    assert_eq!(wire.len(), 1, "{}", f.rig.dump());
+    assert_eq!((wire[0]["nothing"].as_bool(), wire[0]["task"].is_null()), (Some(true), true), "{}", wire[0]);
+    assert!(f.notes().iter().any(|n| n == "every part was stopped: nothing to join"), "{:?}", f.notes());
+    let card = card(&f);
+    assert_eq!(card["join"]["nothing"], true, "{card}");
+    assert!(card["parts"].as_array().is_some_and(|p| p.iter().all(|p| p["held"] == true)), "{card}");
+}

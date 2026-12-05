@@ -218,3 +218,33 @@ fn the_skills_drive_py_plays_the_reference_game_to_a_win_and_stops_a_game_that_b
     assert!(ev["host"].as_array().is_none_or(|r| r.iter().all(|r| r["tool"] != "term_send")), "{ev}");
     t.end("dv7b");
 }
+
+/// A task whose place is a box with a memory scope of its own (the sealed row starts with `systemd-run`) starts its program as the box
+/// made it: put in the drive's own scope, the box's `systemd-run` would find the names it reaches the user's manager by taken away by the
+/// outer scope's `env -u`. A stand-in `systemd-run` says what it was given and runs what follows its `--`.
+#[test]
+fn a_program_of_a_task_in_a_box_with_its_own_scope_starts_as_the_box_made_it_and_its_scope_reaches_the_manager() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("drive-scoped");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let run = bin.join("systemd-run");
+    std::fs::write(&run, "#!/bin/sh\necho \"scope xdg=[$XDG_RUNTIME_DIR]\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = std::process::Command::new("sh").args(["-c", "command -v env"]).output().unwrap();
+    std::os::unix::fs::symlink(String::from_utf8_lossy(&env.stdout).trim(), bin.join("env")).unwrap();
+    let walls = wall::Walls { mem: Some("1G".into()), path: Some(bin.display().to_string()), manager: vec![("XDG_RUNTIME_DIR".into(), "/run/user/1".into())] };
+    let t = Terms::new(walls, Redactor::new(), Duration::from_secs(600));
+    let d = DriveTools::new(t.clone(), None);
+    let site = Site::new("dvs", dir.path());
+    let sealed = run.display().to_string();
+    let boxed = move |l: Launch| Launch { argv: [sealed.clone(), "--user".into(), "--scope".into(), "--".into()].into_iter().chain(l.argv.clone()).collect(), ..l };
+    let out = d.run(&Call { id: "d".into(), name: "term_start".into(), args: json!({ "argv": ["cat"], "name": "c" }), bad: None }, &site, &boxed);
+    assert!(!out.error, "{}", out.text);
+    let (screen, how) = t.get("dvs", "c").unwrap().wait(&j4n_drive::term::Until::parse("text(scope)").unwrap(), Duration::from_secs(10));
+    std::thread::sleep(Duration::from_millis(300));
+    let rows = t.get("dvs", "c").unwrap().screen().rows.join("\n");
+    assert_eq!(how, "met", "{:?}", screen.rows);
+    assert!(rows.contains("scope xdg=[/run/user/1]") && !rows.contains("xdg=[]"), "one scope, the box's, and it reaches the manager:\n{rows}");
+    t.end("dvs");
+}

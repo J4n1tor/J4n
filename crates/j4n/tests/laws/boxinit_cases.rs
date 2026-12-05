@@ -2,7 +2,7 @@
 //! walls when it runs: a TCP connect only to the ports given, no abstract socket made outside, no file past its size. Then the sealed box
 //! with the helper, swept: no loopback port but the allowed ones and no abstract socket answers. Every listener a probe connects to that
 //! is meant to answer is the test's own; a host listener is only connected to where the wall must refuse it (no packet leaves then).
-//! No case makes a scope or a transient unit: the scope's words are `j4n-connect`'s pure cases.
+//! No case makes a scope or a transient unit but the sealed view's, where the user's systemd is reachable: the scope's words are `j4n-connect`'s pure cases.
 
 use j4n::boxinit::{Plan, parse};
 use j4n::pack::base;
@@ -367,5 +367,53 @@ fn boxinit_in_the_sealed_box_leaves_no_loopback_port_but_the_allowed_and_no_abst
     assert!(text.lines().filter(|l| l.starts_with("tcp-refused")).all(|l| l.ends_with(" EACCES")), "each port refused by the wall: {text}");
     assert!(text.lines().filter(|l| l.starts_with("abstract-refused")).all(|l| l.ends_with(" EPERM") || l.ends_with(" ECONNREFUSED")), "{text}");
     drop((proxy, other));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A view a `here` task makes (`j4n term view`) starts in the sealed box as shipped, J4n's helper first: its own memory scope where the
+/// user's systemd is reachable (the one case that makes a transient unit), the network cut, the box's mark, and a resize of its tab
+/// reaches the program behind bwrap's own session.
+#[test]
+fn a_view_of_a_here_task_starts_in_the_sealed_box_and_hears_a_resize() {
+    if !walls_here() || !Command::new("bwrap").args(["--ro-bind", "/", "/", "true"]).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("SKIPPED, not run: no Landlock ABI 6, python3 or bwrap");
+        return;
+    }
+    let tmp = std::env::temp_dir();
+    if tmp.starts_with("/tmp") {
+        eprintln!("SKIPPED, not run: TMPDIR is under /tmp, which the box empties");
+        return;
+    }
+    let base = tmp.join(format!("j4n-boxinit-view-{}", std::process::id()));
+    let (w, h) = (base.join("project"), base.join("home"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let mut row = sealed_row();
+    let scoped = std::env::var_os("XDG_RUNTIME_DIR").is_some();
+    if !scoped {
+        eprintln!("no user manager here: the view's case runs without the row's scope");
+        row.scope = Vec::new();
+    }
+    let inner: Arc<dyn Place> = Arc::new(Here::new(&h, &w, Cfg::default()));
+    let seal: Arc<dyn Place> = Arc::new(Boxed::new("sealed", inner, vec![row], &Settings::from_pairs([]), &h, &h.join(".j4n")).pinned(boxed::SEALED).helper(Path::new(env!("CARGO_BIN_EXE_j4n"))));
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let line = format!(
+        "echo boxed=[$J4N_BOXED]; python3 -c 'import socket\ntry:\n socket.create_connection((\"127.0.0.1\", {port}), timeout=2); print(\"net-open\")\nexcept OSError: print(\"net-cut\")'; trap 'echo winch $(stty size)' WINCH; echo ready; while :; do sleep 0.1; done",
+        port = near.local_addr().unwrap().port()
+    );
+    let site = j4n_core::place::Site::new("t1", &w);
+    let walls = j4n_drive::term::wall::Walls { mem: None, path: None, manager: j4n_drive::term::wall::Walls::manager() };
+    let (argv, launched, env) = j4n_connect::kitsock::view_launch(&|l| l, Some(&seal), &walls, &site, &line).expect("the sealed view's launch");
+    assert_eq!(launched.first().map(|w| w.ends_with("systemd-run")), Some(scoped), "{launched:?}");
+    let you = j4n_drive::term::Terms::operator(j4n_core::redact::Redactor::new());
+    let s = you.view(argv, launched, w.clone(), env).expect("the view starts");
+    let (screen, how) = s.wait(&j4n_drive::term::Until::parse("text(ready)").unwrap(), std::time::Duration::from_secs(15));
+    let text = screen.rows.join("\n");
+    assert_eq!(how, "met", "{text}");
+    assert!(text.contains("boxed=[bwrap-sealed]") && text.contains("net-cut"), "{text}");
+    s.resize(70, 20);
+    let (screen, how) = s.wait(&j4n_drive::term::Until::parse("text(winch)").unwrap(), std::time::Duration::from_secs(5));
+    assert!(how == "met" && screen.rows.iter().any(|r| r.contains("winch 20 70")), "{:?}", screen.rows);
+    you.end(j4n_drive::term::YOU);
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -204,6 +204,17 @@ pub struct TermRun {
     pub it: bool,
 }
 
+impl TermRun {
+    /// The colour its text is drawn in. Fragment Mono has no bold face and gpui 0.2.2 makes none (a bold asked of a family with one
+    /// weight draws regular), so bold is drawn as the bright colour of the first eight, as terminals long have; italic has its face.
+    pub fn text_colour(&self) -> Option<TermColour> {
+        match &self.fg {
+            Some(TermColour::Index(n)) if self.bold && *n < 8 => Some(TermColour::Index(n + 8)),
+            fg => fg.clone(),
+        }
+    }
+}
+
 /// The last move a session got, for the move strip.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -334,6 +345,17 @@ mod tests {
         assert!(m.to_open.is_empty(), "an ask opens one form");
         route_forms(&mut m, &open[1..]);
         assert_eq!(m.forms, vec!["c".to_string()], "an ask that went is forgotten");
+    }
+
+    /// Bold is drawn bright: the first eight colours take their bright eight; a bright, a cube colour, an RGB and the default stay.
+    #[test]
+    fn bold_is_drawn_bright() {
+        let run = |fg: Option<TermColour>, bold: bool| TermRun { fg, bold, ..TermRun::default() }.text_colour();
+        assert_eq!(run(Some(TermColour::Index(1)), true), Some(TermColour::Index(9)));
+        assert_eq!(run(Some(TermColour::Index(1)), false), Some(TermColour::Index(1)));
+        assert_eq!(run(Some(TermColour::Index(12)), true), Some(TermColour::Index(12)));
+        assert_eq!(run(Some(TermColour::Index(200)), true), Some(TermColour::Index(200)));
+        assert_eq!(run(None, true), None);
     }
 
     /// A tab that opens while the app watches comes forward; the tabs there at the first value do not.

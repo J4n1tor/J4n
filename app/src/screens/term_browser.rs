@@ -785,7 +785,7 @@ fn screen_line(t: &Tokens, sc: &TermScreen, n: usize, focused: bool) -> AnyEleme
         return div().h(px(GRID_ROW)).into_any_element();
     }
     let mut runs: Vec<(std::ops::Range<usize>, HighlightStyle)> = sc.runs.get(n).into_iter().flatten().filter(|r| r.to > r.from).map(|r| {
-        let (mut fg, mut bg) = (r.fg.as_ref().map(|c| t.term(c)), r.bg.as_ref().map(|c| t.term(c)));
+        let (mut fg, mut bg) = (r.text_colour().map(|c| t.term(&c)), r.bg.as_ref().map(|c| t.term(c)));
         if r.inv {
             (fg, bg) = (Some(bg.unwrap_or(t.ground)), Some(fg.unwrap_or(t.text)));
         }

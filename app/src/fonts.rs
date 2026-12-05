@@ -1,5 +1,5 @@
-//! The two families, embedded: Hanken Grotesk 400/600/800 for the UI, Fragment Mono 400 for code, the terminal and
-//! key hints. gpui on Linux matches a family by its exact name and never asks fontconfig, so both are added before the first
+//! The two families, embedded: Hanken Grotesk 400/600/800 for the UI, Fragment Mono 400 and its italic for code, the
+//! terminal and key hints. gpui on Linux matches a family by its exact name and never asks fontconfig, so both are added before the first
 //! window and named exactly ([`crate::parts::UI_FONT`], [`crate::parts::MONO_FONT`]). Licences: `assets/fonts/*-OFL.txt`.
 //! The wordmark is Hanken Grotesk ExtraBold too ([`crate::parts::wordmark`]).
 
@@ -7,11 +7,12 @@ use crate::parts::{MONO_FONT, UI_FONT};
 use gpui::App;
 use std::borrow::Cow;
 
-const FILES: [&[u8]; 4] = [
+const FILES: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/HankenGrotesk-Regular.ttf"),
     include_bytes!("../assets/fonts/HankenGrotesk-SemiBold.ttf"),
     include_bytes!("../assets/fonts/HankenGrotesk-ExtraBold.ttf"),
     include_bytes!("../assets/fonts/FragmentMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/FragmentMono-Italic.ttf"),
 ];
 
 pub fn add(cx: &mut App) {

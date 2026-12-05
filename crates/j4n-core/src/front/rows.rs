@@ -897,18 +897,26 @@ impl Rows {
     fn routed(&mut self, ev: &Ev) {
         let d = &ev.data;
         let task = s(d, "task");
-        if task.is_empty() {
-            return;
-        }
         if ev.kind == "second.wire" {
-            // the parts that were stopped are held, not laid in: the card does not say them done
+            // the parts that were stopped are held, not laid in: the card does not say them done; with every part stopped there is nothing to join
             let held: Vec<&str> = d.get("held").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+            let nothing = d.get("nothing").and_then(Json::as_bool) == Some(true);
+            if task.is_empty() && !nothing {
+                return;
+            }
             if let Some(card) = self.cards.last().and_then(|at| self.rows[*at].data.as_mut()).and_then(|c| c.get_mut("plan_card")) {
-                card["join"]["task"] = Json::from(task);
+                if nothing {
+                    card["join"]["nothing"] = Json::from(true);
+                } else {
+                    card["join"]["task"] = Json::from(task);
+                }
                 for p in card["parts"].as_array_mut().into_iter().flatten() {
                     p["held"] = Json::from(p.get("chat").and_then(Json::as_str).is_some_and(|c| held.contains(&c)));
                 }
             }
+            return;
+        }
+        if task.is_empty() {
             return;
         }
         let chat = s(d, "id");

@@ -257,6 +257,12 @@ pub struct Kept {
 
 impl Kept {
     pub fn start(script: impl Fn(&Seen, usize) -> KeptSay + Send + Sync + 'static) -> Kept {
+        Kept::start_with_heads(1, script)
+    }
+
+    /// [`Kept::start`], with each `HEAD` answered only once `together` of them have come (or after a long wait): the callers that get
+    /// connections ready are all on connections of their own by then, however slowly a loaded machine starts their threads.
+    pub fn start_with_heads(together: usize, script: impl Fn(&Seen, usize) -> KeptSay + Send + Sync + 'static) -> Kept {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -270,7 +276,7 @@ impl Kept {
                         conn.set_nonblocking(false).unwrap();
                         c2.fetch_add(1, Ordering::SeqCst);
                         let (s, sc) = (s2.clone(), script.clone());
-                        std::thread::spawn(move || keep(conn, &s, &*sc));
+                        std::thread::spawn(move || keep(conn, &s, &*sc, together));
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(2)),
                 }
@@ -299,7 +305,7 @@ impl Drop for Kept {
     }
 }
 
-fn keep(conn: TcpStream, seen: &Mutex<Vec<Seen>>, script: &KeptScript) {
+fn keep(conn: TcpStream, seen: &Mutex<Vec<Seen>>, script: &KeptScript, together: usize) {
     let Ok(mut out) = conn.try_clone() else { return };
     let mut reader = BufReader::new(conn);
     for on_conn in 0.. {
@@ -331,6 +337,10 @@ fn keep(conn: TcpStream, seen: &Mutex<Vec<Seen>>, script: &KeptScript) {
         let req = Seen { method, path, headers, body: String::from_utf8_lossy(&body).into_owned() };
         seen.lock().unwrap().push(req.clone());
         if req.method == "HEAD" {
+            let end = std::time::Instant::now() + Duration::from_secs(90);
+            while seen.lock().unwrap().iter().filter(|s| s.method == "HEAD").count() < together && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             if out.write_all(b"HTTP/1.1 405 X\r\nContent-Length: 0\r\n\r\n").is_err() {
                 return;
             }

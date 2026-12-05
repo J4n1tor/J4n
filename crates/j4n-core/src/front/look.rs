@@ -345,14 +345,14 @@ impl Front {
     pub(super) fn read_plain(&self, thread: &str, text: &str, keys: &[String]) -> Option<super::read::Read> {
         self.0.asked.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
         let cfg = self.0.cfg();
-        // the orchestrate ladder reads Main's lines under its switch; the intake reads every other plain line, in any thread and under any lanes
-        let ladder = cfg.orchestrate.look && self.main_works() && thread == cfg.thread;
-        let intake = !ladder && cfg.intake.read && !self.0.who.headless();
-        if !(ladder || intake) || !keys.is_empty() || text.trim().is_empty() || text.starts_with([':', '/', '@']) {
+        // the intake reads every plain line, in any thread and under any lanes, Main's under `orchestrate` too, as a fast read and then a strong one;
+        // the orchestrate ladder reads Main's lines only where the intake cannot: it is off, nobody is at the keyboard, or no doer of it is ready
+        // (claude's lean read measured p50 about 2.2 s, so it reads every line as pi does)
+        let pin = if cfg.intake.read && !self.0.who.headless() { self.intake_pin(thread) } else { None };
+        let ladder = pin.is_none() && cfg.orchestrate.look && self.main_works() && thread == cfg.thread;
+        if !(ladder || pin.is_some()) || !keys.is_empty() || text.trim().is_empty() || text.starts_with([':', '/', '@']) {
             return None;
         }
-        // the intake's doer: none ready, no read (claude's lean read measured p50 about 2.2 s, so it reads every line as pi does)
-        let pin = if intake { Some(self.intake_pin(thread)?) } else { None };
         if let Some(last) = self.settled(thread).is_none().then(|| self.last_task(thread)) {
             // as the order does with the line (`turn`): words go with the answer of an approval only; a bare answer word, and a line typed
             // while a choice or a question of words waits, are not sent

@@ -40,8 +40,8 @@ pub fn triggers(plan: &Plan) -> Vec<Trigger> {
     if !plan.open() {
         return Vec::new();
     }
-    // a part the part runner stopped is the operator's to decide, not a planner's
-    let held = |i: &crate::keeper::Item, r: &Rule| i.went.get(r.went).copied().filter(|n| *n >= r.at && (r.went != "blocked" || (i.state == "blocked" && !matches!(i.block.as_str(), "parts" | "unproven"))));
+    // a part the part runner or the operator stopped is the operator's to decide, not a planner's
+    let held = |i: &crate::keeper::Item, r: &Rule| i.went.get(r.went).copied().filter(|n| *n >= r.at && (r.went != "blocked" || (i.state == "blocked" && !matches!(i.block.as_str(), "parts" | "unproven" | crate::front::validate::STOPPED))));
     let all = plan.items.iter().flat_map(|i| RULES.iter().filter_map(move |r| held(i, r).map(|n| Trigger { rule: r.id, item: i.id.clone(), says: r.says, proof: i.proof.clone(), key: format!("{}:{}:{n}:r{}", r.id, i.id, plan.revs) })));
     all.filter(|t| !plan.handled.contains(&t.key)).collect()
 }

@@ -17,9 +17,18 @@ fn open(d: &Dirs) -> World {
     crate::support::opened(|| wire::open(setup.clone(), &opts, true, "main"))
 }
 
+/// Type `line`, wait for the run it starts to end, then for `answer` on the screen. The words of a case run before may already be on the
+/// screen, so the screen alone does not say this line was run; a line typed while the last run still works would be held.
 fn say(op: &mut Operator, world: &World, line: &str, answer: &str) -> String {
     crate::screen_drive::wait_idle(world);
+    let before = world.front.tasks().book().rows().len();
     op.type_line(line);
+    let end = std::time::Instant::now() + crate::support::PATIENCE;
+    while world.front.tasks().book().rows().len() <= before {
+        assert!(std::time::Instant::now() < end, "`{line}` started no run");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::screen_drive::wait_idle(world);
     op.until(answer, |s| s.contains(answer))
 }
 

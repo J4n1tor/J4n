@@ -615,10 +615,18 @@ impl Session {
         }
     }
 
-    /// Resize the screen and the PTY (the program gets `SIGWINCH`).
+    /// Resize the screen and the PTY (the program gets `SIGWINCH`, behind a wall that gave it a session of its own too).
     pub fn resize(&self, cols: u16, rows: u16) {
         let (cols, rows) = (cols.clamp(10, MAX_COLS), rows.clamp(3, MAX_ROWS));
         set_size(lock(&self.master).as_raw_fd(), cols, rows);
+        if self.pid > 0 && self.exited().is_none() {
+            for p in left_session(self.pid) {
+                // SAFETY: a signal whose default is to be ignored, to a process this session started (a descendant of its child)
+                unsafe {
+                    libc::kill(p, libc::SIGWINCH);
+                }
+            }
+        }
         lock(&self.emu).term.resize(Size(cols as usize, rows as usize));
         *lock(&self.seq) += 1;
         self.changed.notify_all();
@@ -666,6 +674,40 @@ impl Until {
             _ => Err("until is change, idle(ms), text(re) or exit".into()),
         }
     }
+}
+
+/// The operator's environment for a terminal of theirs: J4n's own, with the terminal's names set and no task's mark.
+fn their_env() -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "COLUMNS" | "LINES" | "J4N_IN_TASK")).collect();
+    env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
+    env
+}
+
+/// The processes under `leader` (the child, which leads the PTY's session) that are in another session: a wall that starts its program
+/// in a session of its own (bwrap `--new-session`, against a typed-in command) leaves it no controlling terminal, so the kernel's
+/// `SIGWINCH`, which goes to the PTY's foreground group, never reaches it. Read from `/proc` (`pid (comm) state ppid pgrp session …`).
+fn left_session(leader: i32) -> Vec<i32> {
+    let procs: Vec<(i32, i32, i32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            let mut f = stat.get(stat.rfind(')')? + 2..)?.split_whitespace().skip(1);
+            let ppid = f.next()?.parse().ok()?;
+            let sid = f.nth(1)?.parse().ok()?;
+            Some((pid, ppid, sid))
+        })
+        .collect();
+    let mut below = vec![leader];
+    let mut i = 0;
+    while i < below.len() {
+        let parent = below[i];
+        below.extend(procs.iter().filter(|(p, pp, _)| *pp == parent && !below.contains(p)).map(|(p, ..)| *p).collect::<Vec<_>>());
+        i += 1;
+    }
+    procs.iter().filter(|(p, _, sid)| *p != leader && *sid != leader && below.contains(p)).map(|(p, ..)| *p).collect()
 }
 
 fn set_size(fd: i32, cols: u16, rows: u16) {
@@ -735,8 +777,7 @@ impl Terms {
     /// Start a terminal of the operator's: `argv` (none: the operator's login shell, with the prompt marks where it can have them) in
     /// `cwd`, in the operator's own environment with the terminal's names set, as the lowest free name `1`…`6`.
     pub fn open(self: &Arc<Self>, argv: Vec<String>, cwd: PathBuf, cols: u16, rows: u16) -> Result<Arc<Session>, String> {
-        let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "COLUMNS" | "LINES" | "J4N_IN_TASK")).collect();
-        env.extend([("TERM".to_string(), "xterm-256color".to_string()), ("COLORTERM".to_string(), "truecolor".to_string())]);
+        let mut env = their_env();
         let argv = if argv.iter().all(|w| w.trim().is_empty()) { self.shell(&mut env) } else { argv };
         self.place(argv.clone(), argv, cwd, (cols, rows), env)
     }
@@ -768,11 +809,22 @@ impl Terms {
     /// Start the command line `line` in a terminal of the operator's, through their shell (`$SHELL -c`), in `cwd`: the line runs as it
     /// was written, its quotes, pipes and `&&` as the shell reads them.
     pub fn run(self: &Arc<Self>, line: &str, cwd: PathBuf) -> Result<Arc<Session>, String> {
+        self.run_walled(line, cwd, &|argv| Ok((argv, Vec::new())))
+    }
+
+    /// [`Terms::run`] behind walls: `wall` makes the argv that starts `$SHELL -c LINE` (a task's place puts it in the task's box) and
+    /// names it sets besides, or says why it cannot start. The operator's environment, as `run`'s.
+    pub fn run_walled(self: &Arc<Self>, line: &str, cwd: PathBuf, wall: &Wall<'_>) -> Result<Arc<Session>, String> {
         if line.trim().is_empty() {
             return Err("no command line to run".into());
         }
         let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-        self.open(vec![shell, "-c".into(), line.trim().to_string()], cwd, 0, 0)
+        let argv = vec![shell, "-c".into(), line.trim().to_string()];
+        let (launched, set) = wall(argv.clone())?;
+        let mut env = their_env();
+        env.retain(|(k, _)| !set.iter().any(|(s, _)| s == k));
+        env.extend(set);
+        self.place(argv, launched, cwd, (0, 0), env)
     }
 
     /// The app's pane is `cols` × `rows` now: the size a new session starts at.
@@ -1027,3 +1079,8 @@ fn spawn(spec: &Spec, launched: Vec<String>, red: Redactor) -> Result<Arc<Sessio
     }
     Ok(s)
 }
+
+/// What walls a program's argv: the argv to start and what its environment takes beyond the task's.
+pub type Wall<'a> = dyn Fn(Vec<String>) -> Result<Walled, String> + 'a;
+/// A walled start: its argv and the names its environment takes beyond the task's.
+pub type Walled = (Vec<String>, Vec<(String, String)>);

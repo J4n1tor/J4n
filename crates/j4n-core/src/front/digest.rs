@@ -141,8 +141,8 @@ impl Front {
         let cap = self.0.cfg().orchestrate.digest;
         for i in plan.items.iter().filter(|i| self.is_chat_item(i)) {
             // a piece sent back is already Main's: the plan starts it as a turn of Main with the reason in its words; a block is Main's to settle
-            // a part Main already decided on is not put to it again, whatever came of its word
-            let mut wake = i.state == "blocked" && !self.was_once(&format!("held-decided:{}", i.id));
+            // a part Main already decided on is not put to it again, whatever came of its word; a part the operator stopped in its chat was theirs to decide
+            let mut wake = i.state == "blocked" && i.block != super::validate::STOPPED && !self.was_once(&format!("held-decided:{}", i.id));
             let key = format!("{}:{}:{}", i.id, i.state, i.rev);
             if !(i.done() || wake) || self.digests().iter().any(|d| d.key == key) {
                 continue;
@@ -188,7 +188,7 @@ impl Front {
         }
         let Some(row) = self.last_task(thread).filter(|r| r.state == crate::task::State::Done { ok: true } && r.ended_ms.is_some_and(|t| t >= self.0.since_ms)) else { return };
         let Some(plan) = self.0.keeper.as_ref().and_then(|k| k.plan(thread)) else { return };
-        let held: Vec<&Item> = plan.items.iter().filter(|i| i.chat_part() && i.state == "blocked").collect();
+        let held: Vec<&Item> = plan.items.iter().filter(|i| i.chat_part() && i.state == "blocked" && i.block != super::validate::STOPPED).collect();
         if held.is_empty() || !self.once(&format!("held:{}", row.id)) {
             return;
         }

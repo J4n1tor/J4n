@@ -90,11 +90,12 @@ impl gpui::Element for Clipped {
     }
 }
 
-/// Words cut to `max_w` in the UI font at `size`, ending in `…` when cut: for a chip whose width follows its words up to a
-/// most (a box that [`one_line`] would leave empty, as it has no width of its own).
-pub fn fit_words(words: &str, size: f32, max_w: f32, cx: &App) -> SharedString {
+/// Words cut to `max_w` in the UI font at `size` and `weight`, ending in `…` when cut: for a chip whose width follows its words up to a
+/// most (a box that [`one_line`] would leave empty, as it has no width of its own). The weight is the one the words are drawn in,
+/// or a bolder face overruns the cut and loses its `…`.
+pub fn fit_words(words: &str, size: f32, weight: FontWeight, max_w: f32, cx: &App) -> SharedString {
     let text = SharedString::from(words.to_string());
-    let face = font(UI_FONT);
+    let face = gpui::Font { weight, ..font(UI_FONT) };
     let mut runs = vec![TextRun { len: text.len(), font: face.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None }];
     cx.text_system().line_wrapper(face, px(size)).truncate_line(text, px(max_w), "…", &mut runs)
 }

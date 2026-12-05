@@ -17,7 +17,8 @@
 //!   would open that same Log, and no other.
 //! - **The client** ([`ask`]) is what the command `j4n py` does: find the folder's socket, give the key, print the answer.
 //! - **The app's terminal** ([`term`], `j4n term run|read`): while the desktop app is attached, the socket of a doer with a shell is open
-//!   with the kit off too, and opens a tab of the operator's own terminals in the app for a command line, in the task's folder. The shell
+//!   with the kit off too, and opens a tab of the operator's own terminals in the app for a command line, in the task's folder and behind
+//!   the walls its doer's own shell has (`view`: a view the task made, walled as its programs are, in [`view_launch`]). The shell
 //!   line that carries it is the doer's like any other, so the Gate asks about it; what a rule blocks is refused here as well. A doer reads
 //!   back only the tabs its task opened, and never types into one.
 
@@ -31,11 +32,12 @@ use crate::model::doer::Tools;
 use crate::py::{self, PyTools};
 use j4n_core::doer::{Caps, Doer, Emit, Probe, Run, RunCtl, RunEv, StartCx};
 use j4n_core::gate::ReadOnly;
-use j4n_core::place::{Launch, Site};
+use j4n_core::place::{Launch, Place, Site};
 use j4n_core::state;
 use j4n_core::table::Problem;
 use j4n_core::task::Mode;
 use serde_json::{Value as Json, json};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -81,6 +83,29 @@ pub struct DeskTerms {
     pub you: Arc<Terms>,
     /// The walls of a view a task made (`j4n term view`) round the place's own: the memory scope and the network cut.
     pub walls: j4n_drive::term::wall::Walls,
+    /// The sealed box the view of a task that runs unwalled (`here`, a worktree) is put in, set once the places are made. Unset (J4n
+    /// has no box rows): such a view has the memory scope and the network cut alone.
+    pub seal: Arc<std::sync::OnceLock<Arc<dyn Place>>>,
+    /// The views of each task that are open or starting: when a task's last one ends, what the sealed box made for them (the covers of
+    /// its secret files) is let go, as no settle of the task reaches the sealed box.
+    pub views: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl DeskTerms {
+    /// One view of `task` ended, or did not start.
+    fn view_ended(&self, task: &str) {
+        let mut open = self.views.lock().unwrap_or_else(|e| e.into_inner());
+        let left = open.get_mut(task).map(|n| {
+            *n = n.saturating_sub(1);
+            *n
+        });
+        if left == Some(0) {
+            open.remove(task);
+            if let Some(seal) = self.seal.get() {
+                seal.let_go(task);
+            }
+        }
+    }
 }
 
 /// The most lines of a tab's screen `j4n term` prints.
@@ -159,7 +184,7 @@ impl Serving {
                 if let Some(Verdict::Block { why, .. }) = self.gate.as_ref().map(|g| g.check(&action(&self.doer, Verb::Shell, line, &self.task, &self.site, self.read_only))) {
                     return refuse(format!("not run: the Gate blocks `{line}` ({why})"));
                 }
-                let started = if verb == "run" { d.you.run(line, self.site.dir.clone()) } else { self.view(d, line) };
+                let started = if verb == "run" { self.run(d, line) } else { self.view(d, line) };
                 match started {
                     Ok(s) => {
                         opened().push((s.name.clone(), s.born));
@@ -182,17 +207,36 @@ impl Serving {
         }
     }
 
-    /// A view this task made, started as the drive tool starts a task's program: the place's walls asked for no network (a box cuts it
-    /// itself), then the memory scope and, where the place cut nothing, the network cut; the task's environment, not the operator's.
+    /// A line run where the operator sees it, behind the walls the doer's own shell has (the tool `run`): the place's, so a boxed task's
+    /// line runs in its box, the project writable and the network as the task has it; a task that runs unwalled runs it unwalled.
+    fn run(&self, d: &DeskTerms, line: &str) -> Result<Arc<Session>, String> {
+        let cwd = self.site.dir.clone();
+        d.you.run_walled(line, cwd.clone(), &|argv| {
+            let placed = self.walls.wrap(Launch::new(argv, cwd.clone(), Default::default()));
+            refused(&placed)?;
+            Ok((placed.argv, placed.env.into_iter().collect()))
+        })
+    }
+
+    /// A view this task made, walled as [`view_launch`] says, in a tab of the operator's.
     fn view(&self, d: &DeskTerms, line: &str) -> Result<Arc<Session>, String> {
-        if line.is_empty() {
-            return Err("no command line to run".into());
+        let task = self.site.task.clone();
+        *d.views.lock().unwrap_or_else(|e| e.into_inner()).entry(task.clone()).or_default() += 1;
+        let started = view_launch(&|l| self.walls.wrap(l), d.seal.get(), &d.walls, &self.site, line).and_then(|(argv, launched, env)| d.you.view(argv, launched, self.site.dir.clone(), env));
+        match &started {
+            Ok(s) => {
+                let (s, d) = (s.clone(), d.clone());
+                // looked at, not waited on: a wait would count as use and keep an idle tab from being let go
+                std::thread::spawn(move || {
+                    while s.exited().is_none() {
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                    d.view_ended(&task);
+                });
+            }
+            Err(_) => d.view_ended(&task),
         }
-        let argv: Vec<String> = vec!["/bin/sh".into(), "-c".into(), line.into()];
-        let placed = self.walls.wrap(Launch { no_net: true, ..Launch::new(argv.clone(), self.site.dir.clone(), Default::default()) });
-        let place_cuts = placed.argv != argv;
-        let launched = d.walls.argv(&placed.argv, place_cuts)?;
-        d.you.view(argv, launched, self.site.dir.clone(), crate::drivetool::child_env(&self.site))
+        started
     }
 
     fn handle(&self, stream: UnixStream) {
@@ -228,6 +272,38 @@ impl Serving {
         let reply = self.answer_held(&line, gone);
         done.store(true, Ordering::SeqCst);
         let _ = writeln!(&stream, "{reply}");
+    }
+}
+
+/// How a view a task made (`j4n term view LINE`) starts, as the drive tool starts a task's program: `place` (the task's place's walls)
+/// asked for no network (a box cuts it itself; a task that runs unwalled gets `seal`, the sealed box), then the memory scope and, where
+/// the place cut nothing, the network cut of `walls`; the task's environment, not the operator's. The argv a picker names, the argv that
+/// starts it, its environment.
+#[allow(clippy::type_complexity)]
+pub fn view_launch(place: &dyn Fn(Launch) -> Launch, seal: Option<&Arc<dyn Place>>, walls: &j4n_drive::term::wall::Walls, site: &Site, line: &str) -> Result<(Vec<String>, Vec<String>, Vec<(String, String)>), String> {
+    if line.is_empty() {
+        return Err("no command line to run".into());
+    }
+    let argv: Vec<String> = vec!["/bin/sh".into(), "-c".into(), line.into()];
+    let launch = Launch { no_net: true, ..Launch::new(argv.clone(), site.dir.clone(), Default::default()) };
+    let mut placed = place(launch.clone());
+    if placed.argv == argv
+        && let Some(seal) = seal
+    {
+        placed = seal.wrap(site, launch);
+    }
+    refused(&placed)?;
+    let (launched, more) = crate::drivetool::walled(&placed, &argv, walls)?;
+    let mut env = crate::drivetool::child_env(site);
+    env.extend(more);
+    Ok((argv, launched, env))
+}
+
+/// Why a launch the place's walls made does not run: a wall that cannot be put up here gives `/bin/false` with its reason.
+fn refused(placed: &Launch) -> Result<(), String> {
+    match placed.argv.as_slice() {
+        [f, why, ..] if f == "/bin/false" => Err(format!("not started: {}", why.trim_start_matches("j4n: "))),
+        _ => Ok(()),
     }
 }
 

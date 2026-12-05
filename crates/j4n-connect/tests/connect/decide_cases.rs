@@ -629,12 +629,12 @@ fn a_kept_connection_that_hears_nothing_fails_within_the_idle_wait() {
 
 #[test]
 fn getting_ready_opens_the_connections_a_line_s_questions_then_go_over_and_asks_nothing() {
-    let gw = Kept::start(|_, _| yes());
+    let gw = Kept::start_with_heads(4, |_, _| yes());
     let d = Arc::new(kept_decider(&gw, net(), vec![]));
     d.warm();
     let heads = || gw.seen().iter().filter(|s| s.method == "HEAD").count();
     let t = std::time::Instant::now();
-    while heads() < 4 && t.elapsed() < Duration::from_secs(5) {
+    while heads() < 4 && t.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(300));
@@ -689,17 +689,19 @@ fn asks_that_all_find_their_kept_connections_dropped_at_once_keep_the_new_ones_t
 
 #[test]
 fn a_decider_whose_key_is_read_live_is_got_ready_and_says_how_its_call_went() {
-    let gw = Kept::start(|_, _| yes());
+    // the four heads are answered together: on a loaded machine one of them could otherwise end before the last began and lend it its connection
+    let gw = Kept::start_with_heads(4, |_, _| yes());
     let (jev, keys) = live_decider(&gw.url());
     assert!(!jev.ready(), "made with no key, as where keys are read live");
     keys.put("jev", "k-typed-later");
     assert!(jev.ready(), "the key typed while J4n runs");
     jev.warm();
     let t = std::time::Instant::now();
-    while gw.seen().iter().filter(|s| s.method == "HEAD").count() < 4 && t.elapsed() < Duration::from_secs(5) {
+    while gw.seen().iter().filter(|s| s.method == "HEAD").count() < 4 && t.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    std::thread::sleep(Duration::from_millis(200));
+    // the client gives a connection back to its pool once it has read the head; nothing outside it says when, so the ask waits a while
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(gw.connections(), 4, "got ready through the wrapper of a live key");
     let (offer, _, trip) = jev.offer_traced(&question(AskShape::YesNo));
     assert_eq!(said(offer).0, Answer::Yes);

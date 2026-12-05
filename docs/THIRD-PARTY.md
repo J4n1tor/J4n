@@ -203,4 +203,4 @@ Their sources and versions, and the crates the app is built from (`app/Cargo.loc
 | font | files | license |
 |---|---|---|
 | Hanken Grotesk | `HankenGrotesk-Regular.ttf`, `HankenGrotesk-SemiBold.ttf`, `HankenGrotesk-ExtraBold.ttf` | SIL OFL 1.1 (`HankenGrotesk-OFL.txt`) |
-| Fragment Mono | `FragmentMono-Regular.ttf` | SIL OFL 1.1 (`FragmentMono-OFL.txt`) |
+| Fragment Mono | `FragmentMono-Regular.ttf`, `FragmentMono-Italic.ttf` | SIL OFL 1.1 (`FragmentMono-OFL.txt`) |

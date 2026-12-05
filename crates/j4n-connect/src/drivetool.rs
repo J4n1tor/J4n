@@ -98,6 +98,20 @@ fn fail(why: impl Into<String>) -> ToolOut {
     ToolOut { text: why.into(), error: true, ..ToolOut::default() }
 }
 
+/// The argv that starts a program the place's walls made (`placed`, of `argv`), and what its environment takes beyond the task's: a wall
+/// that makes a memory scope of its own (a sealed box row's `systemd-run`) starts as it is, given the names its scope reaches the user's
+/// systemd by, which the box takes away from the program; put in the outer scope, it would find them taken away before its own start.
+/// Any other gets the scope of `walls` and, where the place cut nothing, its network cut.
+pub(crate) fn walled(placed: &Launch, argv: &[String], walls: &j4n_drive::term::wall::Walls) -> Result<j4n_drive::term::Walled, String> {
+    let scoped = placed.argv.first().is_some_and(|w| Path::new(w).file_name().is_some_and(|n| n == "systemd-run"));
+    let launched = if scoped { placed.argv.clone() } else { walls.argv(&placed.argv, placed.argv != argv)? };
+    let mut env = placed.env.clone();
+    if scoped {
+        env.extend(walls.manager.iter().cloned());
+    }
+    Ok((launched, env.into_iter().collect()))
+}
+
 /// The child's whole environment: a terminal, no pager and no editor (both are ways to a shell), and no key of J4n's.
 pub(crate) fn child_env(site: &Site) -> Vec<(String, String)> {
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
@@ -159,13 +173,14 @@ impl DriveTools {
         let dim = |k: &str| call.args.get(k).and_then(Json::as_u64).map_or(0, |n| n.min(400) as u16);
         let placed = wrap(Launch { no_net: true, ..Launch::new(argv.clone(), cwd.clone(), Default::default()) });
         // a place that changed the launch (a box) cut its network itself, as `no_net` asks; `here` passes it unchanged
-        let place_cuts = placed.argv != argv;
-        let launched = match self.terms.walls.argv(&placed.argv, place_cuts) {
+        let (launched, more) = match walled(&placed, &argv, &self.terms.walls) {
             Ok(a) => a,
             Err(e) => return fail(e),
         };
+        let mut env = child_env(site);
+        env.extend(more);
         let project = in_project(&argv, &cwd);
-        let spec = Spec { task: site.task.clone(), name: name.clone(), argv: argv.clone(), cwd, cols: dim("cols"), rows: dim("rows"), env: child_env(site), project };
+        let spec = Spec { task: site.task.clone(), name: name.clone(), argv: argv.clone(), cwd, cols: dim("cols"), rows: dim("rows"), env, project };
         match self.terms.start(&spec, launched) {
             Err(e) => fail(e),
             Ok((sess, resumed)) => {

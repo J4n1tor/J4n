@@ -8,7 +8,7 @@ use super::turn::{GLYPH_W, eid, step_el};
 use crate::model::chat::{Block, PlanCard, PlanPart, Step, Turn};
 use crate::model::tasks::TaskGroup;
 use crate::model::{ModelLabel, RunState, Store};
-use crate::parts::{Dot, Press, age, caps, chip, model_label, one_line, sp, status_dot, ty, usd};
+use crate::parts::{Dot, Press, age, caps, chip, fit_words, model_label, one_line, sp, status_dot, ty, usd};
 use crate::source::{self, Outbox};
 use crate::theme::Theme;
 use gpui::prelude::FluentBuilder;
@@ -21,7 +21,7 @@ use std::collections::HashSet;
 const PIPE_W: f32 = 14.0;
 /// The column of the words before a line of the head (`roadmap`, `tip`).
 const LABEL_W: f32 = 64.0;
-/// A part's name is cut past this width, so its model and state keep their place.
+/// A part's name is cut with `…` past this width, so its model and state keep their place.
 const NAME_MAX: f32 = 160.0;
 /// Under each part, this many of its last steps.
 const PART_STEPS: usize = 2;
@@ -46,7 +46,7 @@ struct PartNow<'a> {
 
 /// The card of `card`, the plan of `turn` (item `ix` of the list).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: usize, open: &HashSet<String>, now: u64, s: &Store, store: &Entity<Store>, view: &WeakEntity<ChatView>) -> AnyElement {
+pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: usize, open: &HashSet<String>, now: u64, s: &Store, store: &Entity<Store>, view: &WeakEntity<ChatView>, cx: &App) -> AnyElement {
     let t = &theme.t;
     let line_h = (ty::ROW * ty::PROSE_LINE).round();
     let parts: Vec<PartNow> = card.parts.iter().map(|p| part_now(p, turn, s, now)).collect();
@@ -69,7 +69,7 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
             .collect()
     };
     let at_work = |p: &PartNow| !p.part.held && TaskGroup::of(p.state) != TaskGroup::Done;
-    let live = !card.stopped && if joined { TaskGroup::of(join_state) != TaskGroup::Done } else { parts.iter().any(at_work) || !checks.is_empty() };
+    let live = !card.stopped && !card.nothing && if joined { TaskGroup::of(join_state) != TaskGroup::Done } else { parts.iter().any(at_work) || !checks.is_empty() };
     let slot = |m: &ModelLabel| ModelLabel { slot: s.chats.doers.iter().position(|d| *d == m.agent).map_or(0, |n| (n % 6) as u8 + 1), model: short_model(&m.model), ..m.clone() };
 
     let right: Vec<String> = [(card.took_ms > 0).then(|| age(card.took_ms)), (card.usd_micros > 0).then(|| usd(card.usd_micros))].into_iter().flatten().collect();
@@ -150,7 +150,7 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
             .rounded(px(crate::parts::r::TAG))
             .whitespace_nowrap()
             .child(div().flex_none().text_color(t.text_faint).child(SharedString::from(format!("{}", n + 1))))
-            .child(div().flex_none().max_w(px(NAME_MAX)).overflow_hidden().text_ellipsis().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(SharedString::from(p.part.id.clone())))
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child(fit_words(&p.part.id, ty::ROW, FontWeight::SEMIBOLD, NAME_MAX, cx)))
             .child(model_label(t, &slot(&p.part.by)))
             .child(div().flex_1())
             .child(if p.part.held { state(theme, &turn.key, &format!("part{n}"), RunState::Waiting, 0, "held".into()) } else { state(theme, &turn.key, &format!("part{n}"), p.state, p.ms, String::new()) });
@@ -165,12 +165,8 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
         }
     }
     let waits: Vec<String> = parts.iter().enumerate().filter(|(_, p)| at_work(p)).map(|(n, _)| (n + 1).to_string()).collect();
-    let waits_on = match (joined, waits.is_empty(), checks.is_empty()) {
-        (false, ..) if card.stopped => "stopped".to_string(),
-        (true, _, _) | (false, true, true) => String::new(),
-        (false, false, _) => format!("waits on {}", waits.join(", ")),
-        (false, true, false) => "waits on the checks".to_string(),
-    };
+    let waits_on = join_words(card, joined, &waits, checks.is_empty());
+    let join_state = if card.nothing && !joined { RunState::Stopped } else { join_state };
     tree = tree.child(
         branch(theme, if parts.is_empty() { Pipe::On } else { Pipe::Last }, line_h + sp::S6).child(
             div()
@@ -189,7 +185,7 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
     );
     col = col.child(tree);
     // GATHER: the joined answer follows as the turn's words; until it comes, a dash
-    let gathered = join_state == RunState::Done || turn.blocks.iter().any(|b| matches!(b, Block::Text { .. }));
+    let gathered = card.nothing || join_state == RunState::Done || turn.blocks.iter().any(|b| matches!(b, Block::Text { .. }));
     col = col.child(
         div()
             .flex()
@@ -226,6 +222,18 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
         }
     }
     col.into_any_element()
+}
+
+/// What the join's row says beside its state: stopped, nothing to join (every part was stopped in its chat), what it waits on, or
+/// nothing once it began.
+fn join_words(card: &PlanCard, joined: bool, waits: &[String], no_checks: bool) -> String {
+    match (joined, waits.is_empty(), no_checks) {
+        (false, ..) if card.nothing => "nothing to join".to_string(),
+        (false, ..) if card.stopped => "stopped".to_string(),
+        (true, _, _) | (false, true, true) => String::new(),
+        (false, false, _) => format!("waits on {}", waits.join(", ")),
+        (false, true, false) => "waits on the checks".to_string(),
+    }
 }
 
 /// The newest task of a part: its state and time, and its last steps, from this turn (a part sent back works here) or its chat.
@@ -349,7 +357,19 @@ fn open_chat(store: &Entity<Store>, chat: &str, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::short_model;
+    use super::{join_words, short_model};
+    use crate::model::chat::PlanCard;
+
+    /// A join left with nothing says so in its row; a stopped plan, a waiting join and one at work say theirs.
+    #[test]
+    fn the_join_row_says_nothing_to_join() {
+        let nothing = PlanCard { nothing: true, ..PlanCard::default() };
+        assert_eq!(join_words(&nothing, false, &[], true), "nothing to join");
+        let stopped = PlanCard { stopped: true, ..PlanCard::default() };
+        assert_eq!(join_words(&stopped, false, &["1".into()], true), "stopped");
+        assert_eq!(join_words(&PlanCard::default(), false, &["1".into(), "3".into()], true), "waits on 1, 3");
+        assert_eq!(join_words(&PlanCard::default(), true, &[], true), "");
+    }
 
     #[test]
     fn a_model_is_said_short() {

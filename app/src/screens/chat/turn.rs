@@ -54,7 +54,7 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     let project = crate::source::live::attached().unwrap_or_default();
     for (n, piece) in pieces.iter().enumerate() {
         answer = answer.child(match piece {
-            Shown::Block(Block::Plan(card)) => super::plan::card(&theme, &snap.id, turn, card, ix, &snap.open, snap.now, s, store, view),
+            Shown::Block(Block::Plan(card)) => super::plan::card(&theme, &snap.id, turn, card, ix, &snap.open, snap.now, s, store, view, cx),
             Shown::Block(block) => block_el(&t, block, tail.filter(|_| n + 1 == pieces.len())),
             Shown::Steps(run) => steps_feed(&t, run, &project).into_any_element(),
             Shown::Earlier { n, open } => earlier(&t, &turn.key, *n, *open, ix, view).into_any_element(),

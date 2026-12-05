@@ -575,3 +575,25 @@ fn read_strong_unsure_puts_its_own_readings_on_the_card() {
     let task = f.rig.finished(&task.id);
     assert!(task.spec.goal.contains("do the thing\n\nWhat the operator means, in their words: write the README"), "{}", task.spec.goal);
 }
+
+#[test]
+fn read_under_orchestrate_mains_line_takes_the_intake_read_fast_then_strong_and_not_the_decider_ladder() {
+    // the Decider is sure of every question, so the ladder would settle the line with no model; the intake reads it instead
+    let both = |c: &mut Cfg| {
+        looking(c);
+        strong(c);
+    };
+    let f = fx_deciding(vec![chatty("claude", &["done"]), chatty("cheap", &[r#"{"kind":"direct","sure":0.5,"why":"maybe"}"#]), chatty("strong", &[r#"{"kind":"answer","why":"a reply"}"#])], Some(SURE), both);
+    assert!(f.front.main_works(), "Main works its lines under orchestrate");
+    f.turn("make it faster");
+    let l = &looked(&f)[0];
+    assert_eq!((l["intake"].as_bool(), l["decided"].as_str(), l["decision"].as_str()), (Some(true), Some("strong"), Some("answer")), "{l}");
+    assert!(l["read"]["kind"]["by"].as_str().is_none_or(|b| !b.starts_with("decider:")), "no Decider settles the kind: {l}");
+    let steps = model_steps(&f);
+    assert_eq!(steps.iter().filter(|r| r.spec.doer == "cheap").count(), 1, "the fast read: {}", f.rig.dump());
+    assert_eq!(strong_steps(&f).len(), 1, "the strong read: {}", f.rig.dump());
+    // with the intake off, the ladder still reads Main's lines
+    let f = fx_deciding(vec![chatty("claude", &["done"]), chatty("cheap", &["{}"])], Some(SURE), looking);
+    f.turn("fix the typo in the readme");
+    assert_eq!(looked(&f)[0]["read"]["kind"]["by"], "decider:jev", "{}", f.rig.dump());
+}

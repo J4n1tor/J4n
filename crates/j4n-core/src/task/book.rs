@@ -340,6 +340,8 @@ fn row_value(r: &Row, children: &[String], checked: bool) -> Value {
         ("applied".to_string(), Value::Bool(r.applied.is_some())),
         // its work is checked by a task of its own: a step of a flow that has a check step, or a flow whose check step ran
         ("checked".to_string(), Value::Bool(checked || r.spec.input.get("checked").and_then(Json::as_bool) == Some(true))),
+        // it is the turn of a plan's inline item from its start: the plan owns what comes after it, before the plan has marked it (a rule asks it)
+        ("inline".to_string(), Value::Bool(r.spec.input.get("inline").is_some())),
     ]);
     let mut put = |k: &str, v: Option<Value>| {
         if let Some(v) = v {
