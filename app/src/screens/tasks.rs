@@ -1,17 +1,14 @@
-//! Tasks (TK1, with the OPERATOR marks), the Tasks panel, the Log (L1) and Ctrl+K (K1 + K2). One view per slot, each in
-//! its own file under `tasks/`; this file registers them and binds their keys.
-//!
-//! The shell focuses only the chat's field and Ctrl+K's, so the Tasks and the Log take focus themselves when their surface comes
-//! forward or Ctrl+K closes over them: their keys, and the shell's own (Ctrl+K, Esc), need a focused element that is drawn.
+//! The Tasks panel (TK1, with the OPERATOR marks), the Log panel (L1) and Ctrl+K (K1 + K2). One view per slot, each in its
+//! own file under `tasks/`; this file registers them and binds their keys. The shell gives a panel the keys when its button
+//! or key shows it.
 
 mod list;
 mod log;
 mod palette;
-mod panel;
 
 use super::{Pane, Registry, Slot};
 use crate::model::{Store, Surface};
-use gpui::{App, AppContext, Entity, KeyBinding, Window, actions};
+use gpui::{App, AppContext, Entity, FocusHandle, KeyBinding, Window, actions};
 
 actions!(
     tasks,
@@ -48,25 +45,24 @@ pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window,
     cx.bind_keys([KeyBinding::new("shift-enter", OpenAside, Some("Palette")), KeyBinding::new("tab", SwitchMode, Some("Palette"))]);
 
     let chat_field = reg.focus(Slot::Chat(Pane::Left)).cloned();
-    let tasks = cx.new(|cx| list::TasksView::new(store.clone(), chat_field.clone(), cx));
-    reg.put_focus(Slot::Tasks, tasks.read(cx).focus.clone());
-    reg.put(Slot::Tasks, tasks);
-
-    let log = cx.new(|cx| log::LogView::new(store.clone(), cx));
-    reg.put_focus(Slot::Log, log.read(cx).focus.clone());
-    reg.put(Slot::Log, log);
-
-    panel_views(reg, store, cx);
+    panel_views(reg, store, chat_field.clone(), cx);
 
     let palette = cx.new(|cx| palette::PaletteView::new(store.clone(), chat_field, cx));
     reg.put_focus(Slot::Palette, palette.read(cx).field_focus(cx));
     reg.put(Slot::Palette, palette);
 }
 
-pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, cx: &mut App) {
-    let panel = cx.new(|cx| panel::TasksPanel::new(store.clone(), cx));
-    reg.put_focus(Slot::TasksPanel, panel.read(cx).focus.clone());
-    reg.put(Slot::TasksPanel, panel);
+/// The Tasks and Log panels' views. `chat_field`: the message box Enter on a task hands the keys to, in the main window only
+/// (a panel's own window has none to focus).
+pub fn panel_views(reg: &mut Registry, store: &Entity<Store>, chat_field: Option<FocusHandle>, cx: &mut App) {
+    let tasks = cx.new(|cx| list::TasksView::new(store.clone(), chat_field, cx));
+    reg.put_focus(Slot::Tasks, tasks.read(cx).focus.clone());
+    reg.put(Slot::Tasks, tasks);
+
+    let log = cx.new(|cx| log::LogView::new(store.clone(), cx));
+    reg.put_focus(Slot::Log, log.read(cx).focus.clone());
+    reg.put_focus(Slot::LogFind, log.read(cx).find_focus(cx));
+    reg.put(Slot::Log, log);
 }
 
 /// Brings a chat to the front as the tab in focus, opening its tab again if it was closed.
@@ -77,30 +73,6 @@ pub(crate) fn show_chat(s: &mut Store, id: &str) {
         s.ui.front(n);
     }
     s.ui.surface = Surface::Chat;
-}
-
-/// When a surface should take focus: it has just come forward, or Ctrl+K has just closed over it.
-struct Forward {
-    surface: Surface,
-    last: (Surface, bool),
-}
-
-impl Forward {
-    fn new(surface: Surface, s: &Store) -> Forward {
-        Forward { surface, last: (s.ui.surface, s.ui.palette_open) }
-    }
-
-    /// Whether the surface is in front now with nothing over it.
-    fn shown(&self, s: &Store) -> bool {
-        s.ui.surface == self.surface && !s.ui.palette_open
-    }
-
-    /// True once each time the surface comes forward.
-    fn came(&mut self, s: &Store) -> bool {
-        let was = self.last.0 == self.surface && !self.last.1;
-        self.last = (s.ui.surface, s.ui.palette_open);
-        self.shown(s) && !was
-    }
 }
 
 #[cfg(test)]
@@ -114,7 +86,8 @@ mod tests {
     fn the_tasks_fixtures_load_with_their_states() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
         let full = fixture::load(&dir.join("tasks.json")).expect("tasks.json reads");
-        assert!(full.tasks.view.done_open && full.tasks.group(TaskGroup::Done).count() >= 5, "Done open with rows");
+        assert!(full.tasks.view.done && full.tasks.group(TaskGroup::Done).count() >= 5, "Done listed with rows");
+        assert!(full.ui.panels.tasks.shown && full.ui.panels.log.shown, "the Tasks and Log panels shown");
         assert!(full.log.view.open.is_some() && !full.log.view.kind.is_empty(), "a Log row open under a chip");
         assert!(full.palette.view.ask && !full.palette.view.query.is_empty(), "K2 with a sentence");
         let find = fixture::load(&dir.join("tasks-find.json")).expect("tasks-find.json reads");

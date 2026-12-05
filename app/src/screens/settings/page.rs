@@ -60,12 +60,12 @@ impl SettingsPage {
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&find, |_, _, cx| cx.notify()),
-            // Enter on the find field keeps its words; with one row found it also acts on that row (`act_on_found`).
-            cx.subscribe_in(&find, window, |this: &mut SettingsPage, field, Submit(text): &Submit, window, cx| {
+            // Enter on the find field keeps its words and only filters: acting on the one row found would undo a change just made
+            // to that row by a click, when Enter is pressed out of habit.
+            cx.subscribe_in(&find, window, |this: &mut SettingsPage, field, Submit(text): &Submit, _, cx| {
                 let text = text.clone();
-                field.update(cx, |f, cx| f.set_text(text.clone(), cx));
+                field.update(cx, |f, cx| f.set_text(text, cx));
                 this.pinned = None;
-                this.act_on_found(&text, window, cx);
             }),
             cx.subscribe_in(&editor, window, |this: &mut SettingsPage, _, Submit(text): &Submit, window, cx| this.typed(text, window, cx)),
             cx.on_blur(&editor_focus, window, |this: &mut SettingsPage, _, cx| this.end_edit(cx)),
@@ -118,28 +118,6 @@ impl SettingsPage {
             s.settings.view.menu.clear();
             cx.notify();
         });
-    }
-
-    /// Enter in the find field when the words find one row: a switch flips, a choice steps to its next option, a value row
-    /// opens its field. The keyboard's road to a change, as a click on the control is the pointer's. A locked row or a key is
-    /// left as it is; more rows found, Enter only filters.
-    fn act_on_found(&mut self, find: &str, window: &mut Window, cx: &mut Context<SettingsPage>) {
-        let theme = cx.theme().clone();
-        let found: Vec<Setting> = rows_with_app(&self.store.read(cx).settings.rows, &theme).into_iter().filter(|r| r.found(find)).collect();
-        let [row] = found.as_slice() else { return };
-        if row.locked.is_some() || row.secret || find.trim().is_empty() {
-            return;
-        }
-        match row.kind {
-            SettingKind::Bool => set(&self.store, &row.key, Json::from(!row.on()), cx),
-            SettingKind::Choice if !row.choices.is_empty() => {
-                let now = row.words();
-                let next = row.choices.iter().position(|c| *c == now).map_or(0, |at| (at + 1) % row.choices.len());
-                set(&self.store, &row.key, Json::from(row.choices[next].clone()), cx);
-            }
-            SettingKind::Choice => {}
-            _ => self.begin_edit(row, window, cx),
-        }
     }
 
     fn begin_edit(&mut self, row: &Setting, window: &mut Window, cx: &mut Context<SettingsPage>) {
@@ -404,7 +382,7 @@ impl SettingsPage {
         block
     }
 
-    /// One setting: name (and `waits for a restart`), one line, the reason when locked, the control on the right.
+    /// One setting: name (and `applies when running tasks finish`), one line, the reason when locked, the control on the right.
     fn row(&self, row: &Setting, view: &crate::model::settings::SettingsView, slots: &[(String, u8)], theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
         let t = &theme.t;
         let locked = row.locked.is_some();
@@ -415,7 +393,7 @@ impl SettingsPage {
             name.child(div().text_color(t.text).child(SharedString::from(row.name.clone())))
         };
         if row.waits {
-            name = name.child(div().text_size(px(ty::CAPS)).text_color(t.text_faint).child("waits for a restart"));
+            name = name.child(div().text_size(px(ty::CAPS)).text_color(t.text_faint).child("applies when running tasks finish"));
         }
         let mut words = div().flex().flex_col().gap(px(sp::S2)).flex_1().min_w(px(0.0)).child(name);
         if !row.help.is_empty() {

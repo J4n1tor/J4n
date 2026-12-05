@@ -18,8 +18,9 @@ use std::path::PathBuf;
 
 const USAGE: &str = "usage: j4n-app [--fixture FILE] [--screen NAME] [--size WxH] [--palette NAME] [--mode dark|light] [--private off|on|bars] [--steps live|folded] [--no-motion] [--project NAME]
   --fixture FILE  show a fixture (app/fixtures/*.json) instead of a running J4n
-  --screen NAME   open on: shell chat split approval[-open|-closed][:X[n]] tasks[-open] log palette settings usage connect packs first-run terminal browser,
-                  then panels to show, after commas: `chat,waiting,terminal` (one that cannot dock opens as the drawer)
+  --screen NAME   open on: shell chat split approval[-open|-closed][:X[n]] tasks[-open] log palette settings usage connect packs first-run terminal browser
+                  (tasks, log, terminal and browser show their panel over the chat), then panels to show, after commas:
+                  `chat,waiting,terminal` (one that cannot dock opens as the drawer)
   --size WxH      the window's size in logical pixels (default 1280x800)
   --palette NAME  tidewater verdigris lichen damson sumi (default tidewater)
   --mode          dark or light (default: dark, or the mode chosen in the app)
@@ -89,16 +90,17 @@ fn open_on(store: &mut Store, screen: &str) -> Result<(), String> {
     let mut parts = screen.split(',');
     let screen = parts.next().unwrap_or_default();
     for name in parts {
-        let panel = Panel::by_name(name).ok_or_else(|| format!("--screen {name}: no such panel (waiting tasks terminal browser)"))?;
+        let panel = Panel::by_name(name).ok_or_else(|| format!("--screen {name}: no such panel (waiting tasks log terminal browser)"))?;
         store.show_panel(panel);
     }
     if screen.starts_with("approval") {
         return screens::approval::open_on(store, screen);
     }
-    // the Tasks page with Done and J4n's own helper tasks open, for a shot of every row
+    // the Tasks panel with Done and J4n's own helper tasks listed, for a shot of every row
     if screen == "tasks-open" {
-        (store.tasks.view.done_open, store.tasks.view.helpers) = (true, true);
-        store.ui.surface = Surface::Tasks;
+        (store.tasks.view.done, store.tasks.view.helpers) = (true, true);
+        store.ui.surface = Surface::Chat;
+        store.show_panel(Panel::Tasks);
         return Ok(());
     }
     let ui = &mut store.ui;
@@ -108,8 +110,8 @@ fn open_on(store: &mut Store, screen: &str) -> Result<(), String> {
             ui.surface = Surface::Chat;
             ui.split = true;
         }
-        "tasks" => ui.surface = Surface::Tasks,
-        "log" => ui.surface = Surface::Log,
+        "tasks" => store.show_panel(Panel::Tasks),
+        "log" => store.show_panel(Panel::Log),
         "palette" => ui.palette_open = true,
         "settings" => ui.surface = Surface::Settings,
         "usage" => ui.surface = Surface::Usage,
@@ -163,6 +165,7 @@ fn main() {
             remember::Read::Found(r) => {
                 store.ui.panels = r.panels();
                 store.ui.split = r.split;
+                (store.tasks.view.done, store.tasks.view.helpers) = (r.tasks.done, r.tasks.helpers);
                 file_look = Some(r.look);
             }
             remember::Read::None => {}

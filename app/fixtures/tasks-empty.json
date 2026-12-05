@@ -1,6 +1,7 @@
 {
  "ui": {
-  "surface": "tasks"
+  "surface": "chat",
+  "panels": { "tasks": { "shown": true }, "log": { "shown": true, "side": "bottom" } }
  },
  "chats": {
   "list": [

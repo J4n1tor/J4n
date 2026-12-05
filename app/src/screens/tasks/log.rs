@@ -1,11 +1,11 @@
-//! The Log, L1: the stream, one line per event (seq 44 · age 40 · kind 96 · text, 12 px, padding 5 12), kind chips on
+//! The Log panel, L1: the stream, one line per event (seq 44 · age 40 · kind 96 · text, 12 px, padding 5 12), kind chips on
 //! top, `/` finds. A row opens its raw `data` in mono under it on `sunken`. The list is virtual and stays at the bottom while new
 //! events come.
 
 use super::list::ROW_LINE;
-use super::{Forward, Next, Open, Prev};
+use super::{Next, Open, Prev};
+use crate::model::Store;
 use crate::model::tasks::{LogRow, LogView as LogState};
-use crate::model::{Store, Surface};
 use crate::parts::{MONO_FONT, PageKey, Press, TextField, age, chip, find_box, page_list, r, sp, ty, with_key};
 use crate::shell::keys::BackToInput;
 use crate::theme::{ThemeExt, Tokens};
@@ -35,8 +35,6 @@ pub struct LogView {
     /// The rows that pass the chip and the find, as indices into the store's events, and their seqs.
     shown: Rc<Vec<usize>>,
     seqs: Vec<u64>,
-    fwd: Forward,
-    want_focus: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -48,13 +46,8 @@ impl LogView {
             f.set_text(words, cx);
             f
         });
-        let fwd = Forward::new(Surface::Log, store.read(cx));
-        let want_focus = fwd.shown(store.read(cx));
         let subs = vec![
             cx.observe(&store, |this: &mut LogView, store, cx| {
-                if this.fwd.came(store.read(cx)) {
-                    this.want_focus = true;
-                }
                 let words = store.read(cx).log.view.find.clone();
                 if this.find.read(cx).text() != words {
                     this.find.update(cx, |f, cx| f.set_text(words, cx));
@@ -80,8 +73,6 @@ impl LogView {
             list: ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)),
             shown: Rc::new(Vec::new()),
             seqs: Vec::new(),
-            fwd,
-            want_focus,
             _subs: subs,
         };
         view.refresh(cx);
@@ -115,6 +106,11 @@ impl LogView {
         }
         self.shown = Rc::new(shown);
         self.seqs = seqs;
+    }
+
+    /// The find field's handle: the shell takes the keys from it when the Log is no longer drawn.
+    pub fn find_focus(&self, cx: &gpui::App) -> FocusHandle {
+        self.find.focus_handle(cx)
     }
 
     fn state(&self, cx: &Context<LogView>) -> LogState {
@@ -300,9 +296,6 @@ fn row(t: &Tokens, e: &LogRow, open: bool, selected: bool, now: u64, view: WeakE
 
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<LogView>) -> impl IntoElement {
-        if std::mem::take(&mut self.want_focus) {
-            window.focus(&self.focus);
-        }
         let t = cx.theme().t;
         let state = self.state(cx);
         let total = self.store.read(cx).log.events.len();
@@ -383,13 +376,6 @@ impl Render for LogView {
             .on_action(cx.listener(|this, _: &Prev, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(window, cx)))
-            // Esc: the shell closes what is open and hands the keys to the chat's field, which is not drawn here, so this
-            // surface takes them back on its next draw.
-            .on_action(cx.listener(|this, _: &BackToInput, _, cx| {
-                this.want_focus = true;
-                cx.notify();
-                cx.propagate();
-            }))
             .flex()
             .flex_col()
             .size_full()

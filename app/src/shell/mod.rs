@@ -1,6 +1,6 @@
 //! The window: header 36 · the rail (64 with names from 1024 wide, 44 of icons from 604) · the chat area (tab strip 30 +
-//! surface, two chats when split) · the panels · under 604 a bar of the same items, 44 high · status line 26. Waiting on you, Tasks, Terminal and Browser are panels, hidden until their button in the status
-//! line or their key shows them; where a shown panel goes is [`layout::place`]'s call. With none shown the chat has the
+//! surface, two chats when split) · the panels · under 604 a bar of the same items, 44 high · status line 26. Waiting on you,
+//! Tasks, the Log, Terminal and Browser are panels, hidden until their button in the status line or their key shows them; where a shown panel goes is [`layout::place`]'s call. With none shown the chat has the
 //! whole width.
 
 pub mod keys;
@@ -30,6 +30,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const TAB_H: f32 = 30.0;
+/// How many panels there are: each has its handle, its side, whether it is out and whether it has the keys.
+const PANELS: usize = Panel::ALL.len();
 /// The Ctrl+K overlay: its width, its most height and its distance from the top.
 const PALETTE_W: f32 = 640.0;
 const PALETTE_MAX_H: f32 = 420.0;
@@ -101,7 +103,7 @@ impl Keep {
 
     fn now(&self, s: &Store, theme: &Theme) -> Remembered {
         let look = Look::kept(Look::of(theme), &self.start_look, self.file_look.as_ref());
-        Remembered::of(&s.ui.panels, s.ui.split, look)
+        Remembered::of(&s.ui.panels, s.ui.split, look, remember::TaskChips { done: s.tasks.view.done, helpers: s.tasks.view.helpers })
     }
 }
 
@@ -111,7 +113,7 @@ pub struct Shell {
     focus: FocusHandle,
     /// Each panel's own handle, on the panel's frame: it holds the keys when nothing in the panel takes them (a topic not
     /// served), and it tells whether the keys are in the panel at all.
-    panel_focus: [FocusHandle; 4],
+    panel_focus: [FocusHandle; PANELS],
     drag: Option<Drag>,
     /// The surface in front and whether Ctrl+K was open, as last seen: the keys move to a surface when it comes forward.
     last: (Surface, bool),
@@ -130,7 +132,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(store: Entity<Store>, reg: Registry, mut keep: Option<Keep>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let focus = cx.focus_handle();
-        let panel_focus = [cx.focus_handle(), cx.focus_handle(), cx.focus_handle(), cx.focus_handle()];
+        let panel_focus = std::array::from_fn(|_| cx.focus_handle());
         let s = store.read(cx);
         let last = (s.ui.surface, s.ui.palette_open);
         // The keys start where the window opens: Ctrl+K's field, a card focused at start (`--screen approval:A`, as a card
@@ -334,7 +336,7 @@ impl Shell {
         let young = |at: u64| at > 0 && now.saturating_sub(at) < 60_000;
         // A notice is drawn again once after it runs out, so it goes on time.
         let notice = s.run.notice.as_ref().is_some_and(|n| now.saturating_sub(n.at_ms) < crate::model::panels::NOTICE_MS + 1_500);
-        let log_shown = s.ui.surface == Surface::Log;
+        let log_shown = s.in_sight(Panel::Log);
         notice
             || s.asks.cards.iter().any(|c| young(c.asked_ms))
             || s.tasks.list.iter().any(|t| t.state.runs() && young(t.started_ms))
@@ -377,7 +379,8 @@ impl Shell {
         let s = self.store.read(cx);
         let slot = match p {
             Panel::Waiting => Some(Slot::Waiting),
-            Panel::Tasks => Some(Slot::TasksPanel),
+            Panel::Tasks => Some(Slot::Tasks),
+            Panel::Log => Some(Slot::Log),
             Panel::Terminal if s.serves("term") => Some(Slot::Terminal),
             _ => None,
         };
@@ -543,7 +546,9 @@ impl Render for Shell {
         // A panel that is no longer drawn here (the window narrowed, it went out to its own window) cannot keep the keys: the
         // message box takes them. Its handles are asked directly too: a handle no longer drawn is in no frame to contain it.
         let (win, app): (&Window, &App) = (window, cx);
-        let undrawn_focused = |p: Panel| self.panel_focused(p, win, app) || self.panel_focus[p as usize].is_focused(win) || self.panel_inner(p, app).is_focused(win);
+        let log_find = |p: Panel| p == Panel::Log && self.reg.focus(Slot::LogFind).is_some_and(|f| f.is_focused(win));
+        let undrawn_focused =
+            |p: Panel| self.panel_focused(p, win, app) || self.panel_focus[p as usize].is_focused(win) || self.panel_inner(p, app).is_focused(win) || log_find(p);
         if Panel::ALL.into_iter().any(|p| !lay.drawn(p) && undrawn_focused(p)) {
             cx.defer_in(window, |this, window, cx| window.focus(this.front_focus(cx)));
         }
@@ -627,7 +632,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Tab8, _, cx| this.tab(7, cx)))
             .on_action(cx.listener(|this, _: &Tab9, _, cx| this.tab(8, cx)))
             .on_action(cx.listener(|this, _: &GoChats, _, cx| this.ui(cx, |s| s.go(Group::Chats))))
-            .on_action(cx.listener(|this, _: &GoTasks, _, cx| this.ui(cx, |s| s.go(Group::Tasks))))
             .on_action(cx.listener(|this, _: &GoSettings, _, cx| this.ui(cx, |s| s.go(Group::Settings))))
             .on_action(cx.listener(|this, _: &GoConnect, _, cx| this.ui(cx, |s| s.go(Group::Connect))))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
@@ -652,6 +656,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &ToggleWaiting, window, cx| this.toggle(Panel::Waiting, true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTasks, window, cx| this.toggle(Panel::Tasks, true, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleLog, window, cx| this.toggle(Panel::Log, true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle(Panel::Terminal, true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleBrowser, window, cx| this.toggle(Panel::Browser, true, window, cx)))
             .on_action(cx.listener(|this, _: &PopOut, window, cx| this.pop_out_focused(window, cx)))
@@ -717,11 +722,11 @@ struct View {
     notice: Option<Notice>,
     attention_ms: u64,
     /// The side each panel docks to.
-    sides: [Dock; 4],
+    sides: [Dock; PANELS],
     /// Which panels are out in their own windows.
-    outs: [bool; 4],
+    outs: [bool; PANELS],
     /// Which panel has the keys: its header says so, so a panel key that only moves the keys there is seen to act.
-    keys: [bool; 4],
+    keys: [bool; PANELS],
 }
 
 /// A chat's tab.
@@ -761,7 +766,7 @@ impl Store {
             attention_ms: self.run.attention_ms,
             sides: Panel::ALL.map(|p| self.ui.panels.get(p).side),
             outs: Panel::ALL.map(|p| self.ui.panels.get(p).out && self.ui.panels.get(p).shown),
-            keys: [false; 4],
+            keys: [false; PANELS],
         }
     }
 
@@ -829,7 +834,8 @@ impl Shell {
     }
 
     /// The groups, never hidden: a rail of icons over their names (from 1024 wide) or of icons alone (from 604), else a
-    /// bar above the status line. Chats carries the count of chats running. A click and Alt+1…4 run [`Store::go`].
+    /// bar above the status line. Chats carries the count of chats running. A click and Alt+1, Alt+3, Alt+4 run
+    /// [`Store::go`]; Tasks is a panel, in the status line.
     fn nav(&self, s: &View, theme: &Theme, form: Nav, cx: &mut Context<Shell>) -> Div {
         let t = &theme.t;
         let current = s.surface.group();
@@ -842,7 +848,6 @@ impl Shell {
                 let (glyph, tip) = match g {
                     Group::Chats if running > 0 => (Icon::Chats, format!("Chats · {running} running · Alt+1")),
                     Group::Chats => (Icon::Chats, "Chats · Alt+1".to_string()),
-                    Group::Tasks => (Icon::Tasks, "Tasks page · Alt+2".to_string()),
                     Group::Settings => (Icon::Settings, "Settings · Alt+3".to_string()),
                     Group::Connect => (Icon::Connect, "Connect · Alt+4".to_string()),
                 };
@@ -965,7 +970,7 @@ impl Shell {
         strip.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.start_drag(edge, ev, cx)))
     }
 
-    /// The right dock: one column the body's full height, its panels stacked Waiting, Tasks, Browser, Terminal.
+    /// The right dock: one column the body's full height, its panels stacked Waiting, Tasks, Log, Browser, Terminal.
     fn right_dock(&self, s: &View, t: &Tokens, lay: &Layout, cx: &mut Context<Shell>) -> Div {
         let last_open = lay.right.iter().rposition(|st| st.body > 0.0);
         let mut col = div().relative().flex().flex_col().flex_none().w(px(lay.right_w)).overflow_hidden().bg(t.ground).border_l_1().border_color(t.border_subtle);
@@ -1053,7 +1058,7 @@ impl Shell {
         let tone = |live: Count| if stale { Count::Stale } else { live };
         // Under 604 the buttons are icons and badges; the tooltip names them.
         let named = lay.nav != Nav::Bar;
-        let tasks_tip = if s.running > 0 { format!("Tasks panel · {} running · Ctrl+J", s.running) } else { "Tasks panel · Ctrl+J".to_string() };
+        let tasks_tip = if s.running > 0 { format!("Tasks · {} running · Ctrl+J or Alt+2", s.running) } else { "Tasks · Ctrl+J or Alt+2".to_string() };
         let waiting_tip = match (stale, s.asks) {
             (true, _) => "J4n is not there: these cards may be stale · Ctrl+Shift+A".to_string(),
             (false, 0) => "Waiting on you · Ctrl+Shift+A".to_string(),
@@ -1064,24 +1069,11 @@ impl Shell {
             (Panel::Tasks, Icon::Tasks, "Tasks", counted(theme, "badge-tasks", s.running, tone(Count::Running), None), tasks_tip),
             // A new card pulses the badge twice.
             (Panel::Waiting, Icon::Waiting, "Waiting", counted(theme, "badge-waiting", s.asks, tone(Count::Waiting), (!stale).then_some(s.attention_ms)), waiting_tip),
+            (Panel::Log, Icon::Log, "Log", None, "Log · Ctrl+Shift+L".to_string()),
             (Panel::Terminal, Icon::Terminal, "Terminal", None, served_tip(s.term_served, "Terminal · Ctrl+`", "J4n serves no terminal yet · Ctrl+`")),
             (Panel::Browser, Icon::Browser, "Browser", None, served_tip(s.browser_served, "Browser · Ctrl+B", "J4n serves no browser yet · Ctrl+B")),
         ];
         let pad = if named { sp::S8 } else { sp::S6 };
-        let log = div()
-            .id("go-log")
-            .flex()
-            .items_center()
-            .gap(px(sp::S4))
-            .h(px(BUTTON_H))
-            .px(px(pad))
-            .rounded(px(r::TAG))
-            .text_color(t.text_muted)
-            .press(&t)
-            .tooltip(|_, cx| cx.new(|_| Tip("Log".into())).into())
-            .child(icon(Icon::Log, STATUS_ICON, t.text_muted))
-            .when(named, |d| d.child("Log"))
-            .on_click(cx.listener(|this, _, _, cx| this.ui(cx, |st| st.ui.surface = Surface::Log)));
         div()
             .flex()
             .flex_none()
@@ -1121,7 +1113,6 @@ impl Shell {
                     .when(on, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(px(sp::S2)).bg(t.accent)))
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle(p, false, window, cx)))
             }))
-            .child(log)
             .child(div().flex_1())
             .child(div().min_w(px(0.0)).overflow_hidden().pr(px(sp::S4)).text_color(right.1).child(SharedString::from(right.0)))
     }
@@ -1242,6 +1233,27 @@ pub(crate) fn frame(p: Panel, body: Body, at: At, served: bool, side: Dock, keys
             }),
             _ => window::pop_out(&st, p, cx),
         });
+    // Hidden from where it is: out in its window, the window closes and the panel docks back hidden.
+    let st = store.clone();
+    let close = div()
+        .id(("panel-close", p as usize))
+        .flex_none()
+        .h(px(BUTTON_H))
+        .px(px(sp::S6))
+        .flex()
+        .items_center()
+        .rounded(px(r::TAG))
+        .text_size(px(ty::ROW))
+        .text_color(t.text_muted)
+        .press_with(t, |d| d.text_color(t.text))
+        .tooltip(move |_, cx| cx.new(|_| Tip("hide".into())).into())
+        .child("×")
+        .on_click(move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                if at == At::Window { s.out_closed(p) } else { s.hide_panel(p) }
+                cx.notify();
+            })
+        });
     let folded = body == Body::Folded;
     let head = div()
         .id(("panel-head", p as usize))
@@ -1257,7 +1269,7 @@ pub(crate) fn frame(p: Panel, body: Body, at: At, served: bool, side: Dock, keys
         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(if keys { t.focus } else if served { t.text } else { t.text_muted }).child(p.title()))
         .child(div().flex_1().min_w(px(0.0)).overflow_hidden().children(head_view))
         .when(!folded && at == At::Docked, |d| d.child(switch))
-        .when(!folded, |d| d.child(out))
+        .when(!folded, |d| d.child(out).child(close))
         .when(folded, |d| {
             // A folded panel opens on a click, and folds another.
             d.press(t)
@@ -1270,7 +1282,8 @@ pub(crate) fn frame(p: Panel, body: Body, at: At, served: bool, side: Dock, keys
         _ => {
             let slot = match p {
                 Panel::Waiting => Slot::Waiting,
-                Panel::Tasks => Slot::TasksPanel,
+                Panel::Tasks => Slot::Tasks,
+                Panel::Log => Slot::Log,
                 Panel::Terminal => Slot::Terminal,
                 Panel::Browser => Slot::Browser,
             };
@@ -1364,8 +1377,6 @@ fn front_focus<'a>(reg: &'a Registry, shell: &'a FocusHandle, surface: Surface) 
 fn slot_of(surface: Surface) -> Slot {
     match surface {
         Surface::Chat => Slot::Chat(Pane::Left),
-        Surface::Tasks => Slot::Tasks,
-        Surface::Log => Slot::Log,
         Surface::Settings => Slot::Settings,
         Surface::Usage => Slot::Usage,
         Surface::Connect => Slot::Connect,
@@ -1375,7 +1386,7 @@ fn slot_of(surface: Surface) -> Slot {
 }
 
 /// A name on hover with its key: a rail or bar item's, a status-line button's.
-struct Tip(SharedString);
+pub(crate) struct Tip(pub SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Tip>) -> impl IntoElement {

@@ -176,7 +176,7 @@ pub struct Rows {
     /// The rows of the plans' cards.
     cards: Vec<usize>,
     /// An approval's word that waits, by its lane, for the command it is about: a doer that names its call by a description reports the command apart.
-    held: HashMap<String, (String, &'static str, usize)>,
+    held: HashMap<String, (String, &'static str, bool, usize)>,
     /// The group view: the lanes that still worked when a newer line was typed, by key, and the line they now hang from.
     moved: HashMap<String, String>,
 }
@@ -769,8 +769,8 @@ impl Rows {
             "guard.alert" => self.alert(ev),
             // the answer stands on the row of the question
             "ask.answered" | "ask.note" => {}
-            // in the group view the Gate's yes is the word on the step it let run
-            "gate.verdict" if self.group.is_some() && s(d, "verdict") == "allow" => {}
+            // the Gate's yes is the mark on the step it let run
+            "gate.verdict" if s(d, "verdict") == "allow" => {}
             // a view the screen draws and keeps up to date (`/usage`): the row says which, the server puts the value in it
             "chat.view" => {
                 let (turn, key) = (self.turn_key(ev), self.key(ev));
@@ -1178,34 +1178,37 @@ impl Rows {
         }
     }
 
-    /// The group view: an approval the Gate, a rule or the operator said yes to is no row of its own but one word at the right of the step it let
-    /// run, the call of its lane that waits for it: `✓ allowed`, or `✓ you` for the operator's. A no, a Decider's or a model's answer, and a question
-    /// whose step is not known keep their row, which says who answered.
+    /// An approval the Gate, a rule or the operator answered is no row of its own but one mark at the right of the step it is about, the call of
+    /// its lane that waits for it: `✓ allowed`, `✓ you` for the operator's yes, `✗ you` for the operator's no. The command is said once, on its
+    /// step. A Decider's or a model's answer, and a question whose step is not known, keep their row, which says who answered.
     fn answered(&mut self, ev: &Ev, ask: &str, at: usize) {
-        let Some((lane, target)) = self.approvals.get(ask).filter(|_| self.group.is_some() && s(&ev.data, "answer").eq_ignore_ascii_case("yes")) else { return };
+        let answer = s(&ev.data, "answer").to_ascii_lowercase();
+        let yes = answer == "yes";
+        let Some((lane, target)) = self.approvals.get(ask).filter(|_| yes || answer == "no") else { return };
         let word = match &ev.by {
             crate::change::Actor::Operator => "you",
             _ if s(&ev.data, "via") == "human" => "you",
-            crate::change::Actor::Rule(_) => "allowed",
+            crate::change::Actor::Rule(_) if yes => "allowed",
+            crate::change::Actor::Rule(_) => "denied",
             _ => return,
         };
         // only on the call the approval is about: its words and the approval's target agree; a doer that names its call otherwise keeps the row
         let about = |r: &Row| r.cells.first().is_some_and(|c| !target.is_empty() && !c.text.is_empty() && (c.text.contains(target.as_str()) || target.contains(c.text.as_str())));
         let Some(step) = self.calls.get(lane).and_then(|c| c.last()).map(|(_, r)| *r).filter(|r| about(&self.rows[*r])) else {
-            let held = (target.clone(), word, at);
+            let held = (target.clone(), word, yes, at);
             self.held.insert(lane.clone(), held);
             return;
         };
-        self.worded(step, word, at);
+        self.worded(step, word, yes, at);
     }
 
     /// The word of an answered approval on its step, `at` the question's row, which the group view leaves out from now on. A step with a word of
     /// its own is not merged with its neighbours, which would show their names and a count in place of it; a bare tick of the step gives way to it.
-    fn worded(&mut self, step: usize, word: &'static str, at: usize) {
+    fn worded(&mut self, step: usize, word: &'static str, yes: bool, at: usize) {
         let r = &mut self.rows[step];
         r.merge = false;
         r.cells.retain(|c| !(c.icon == "done" && c.text.is_empty()));
-        r.cells.push(Cell::with_icon("yes", word, Tone::Good));
+        r.cells.push(if yes { Cell::with_icon("yes", word, Tone::Good) } else { Cell::with_icon("no", word, Tone::Bad) });
         let key = self.rows[at].key.clone();
         self.dropped.insert(key);
     }
@@ -1412,8 +1415,8 @@ impl Rows {
         cells.push(if exit == 0 { Cell::with_icon("done", "", Tone::Good) } else { Cell::with_icon("no", exit.to_string(), Tone::Bad) });
         let at = self.step(ev, By::Doer, cells);
         let cmd = s(d, "cmd").trim();
-        if let Some((_, word, q)) = ev.task.as_deref().and_then(|t| self.held.remove(t)).filter(|(t, _, _)| !cmd.is_empty() && (cmd.contains(t.as_str()) || t.contains(cmd))) {
-            self.worded(at, word, q);
+        if let Some((_, word, yes, q)) = ev.task.as_deref().and_then(|t| self.held.remove(t)).filter(|(t, _, _, _)| !cmd.is_empty() && (cmd.contains(t.as_str()) || t.contains(cmd))) {
+            self.worded(at, word, yes, q);
         }
         let out: Vec<&str> = s(d, "out").lines().collect();
         let from = out.len().saturating_sub(OUT_LINES);

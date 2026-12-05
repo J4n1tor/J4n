@@ -104,7 +104,7 @@ fn approval(f: &mut Feed, task: &str, q: &str, cmd: &str, answer: &str, by: Acto
 }
 
 #[test]
-fn an_approval_the_gate_or_you_answered_is_one_word_at_the_right_of_its_step_and_a_no_keeps_its_row() {
+fn an_approval_the_gate_or_you_answered_is_one_mark_at_the_right_of_its_step_in_every_view() {
     let mut f = Feed::new();
     ship(&mut f);
     // the Gate allowed the open `git status --short`
@@ -123,12 +123,13 @@ fn an_approval_the_gate_or_you_answered_is_one_word_at_the_right_of_its_step_and
         assert!(line(&s, "make release").contains("✓ you"), "{s}");
         // the question and the Gate's verdict are no rows of their own once answered yes
         assert!(!s.contains("allow Bash: git status") && !s.contains("allow Bash: ./scripts") && !s.contains("allow shell"), "{s}");
-        // a no keeps its row, which says it
-        assert!(line(&s, "allow Bash: git push").contains("no"), "{s}");
+        // a no is a mark too: the command is said once, on its step
+        assert!(line(&s, "git push").contains("✗ you") && !s.contains("allow Bash: git push"), "{s}");
     }
-    // the plain view keeps every row
+    // the plain view (one chat, no orchestrate) marks the steps the same way and repeats no command
     let plain = screen(rows::fold(f.all.iter()).rows(), 120, 30);
-    assert!(plain.contains("allow Bash: git status --short?") && plain.contains("allow shell git status --short") && !plain.contains("✓ allowed"), "{plain}");
+    assert!(line(&plain, "git status --short").contains("✓ allowed") && line(&plain, "make release").contains("✓ you"), "{plain}");
+    assert!(!plain.contains("allow Bash: git status --short?") && !plain.contains("allow shell git status --short"), "{plain}");
 }
 
 /// The board's moment: Main ended its work for the first line and the review of it on another doer still works when `ship it` is typed.

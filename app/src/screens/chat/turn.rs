@@ -3,14 +3,14 @@
 //! and the held strip. A turn J4n split names the item count, a done-when line with `n of m left`, and the items.
 
 use super::{ChatView, Snap, live_strip};
-use crate::model::chat::{Block, Feed, Held, Item, Live, STREAMING_MS, Shown, Split, Step, Turn, shown};
+use crate::model::chat::{Block, Feed, Held, Item, Live, STREAMING_MS, Shown, Split, Step, StepMark, Turn, shown};
 use crate::model::{Mark, MarkKind, RunState, Store};
 use crate::parts::{Dot, MONO_FONT, Press, UI_FONT, age, agent_dot, appear, caps, caret_shown, chip, kc, mark, model_label, one_line, place, r, sp, status_dot, ty, usd, with_key};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use std::collections::HashSet;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, ElementId, Font, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    AnyElement, App, AppContext, Div, ElementId, Font, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, StyledText, TextRun, WeakEntity, div, font, px, relative,
 };
 
@@ -49,15 +49,14 @@ pub(super) fn item(snap: &Snap, ix: usize, view: &WeakEntity<ChatView>, store: &
     let live_feed = theme.steps == Feed::Live;
     let feed = if live_feed && turn.blocks.iter().any(|b| matches!(b, Block::Step(_))) { Feed::Live } else { Feed::Folded };
     let open_steps = snap.open.contains(&format!("steps:{}", turn.key));
-    let pieces = shown(turn, feed, open_steps);
+    let pieces = shown(turn, feed);
     let last_is_prose = matches!(pieces.last(), Some(Shown::Block(Block::Text { .. } | Block::Note { .. })));
     let project = crate::source::live::attached().unwrap_or_default();
     for (n, piece) in pieces.iter().enumerate() {
         answer = answer.child(match piece {
-            Shown::Block(Block::Plan(card)) => super::plan::card(&theme, &snap.id, turn, card, ix, &snap.open, snap.now, s, store, view, cx),
+            Shown::Block(Block::Plan(card)) => super::plan::card(&theme, &snap.id, turn, card, snap.now, s, store, view, cx),
             Shown::Block(block) => block_el(&t, block, tail.filter(|_| n + 1 == pieces.len())),
-            Shown::Steps(run) => steps_feed(&t, run, &project).into_any_element(),
-            Shown::Earlier { n, open } => earlier(&t, &turn.key, *n, *open, ix, view).into_any_element(),
+            Shown::Steps(run) => steps_feed(&t, run, &project, &snap.open, ix, view).into_any_element(),
         });
     }
     if let Some(colour) = tail.filter(|_| !last_is_prose) {
@@ -269,7 +268,7 @@ fn block_el(t: &Tokens, block: &Block, tail: Option<Hsla>) -> AnyElement {
     }
 }
 
-/// A verdict on the turn, one line: `✗ blocked git push` in `error` (`✓ you allowed …` in `ok`, `! held at its stop` in
+/// A verdict on the turn, one line: `✗ blocked git push` in `error` (`✓ you answered …` in `ok`, `! held at its stop` in
 /// `warn`), the line in mono cut with `…`, and the reason under it, past the glyph.
 fn verdict(t: &Tokens, no: bool, held: bool, said: &str, line: &str, why: &str) -> Div {
     let (glyph, colour) = match (held, no) {
@@ -567,13 +566,26 @@ fn steps(t: &Tokens, lines: &[String]) -> Div {
 
 /// The verb's column in a step line: room for `thinking`.
 const VERB_W: f32 = 52.0;
-/// A shell line shows this many of its last lines of output.
-const OUT_SHOWN: usize = 3;
-
-/// Steps one after another, as one column on the turn's rule: `▸ read  src/router.rs`, `▸ run  cargo test` with its last
-/// lines of output under it, `◆ thinking` with two lines of the reasoning.
-fn steps_feed(t: &Tokens, run: &[&Step], project: &str) -> Div {
-    feed_column(t).children(run.iter().map(|s| step_el(t, s, project)))
+/// Steps one after another, as one column on the turn's rule, one line each: `▸ read  src/router.rs`, `▸ run  cargo test
+/// 0.4s ✓`, `◆ thinking` with two lines of the reasoning. A step with output opens it on a click.
+fn steps_feed(t: &Tokens, run: &[&Step], project: &str, opened: &HashSet<String>, ix: usize, view: &WeakEntity<ChatView>) -> Div {
+    feed_column(t).children(run.iter().map(|s| {
+        let key = format!("out:{}", s.key);
+        let open = opened.contains(&key);
+        let line = step_el(t, s, project, open);
+        if s.out.iter().all(|l| l.trim().is_empty()) {
+            return line.into_any_element();
+        }
+        let v = view.clone();
+        line.id(eid(&s.key, "step"))
+            .rounded(px(r::TAG))
+            .press(t)
+            .on_click(move |_, _, cx| {
+                let key = key.clone();
+                v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
+            })
+            .into_any_element()
+    }))
 }
 
 /// The rule the feed's lines hang from, as the folded steps' list has it.
@@ -581,7 +593,8 @@ fn feed_column(t: &Tokens) -> Div {
     div().flex().flex_col().gap(px(sp::S4)).border_l_2().border_color(t.border_subtle).pl(px(sp::S12)).text_size(px(ty::ROW))
 }
 
-pub(super) fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
+/// A step's line; `open`, all its output under it. Closed, a failed step shows its last line of output, the others none.
+pub(super) fn step_el(t: &Tokens, step: &Step, project: &str, open: bool) -> Div {
     let line_h = (ty::ROW * ty::PROSE_LINE).round();
     let (glyph, colour) = match (step.icon.as_str(), step.failed) {
         (_, true) => ("✗", t.error),
@@ -605,6 +618,8 @@ pub(super) fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
             let rest = paths.first().map(|p| p.split_once(' ').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
             lead(head.whitespace_nowrap()).child(one_line(rest, line_h).flex_1().font_family(MONO_FONT).text_color(t.text))
         }
+        // a shell call before its command is known says what it is for, in words, not as a command
+        "run" if !step.ran && step.out.is_empty() => lead(head.whitespace_nowrap()).child(one_line(paths.first().cloned().unwrap_or_default(), line_h).flex_1().text_color(t.text_muted)),
         _ => lead(head.whitespace_nowrap()).child(one_line(paths.first().cloned().unwrap_or_default(), line_h).flex_1().font_family(MONO_FONT).text_color(if step.failed { t.error } else { t.text })),
     };
     // an edit's lines (`+12 −3`) and how long a shell line ran, when the core knows them
@@ -613,8 +628,9 @@ pub(super) fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
         .when_some(step.removed.filter(|n| *n > 0 && matches!(step.icon.as_str(), "edit" | "new")), |d, n| d.child(div().flex_none().font_family(MONO_FONT).text_color(t.diff_del_fg).child(SharedString::from(format!("−{n}")))))
         .when(step.took_ms > 0, |d| d.child(div().flex_none().text_color(t.text_faint).child(SharedString::from(took(step.took_ms)))));
     let head = head.when(!step.exit.is_empty(), |d| d.child(div().flex_none().text_color(t.error).child(SharedString::from(format!("exit {}", step.exit)))));
+    let head = head.when_some(step.mark, |d, m| d.child(mark_el(t, &step.key, m)));
     let out: Vec<&str> = step.out.iter().map(|l| l.as_str()).filter(|l| !l.trim().is_empty()).collect();
-    let out = &out[out.len().saturating_sub(OUT_SHOWN)..];
+    let out = if open { &out[..] } else if step.failed { &out[out.len().saturating_sub(1)..] } else { &[][..] };
     div().flex().flex_col().child(head).when(!out.is_empty(), |d| {
         d.child(
             div()
@@ -629,6 +645,22 @@ pub(super) fn step_el(t: &Tokens, step: &Step, project: &str) -> Div {
                 .children(out.iter().map(|l| one_line(l.to_string(), line_h))),
         )
     })
+}
+
+/// The answer to the approval a step needed, at its line's end: `✓`, `✓ you`, `✗`, `⏸ needs your ok`; who said it on hover.
+fn mark_el(t: &Tokens, key: &str, m: StepMark) -> AnyElement {
+    let colour = match m {
+        StepMark::Allowed | StepMark::You => t.ok,
+        StepMark::Denied | StepMark::YouRefused => t.error,
+        StepMark::Waits => t.warn,
+    };
+    div()
+        .id(eid(key, "mark"))
+        .flex_none()
+        .text_color(colour)
+        .child(m.words())
+        .tooltip(move |_, cx| cx.new(|_| crate::shell::Tip(m.why().into())).into())
+        .into_any_element()
 }
 
 /// How long a step ran: `80ms` under a second, `4.5s` under a minute, else the one unit.
@@ -657,17 +689,6 @@ fn short_path(path: &str, project: &str) -> String {
 /// The last part of a path: `src/router.rs` is `router.rs`.
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
-}
-
-/// `▸ 6 earlier steps`, where a finished turn's first step was: it opens them all (`▾` closes them).
-fn earlier(t: &Tokens, turn: &str, n: usize, open: bool, ix: usize, view: &WeakEntity<ChatView>) -> Div {
-    let key = format!("steps:{turn}");
-    let v = view.clone();
-    let words = format!("{} {n} earlier step{}", if open { "▾" } else { "▸" }, if n == 1 { "" } else { "s" });
-    div().flex().child(chip(t, words, open).id(eid(turn, "earlier")).press(t).on_click(move |_, _, cx| {
-        let key = key.clone();
-        v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
-    }))
 }
 
 /// The feed's last line while the turn runs: the running dot, what the agent does now (`writing the answer…`, the call it

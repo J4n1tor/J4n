@@ -150,7 +150,7 @@ impl PacksView {
         let (words, items, yes_at) = if step < 2 {
             (format!("{} widens what J4n may do. Turn it on?", p.name), vec![yes("Turn on"), no], 0)
         } else {
-            (format!("Asked again, as it widens: turn {} on? It acts from the next start.", p.name), vec![no, yes("Yes, turn it on")], 1)
+            (format!("Asked again, as it widens: turn {} on?", p.name), vec![no, yes("Yes, turn it on")], 1)
         };
         div()
             .flex()

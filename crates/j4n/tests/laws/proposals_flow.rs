@@ -216,7 +216,7 @@ fn a_pack_is_turned_on_and_off_by_a_proposal_and_one_that_adds_a_rule_asks_twice
         let mut op = Operator::sit(&world);
         // a pack that adds only a view, a page, a kind and a command is turned on at once, and the row pins its files
         op.type_line(":pack on widgets");
-        op.until("it is on", |s| s.contains("widgets is on from the next start"));
+        op.until("it is on", |s| s.contains("widgets is on · ⟳"));
         let row = fs::read_to_string(&harness).unwrap();
         assert!(row.contains("id = \"widgets\"") && row.contains(&format!("hash = \"{}\"", crate::screen_packs::pin(&d))), "{row}");
         // one that adds a rule is proposed, and says what it widens at the first accept
@@ -241,10 +241,10 @@ fn a_pack_is_turned_on_and_off_by_a_proposal_and_one_that_adds_a_rule_asks_twice
         op.until("the page of the pack", |s| s.lines().nth(1).is_some_and(|l| l.contains("Shelf")));
         // turning one off widens nothing, whatever it adds: one command
         op.type_line(":pack off noisy");
-        op.until("it is off", |s| s.contains("noisy is off from the next start"));
+        op.until("it is off", |s| s.contains("noisy is off · ⟳"));
         assert!(fs::read_to_string(&harness).unwrap().contains("on = false"));
         op.type_line(":pack off widgets");
-        op.until("it is off", |s| s.contains("widgets is off from the next start"));
+        op.until("it is off", |s| s.contains("widgets is off · ⟳"));
         op.type_line(":undo");
         op.until("taken back", |s| s.contains("took back 1 change(s)"));
         assert!(fs::read_to_string(&harness).unwrap().contains("widgets"), "the undo of the off is the row it was");

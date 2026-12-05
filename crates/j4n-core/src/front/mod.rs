@@ -122,6 +122,9 @@ use crate::lanes::Lanes;
 /// The window a Brief is cut to when the doer does not say (tokens).
 const WINDOW: usize = 128_000;
 
+/// When an edit that needs a new process acts: J4n starts itself again then.
+pub const AFTER: &str = "applies when the running tasks finish";
+
 /// The answers the ask point `intake` takes. The point's own `options` (`packs/base/asks/points.toml`) say the same.
 pub const INTAKE: [&str; 5] = ["answer", "command", "setting", "task", "flow"];
 
@@ -521,6 +524,8 @@ struct Core {
     proposer: Option<Arc<Proposer>>,
     /// `:restart` was said: the screen ends, and whoever runs the front starts J4n again.
     restart: std::sync::atomic::AtomicBool,
+    /// An edit that acts only in a new process was made: `j4n serve` starts itself again once nothing works.
+    owed: std::sync::atomic::AtomicBool,
     /// The pack `shape`'s desk: the switch, the card and the notes kept; none, and a line is what was typed.
     desk: Option<Arc<dyn Desk>>,
     /// The Log as rows for a screen that shows it; read from the files when a screen first watches it, and kept as events are written.
@@ -658,7 +663,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -805,13 +810,18 @@ impl Front {
         Said::Refused(why)
     }
 
-    /// What an edit says: one that waits for the next start (`⟳`) leads to the restart (`⏎`).
+    /// What an edit says. One that acts only in a new process (`⟳`) makes a fresh start owed: J4n starts itself again once nothing
+    /// works, and a screen attached to it comes back by itself, so nobody is asked to restart.
     pub(super) fn said_edit(&self, thread: &str, words: &str, tone: &str) {
         if words.contains('⟳') {
-            self.note_to(thread, words, tone, Lead::run("restart now", "restart", &[]));
-        } else {
-            self.note(thread, words, tone);
+            self.0.owed.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        self.note(thread, words, tone);
+    }
+
+    /// Whether J4n should start itself again now: an edit made a fresh start owed, and no task works or waits.
+    pub fn fresh_start_due(&self) -> bool {
+        self.0.owed.load(std::sync::atomic::Ordering::SeqCst) && self.0.tasks.book().rows().iter().all(|r| r.state.is_terminal())
     }
 
     /// A command of a pack that is off: `⏎` turns the pack on; Settings › Packs has the same key.
@@ -1957,7 +1967,7 @@ impl Front {
             }
             Ok(crate::proposal::Edited::Done { id: made, .. }) => {
                 let all = if to == crate::change::Where::Home { " for every project" } else { "" };
-                self.said_edit(thread, &format!("{id} is {}{all} from the next start (`:undo {made}` takes it back; ⟳ ⏎ restarts now)", if on { "on" } else { "off" }), "dim");
+                self.said_edit(thread, &format!("{id} is {}{all} · ⟳ {AFTER} (`:undo {made}` takes it back)", if on { "on" } else { "off" }), "dim");
                 if !ready.is_empty() {
                     let ids: Vec<&str> = ready.iter().map(|s| s.id.as_str()).collect();
                     self.note(thread, &format!("ready to go {}: {}", if on { "writes" } else { "takes back" }, ids.join(", ")), "dim");

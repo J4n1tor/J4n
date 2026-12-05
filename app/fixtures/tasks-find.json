@@ -404,7 +404,8 @@
   }
  },
  "ui": {
-  "surface": "log"
+  "surface": "chat",
+  "panels": { "log": { "shown": true, "side": "bottom" } }
  },
  "palette": {
   "view": {

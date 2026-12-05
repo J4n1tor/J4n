@@ -202,6 +202,61 @@ pub struct Step {
     pub took_ms: u64,
     /// The task whose step it is.
     pub task: String,
+    /// Its row's key: what its output's fold is kept open by.
+    pub key: String,
+    /// What was said of it, at the line's end: let by a rule, by you, refused, or waiting on your ok.
+    pub mark: Option<StepMark>,
+}
+
+/// The mark at the end of a step's line: the answer to the approval it needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepMark {
+    /// `✓`: let by the Gate or a rule (inside the project, a standing allow).
+    Allowed,
+    /// `✓ you`
+    You,
+    /// `✗`: a rule said no.
+    Denied,
+    /// `✗ you`
+    YouRefused,
+    /// `⏸ needs your ok`: its question waits.
+    Waits,
+}
+
+impl StepMark {
+    /// The mark the core puts on a step's row (`rows.rs` `worded`): a cell `yes` with `allowed` or `you`, or `no` with `denied`
+    /// or `you`. A `no` cell with a number, or with nothing, is how the step ended, not a mark.
+    fn of(cell: &j4n_proto::Cell) -> Option<StepMark> {
+        match (cell.icon.as_str(), cell.text.trim()) {
+            ("yes", "you") => Some(StepMark::You),
+            ("yes", _) => Some(StepMark::Allowed),
+            ("no", "you") => Some(StepMark::YouRefused),
+            ("no", "denied") => Some(StepMark::Denied),
+            _ => None,
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            StepMark::Allowed => "✓",
+            StepMark::You => "✓ you",
+            StepMark::Denied => "✗",
+            StepMark::YouRefused => "✗ you",
+            StepMark::Waits => "⏸ needs your ok",
+        }
+    }
+
+    /// Why, on hover.
+    pub fn why(self) -> &'static str {
+        match self {
+            StepMark::Allowed => "allowed by a rule",
+            StepMark::You => "you allowed it",
+            StepMark::Denied => "a rule refused it",
+            StepMark::YouRefused => "you refused it",
+            StepMark::Waits => "waits for your answer in Waiting on you",
+        }
+    }
 }
 
 /// The marks of the steps the live feed draws; the rest (the Gate's allows, a rule's answers, J4n's marks) fold.
@@ -247,7 +302,7 @@ impl Tail {
 /// How a turn shows its steps: the setting `chat.steps`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Feed {
-    /// Each step in its place as it comes; a finished turn keeps its last few, the earlier ones behind a chip.
+    /// Each step in its place as it comes, one line each.
     #[default]
     Live,
     /// Every step behind one `▸ n steps` chip.
@@ -276,42 +331,25 @@ impl Feed {
     }
 }
 
-/// A finished turn keeps this many of its steps open in the live feed.
-pub const KEEP_STEPS: usize = 3;
-
 /// A piece of a turn as drawn.
 #[derive(Debug, PartialEq)]
 pub enum Shown<'a> {
     Block(&'a Block),
     /// Steps one after another, drawn as one column.
     Steps(Vec<&'a Step>),
-    /// `▸ n earlier steps`: the steps a finished turn hides, or shows when `open`.
-    Earlier { n: usize, open: bool },
 }
 
-/// What a turn draws, in order. `folded`: its words, no steps (the chip says them). `live`: the steps too, in their place; a
-/// finished turn with more than [`KEEP_STEPS`] hides the earlier ones behind one chip where the first was, unless `open`.
-pub fn shown(turn: &Turn, feed: Feed, open: bool) -> Vec<Shown<'_>> {
+/// What a turn draws, in order. `folded`: its words, no steps (the chip says them). `live`: every step too, in its place.
+pub fn shown(turn: &Turn, feed: Feed) -> Vec<Shown<'_>> {
     let mut out: Vec<Shown<'_>> = Vec::new();
     if feed == Feed::Folded {
         return turn.blocks.iter().filter(|b| !matches!(b, Block::Step(_))).map(Shown::Block).collect();
     }
-    let total = turn.blocks.iter().filter(|b| matches!(b, Block::Step(_))).count();
-    let finished = !matches!(turn.state, RunState::Running | RunState::Waiting | RunState::Cooling);
-    let hide = if finished { total.saturating_sub(KEEP_STEPS) } else { 0 };
-    let mut seen = 0;
     for block in &turn.blocks {
         let Block::Step(step) = block else {
             out.push(Shown::Block(block));
             continue;
         };
-        seen += 1;
-        if seen == 1 && hide > 0 {
-            out.push(Shown::Earlier { n: hide, open });
-        }
-        if seen <= hide && !open {
-            continue;
-        }
         match out.last_mut() {
             Some(Shown::Steps(run)) => run.push(step),
             _ => out.push(Shown::Steps(vec![step])),
@@ -543,8 +581,8 @@ fn word<'a>(row: &'a Row, key: &str) -> &'a str {
 }
 
 /// A row said on the turn as a verdict: the Gate's block (a core note whose data has `verdict: block`), the hold at a stop
-/// (a core note `held at its stop: <reason>`), or a question the operator answered (data `via: human`; its icon is the
-/// answer, its text the question). The Gate's allows and the answers of rules and models fold with the steps. The line is
+/// (a core note `held at its stop: <reason>`), or a question the operator answered no or in words (data `via: human`; its
+/// icon is the answer, its text the question). The Gate's allows and the answers of rules and models fold with the steps. The line is
 /// one line: a commit message's paragraphs are joined with `⏎`.
 fn verdict(row: &Row) -> Option<Block> {
     let first = row.cells.first()?;
@@ -561,7 +599,8 @@ fn verdict(row: &Row) -> Option<Block> {
     }
     let answer = row.cells.get(1).map(|c| c.text.trim()).unwrap_or_default();
     let said = match first.icon.as_str() {
-        "yes" => "you allowed".to_string(),
+        // an approval's yes is the `✓ you` mark on its step and its row is gone; a yes still here answered a question
+        "yes" => return Some(Block::Verdict { no: false, said: "you said yes".into(), line: super::flat(&first.text), why: String::new(), held: false }),
         "no" => "you refused".to_string(),
         _ => return Some(Block::Verdict { no: false, said: format!("you answered {answer}"), line: super::flat(&first.text), why: String::new(), held: false }),
     };
@@ -572,7 +611,7 @@ fn verdict(row: &Row) -> Option<Block> {
 const HELD: &str = "held at its stop:";
 
 /// The act a yes or no was about, from the question as it was put: `allow Bash: ls?` is `Bash: ls`, so the row reads
-/// `you allowed Bash: ls`, not the question's words again.
+/// `you refused Bash: ls`, not the question's words again.
 fn act_of(question: &str) -> String {
     let line = super::flat(question);
     let line = line.strip_prefix("allow ").or_else(|| line.strip_prefix("Allow ")).unwrap_or(&line);
@@ -637,6 +676,18 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
             let first = row.cells.first();
             turn.tail = Some(Tail { icon: first.map(|c| c.icon.clone()).unwrap_or_default(), text: Keyed::first_cell(row).to_string(), since_ms: num(row, "at_ms") });
             continue;
+        }
+        // an approval still open waits on the call it is about: the last step, of the same task, not ended, whose words the
+        // question names; the call says so at its end. Else the question's row says it alone.
+        if let Some(q) = row.cells.first().filter(|c| c.icon == "ask")
+            && let Some(Block::Step(call)) = turn.blocks.iter_mut().rev().find(|b| matches!(b, Block::Step(_)))
+            && call.task == word(row, "task")
+            && !call.ran
+            && !call.failed
+            && call.mark.is_none()
+            && call.targets.last().is_some_and(|t| !t.is_empty() && q.text.contains(t.as_str()))
+        {
+            call.mark = Some(StepMark::Waits);
         }
         if let Some(verdict) = verdict(row) {
             turn.blocks.push(verdict);
@@ -725,27 +776,39 @@ fn place_step(turn: &mut Turn, row: &Row) {
     if !FEED_ICONS.contains(&first.icon.as_str()) {
         return;
     }
-    let ended = row.cells.iter().skip(1).find(|c| matches!(c.icon.as_str(), "done" | "no"));
+    // how it ended: `done`, or `no` with the exit code (a shell line) or nothing (a call that failed); a mark is not an end
+    let ended = row.cells.iter().skip(1).find(|c| c.icon == "done" || (c.icon == "no" && StepMark::of(c).is_none()));
+    let mark = row.cells.iter().skip(1).find_map(StepMark::of);
     let failed = ended.is_some_and(|c| c.icon == "no");
+    let out: Vec<String> = row.detail.iter().map(|c| c.text.trim_end().to_string()).collect();
     let step = Step {
         icon: first.icon.clone(),
         targets: vec![first.text.trim().to_string()],
-        out: row.detail.iter().map(|c| c.text.trim_end().to_string()).collect(),
-        ran: first.icon == "run" && ended.is_some(),
+        // a mark takes the place of a shell line's bare `done`: a marked row with output is the shell line too
+        ran: first.icon == "run" && (ended.is_some() || (mark.is_some() && !out.is_empty())),
+        out,
         failed,
         exit: if failed { ended.map(|c| c.text.trim().to_string()).unwrap_or_default() } else { String::new() },
         added: row.data.as_ref().and_then(|d| d.get("added")).and_then(|v| v.as_u64()),
         removed: row.data.as_ref().and_then(|d| d.get("removed")).and_then(|v| v.as_u64()),
         took_ms: num(row, "took_ms"),
         task: word(row, "task").to_string(),
+        key: row.key.clone(),
+        mark,
     };
     let last_step = turn.blocks.iter().rposition(|b| matches!(b, Block::Step(_)));
-    if step.ran
-        && let Some(Block::Step(call)) = last_step.map(|at| &mut turn.blocks[at])
+    // the shell line fills in its call: one that ended, or a marked one after an unmarked call (the core marks the call itself
+    // when it can, else holds the mark for the line that ran)
+    let shell_line = |call: &Step| {
+        step.icon == "run" && !matches!(call.mark, Some(StepMark::Denied | StepMark::YouRefused)) && (step.ran || (step.mark.is_some() && call.mark.is_none_or(|m| m == StepMark::Waits)))
+    };
+    if let Some(Block::Step(call)) = last_step.map(|at| &mut turn.blocks[at])
         && call.icon == "run"
         && !call.ran
+        && shell_line(call)
     {
-        *call = step;
+        let mark = step.mark.or(call.mark.filter(|m| *m != StepMark::Waits));
+        *call = Step { ran: true, mark, ..step };
         return;
     }
     if row.merge
@@ -835,7 +898,7 @@ mod tests {
     fn steps_stay_in_their_place_live() {
         let turn = &fold(&claude_turn("working"))[0];
         assert_eq!(turn.chips, vec!["▸ 10 steps".to_string()], "folded, every row but the live one counts as before");
-        let shown_live = shown(turn, Feed::Live, false);
+        let shown_live = shown(turn, Feed::Live);
         let runs = steps_of(&shown_live);
         assert_eq!(runs.len(), 1, "{shown_live:?}");
         let icons: Vec<&str> = runs[0].iter().map(|s| s.icon.as_str()).collect();
@@ -849,16 +912,14 @@ mod tests {
         assert_eq!((tail.words().as_str(), tail.since_ms), ("writing the answer…", 77));
         let at_call = Tail { icon: "run".into(), text: "running cargo build".into(), since_ms: 0 };
         assert_eq!(at_call.words(), "running…", "the call's step names what runs");
-        // a running turn hides none of its steps
-        assert!(!shown_live.iter().any(|s| matches!(s, Shown::Earlier { .. })));
         // folded: the words alone, as before
-        let folded = shown(turn, Feed::Folded, false);
+        let folded = shown(turn, Feed::Folded);
         assert!(matches!(&folded[..], [Shown::Block(Block::Text { .. })]), "{folded:?}");
     }
 
-    /// A finished turn keeps its last steps open and the earlier ones behind one chip where the first was; opened, all show.
+    /// A finished turn shows every step in its place; a step after the words starts a column of its own.
     #[test]
-    fn a_finished_turn_keeps_its_last_steps() {
+    fn a_finished_turn_shows_all_its_steps() {
         let mut rows = claude_turn("done");
         rows.pop();
         let more = |key: &str, icon: &str, text: &str| row(serde_json::json!({"key": key, "cells": [{"text": text, "icon": icon}], "parent": "l", "by": "doer", "data": {"kind": "step"}}));
@@ -866,20 +927,72 @@ mod tests {
         rows.insert(13, more("s32", "new", "/p/NOTES.md"));
         let turn = &fold(&rows)[0];
         assert!(turn.tail.is_none());
-        let closed = shown(turn, Feed::Live, false);
-        assert_eq!(closed[0], Shown::Earlier { n: 3, open: false }, "{closed:?}");
-        let icons: Vec<Vec<&str>> = steps_of(&closed).iter().map(|r| r.iter().map(|s| s.icon.as_str()).collect()).collect();
-        assert_eq!(icons, [["edit", "search", "new"]], "the last three");
-        let open = shown(turn, Feed::Live, true);
-        assert_eq!(open[0], Shown::Earlier { n: 3, open: true });
-        assert_eq!(steps_of(&open)[0].len(), 6, "opened: all of them");
-        // a step after the words starts a column of its own
+        let all = shown(turn, Feed::Live);
+        let icons: Vec<Vec<&str>> = steps_of(&all).iter().map(|r| r.iter().map(|s| s.icon.as_str()).collect()).collect();
+        assert_eq!(icons, [["think", "read", "run", "edit", "search", "new"]], "{all:?}");
         let mut rows = claude_turn("done");
         rows.pop();
         rows.push(more("s50", "run", "git status"));
         let turn = &fold(&rows)[0];
-        let shown_all = shown(turn, Feed::Live, true);
-        assert!(matches!(&shown_all[..], [Shown::Earlier { n: 2, .. }, Shown::Steps(a), Shown::Block(Block::Text { .. }), Shown::Steps(b)] if a.len() == 4 && b.len() == 1), "{shown_all:?}");
+        let all = shown(turn, Feed::Live);
+        assert!(matches!(&all[..], [Shown::Steps(a), Shown::Block(Block::Text { .. }), Shown::Steps(b)] if a.len() == 4 && b.len() == 1), "{all:?}");
+    }
+
+    /// The core's mark on a step: on the call when it can tell which, else on the shell line that ran, which fills in the call.
+    /// A `no` cell with a number is the exit, not a mark; a yes stands where the bare `done` was.
+    #[test]
+    fn an_approval_is_a_mark_on_its_step() {
+        let head = || {
+            vec![
+                row(serde_json::json!({"key": "t", "cells": [{"text": "build it"}], "data": {"kind": "turn"}})),
+                row(serde_json::json!({"key": "l", "cells": [], "parent": "t", "data": {"kind": "lane", "task": "t1", "doer": "claude", "state": "done"}})),
+            ]
+        };
+        let step = |key: &str, cells: serde_json::Value, out: &[&str]| {
+            let detail: Vec<serde_json::Value> = out.iter().map(|l| serde_json::json!({"text": l})).collect();
+            row(serde_json::json!({"key": key, "cells": cells, "detail": detail, "parent": "l", "by": "doer", "data": {"kind": "step", "task": "t1"}}))
+        };
+        let steps = |rows: &[Row]| -> Vec<Step> { fold(rows)[0].blocks.iter().filter_map(|b| if let Block::Step(s) = b { Some(s.clone()) } else { None }).collect() };
+        // marked on the call, then the shell line with its `done`
+        let mut rows = head();
+        rows.push(step("c", serde_json::json!([{"text": "cargo build", "icon": "run"}, {"text": ""}, {"text": "you", "icon": "yes"}]), &[]));
+        rows.push(step("s", serde_json::json!([{"text": "cargo build", "icon": "run"}, {"text": ""}, {"text": "", "icon": "done"}]), &["built"]));
+        let got = steps(&rows);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].ran && !got[0].failed && got[0].mark == Some(StepMark::You) && got[0].key == "s", "{got:?}");
+        // held for the shell line: the mark stands where its `done` was, and the line fills in the call
+        let mut rows = head();
+        rows.push(step("c", serde_json::json!([{"text": "cargo build", "icon": "run"}, {"text": ""}]), &[]));
+        rows.push(step("s", serde_json::json!([{"text": "cargo build", "icon": "run"}, {"text": ""}, {"text": "allowed", "icon": "yes"}]), &[]));
+        let got = steps(&rows);
+        assert!(got.len() == 1 && got[0].ran && got[0].mark == Some(StepMark::Allowed), "{got:?}");
+        // a failed line keeps its exit beside the mark
+        let mut rows = head();
+        rows.push(step("s", serde_json::json!([{"text": "cargo test", "icon": "run"}, {"text": ""}, {"text": "101", "icon": "no"}, {"text": "you", "icon": "yes"}]), &["a", "test x ... FAILED"]));
+        let got = steps(&rows);
+        assert!(got[0].ran && got[0].failed && got[0].exit == "101" && got[0].mark == Some(StepMark::You), "{got:?}");
+        // refused: by you, by a rule
+        let mut rows = head();
+        rows.push(step("c", serde_json::json!([{"text": "git push", "icon": "run"}, {"text": ""}, {"text": "you", "icon": "no"}]), &[]));
+        rows.push(step("d", serde_json::json!([{"text": "/etc/x", "icon": "edit"}, {"text": ""}, {"text": "denied", "icon": "no"}]), &[]));
+        let got = steps(&rows);
+        assert_eq!(got.iter().map(|s| (s.mark, s.failed, s.ran)).collect::<Vec<_>>(), [(Some(StepMark::YouRefused), false, false), (Some(StepMark::Denied), false, false)]);
+        // an approval still open is a mark on the call it waits on; your yes says nothing more on the turn
+        let mut rows = head();
+        rows.push(step("c", serde_json::json!([{"text": "cargo build", "icon": "run"}, {"text": ""}]), &[]));
+        rows.push(row(serde_json::json!({"key": "q", "cells": [{"text": "allow Bash: cargo build?", "icon": "ask"}], "parent": "l", "by": "doer", "data": {"kind": "step", "task": "t1"}})));
+        assert_eq!(steps(&rows)[0].mark, Some(StepMark::Waits));
+        // a question after a step that ended, or about something else, marks nothing
+        let mut rows = head();
+        rows.push(step("r", serde_json::json!([{"text": "/p/a.rs", "icon": "read"}, {"text": ""}, {"text": "", "icon": "done"}]), &[]));
+        rows.push(row(serde_json::json!({"key": "q", "cells": [{"text": "allow Bash: cargo build?", "icon": "ask"}], "parent": "l", "by": "doer", "data": {"kind": "step", "task": "t1"}})));
+        assert_eq!(steps(&rows)[0].mark, None);
+        // a shell line never fills in a call that was refused
+        let mut rows = head();
+        rows.push(step("c", serde_json::json!([{"text": "git push", "icon": "run"}, {"text": ""}, {"text": "you", "icon": "no"}]), &[]));
+        rows.push(step("s", serde_json::json!([{"text": "git status", "icon": "run"}, {"text": ""}, {"text": "", "icon": "done"}]), &["clean"]));
+        let got = steps(&rows);
+        assert_eq!(got.iter().map(|s| (s.key.as_str(), s.mark)).collect::<Vec<_>>(), [("c", Some(StepMark::YouRefused)), ("s", None)]);
     }
 
     /// A shell line that failed says its exit; a failed read is not joined with the reads after it.
@@ -899,8 +1012,8 @@ mod tests {
         assert!(steps[1].failed && steps[2].targets == ["/p/a.rs"]);
     }
 
-    /// The Gate's block and an approval you answered are said on the turn, in their place among the words; the Gate's allow
-    /// and a question a rule answered fold into the steps.
+    /// The Gate's block and a question you answered (one the core did not put as a mark on its step) are said on the turn,
+    /// in their place among the words; the Gate's allow and a question a rule answered fold into the steps.
     #[test]
     fn a_block_and_your_answer_are_rows_of_the_turn() {
         let rows = vec![
@@ -918,7 +1031,7 @@ mod tests {
                 Block::Verdict { no: false, said: a, line: l1, .. },
                 Block::Verdict { no: true, said: b, line: l2, why, .. },
                 Block::Text { .. },
-            ] if a == "you allowed" && l1.starts_with("shell: git add") && b == "blocked" && l2 == "git push" && why == "push-is-yours: pushing is yours"),
+            ] if a == "you said yes" && l1.starts_with("shell: git add") && b == "blocked" && l2 == "git push" && why == "push-is-yours: pushing is yours"),
             "{:?}",
             t.blocks
         );
@@ -947,7 +1060,7 @@ mod tests {
             lines,
             [
                 ("blocked", "git commit -m \"Add a flag ⏎ Prints it.\" && git push", "push-is-yours", false),
-                ("you allowed", "Bash: python3 -m unittest ⏎ and more", "", false),
+                ("you said yes", "allow Bash: python3 -m unittest ⏎ and more?", "", false),
                 ("you refused", "run curl -sI https://example.com/", "", false),
                 ("held at its stop", "", "no test run since your last change shows exit 0", true),
             ]

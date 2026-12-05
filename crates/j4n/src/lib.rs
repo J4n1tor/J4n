@@ -66,7 +66,12 @@ pub fn run(args: Vec<String>) -> i32 {
         Cmd::Term { task, req } => term(task.as_deref(), &req),
         Cmd::Form { spec, ask } => form(&spec, ask.as_deref()),
         Cmd::Relay(argv) => relay::run(&argv),
-        Cmd::Serve(opts) => serve(&opts),
+        // an edit that acts only in a new process: the served J4n starts itself again, as `:restart` does, and the app reconnects
+        Cmd::Serve(opts) => match serve(&opts) {
+            guard::RESTART_CODE if guard::guarded() => guard::RESTART_CODE,
+            guard::RESTART_CODE => restart(&args),
+            status => status,
+        },
         Cmd::Run(opts, goal) => with_world(&opts, false, &fresh("run"), |w| lines::drive_goal(w, &opts, &goal.join(" "), &mut std::io::stdout(), &mut std::io::stderr())),
         Cmd::Word(opts, words) => with_world(&opts, false, &fresh("run"), |w| match w.front.lead(&words[0]) {
             Some(lead) => {
@@ -134,11 +139,26 @@ fn serve(opts: &cli::Opts) -> i32 {
             world.front.drive();
             world.front.trust_card_open();
             eprintln!("j4n: serving this project on {}", served.sock().display());
-            while sock::left().is_none() {
+            let mut ticks = 0u32;
+            let fresh = loop {
+                if sock::left().is_some() {
+                    break false;
+                }
+                // a fresh start owed by an edit waits for the work in hand; it is looked for every two seconds
+                ticks += 1;
+                if ticks.is_multiple_of(20) && world.front.fresh_start_due() {
+                    break true;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(100));
-            }
+            };
             sock::bound_the_way_out(j4n_tui::term::GRACE);
             drop(served);
+            if fresh {
+                eprintln!("j4n: an edit acts only in a new process: starting again");
+                world.close_as(j4n_core::runs::RESTART);
+                j4n_connect::proc::end_captures();
+                return guard::RESTART_CODE;
+            }
             0
         }
         Err(why) => {

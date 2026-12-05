@@ -19,9 +19,8 @@ actions!(
         Tab7,
         Tab8,
         Tab9,
-        /// Alt+1…4: the rail's groups.
+        /// Alt+1, Alt+3, Alt+4: the rail's groups (Alt+2 is the Tasks panel's).
         GoChats,
-        GoTasks,
         GoSettings,
         GoConnect,
         /// Ctrl+W
@@ -32,8 +31,10 @@ actions!(
         ToggleBrowser,
         /// Ctrl+`: the Terminal panel.
         ToggleTerminal,
-        /// Ctrl+J: the Tasks panel.
+        /// Ctrl+J or Alt+2: the Tasks panel.
         ToggleTasks,
+        /// Ctrl+Shift+L: the Log panel.
+        ToggleLog,
         /// Ctrl+Shift+A: Waiting on you.
         ToggleWaiting,
         /// Ctrl+Shift+O: the panel with the keys out to its own window, or (in that window) back.
@@ -70,7 +71,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-8", Tab8, ctx),
         KeyBinding::new("ctrl-9", Tab9, ctx),
         KeyBinding::new("alt-1", GoChats, ctx),
-        KeyBinding::new("alt-2", GoTasks, ctx),
+        KeyBinding::new("alt-2", ToggleTasks, ctx),
         KeyBinding::new("alt-3", GoSettings, ctx),
         KeyBinding::new("alt-4", GoConnect, ctx),
         KeyBinding::new("ctrl-w", CloseTab, ctx),
@@ -78,6 +79,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleBrowser, ctx),
         KeyBinding::new("ctrl-`", ToggleTerminal, ctx),
         KeyBinding::new("ctrl-j", ToggleTasks, ctx),
+        KeyBinding::new("ctrl-shift-l", ToggleLog, ctx),
         KeyBinding::new("ctrl-shift-a", ToggleWaiting, ctx),
         KeyBinding::new("ctrl-shift-o", PopOut, ctx),
         KeyBinding::new("ctrl-shift-o", PopOut, Some("PanelWindow")),

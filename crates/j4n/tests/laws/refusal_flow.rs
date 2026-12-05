@@ -77,9 +77,9 @@ fn chats_while_off_lead_to_the_features_switch_and_enter_turns_them_on() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(world.front.proposer().unwrap().proposals().rows().is_empty(), "nothing in Grow");
-    // chats.on is wired at the start: its note says so, and its own ⏎ is the restart, which is not pressed here
-    op.until("the next start said", |s| flat(s).contains("chats.on is true") && flat(s).contains("⏎ restarts now"));
-    assert_eq!(last_act(&world).map(|a| a["intent"].clone()), Some(json!({ "intent": "run", "command": "restart", "args": [] })));
+    // chats.on is wired at the start: its note says when it acts, and carries no restart for the operator to press
+    op.until("the next start said", |s| flat(s).contains("chats.on is true") && flat(s).contains("applies when the running tasks finish"));
+    assert_ne!(last_act(&world).map(|a| a["intent"]["command"].clone()), Some(json!("restart")));
     // the act is the newest row's only: a line said after it takes the bare ⏎ away from it
     op.type_line(":tips");
     // the answer of `:tips` itself: the screen's last line is not empty with the note alone, and a ⏎ pressed then reaches the note
@@ -101,7 +101,7 @@ fn a_command_of_a_pack_that_is_off_leads_to_turning_it_on() {
     op.type_line(":skills");
     op.until("the refusal", |s| flat(s).contains("the pack skills is not on") && flat(s).contains("⏎ turns it on"));
     op.press(vec![press(KeyCode::Enter)]);
-    op.until("the pack on from the next start", |s| flat(s).contains("skills is on from the next start") && flat(s).contains("⏎ restarts now"));
+    op.until("the pack on once the running tasks finish", |s| flat(s).contains("skills is on · ⟳ applies when the running tasks finish"));
     assert!(world.front.proposer().unwrap().proposals().rows().is_empty(), "the operator's edit, no Grow row");
     // Settings › Packs has the same key on the row
     let packs = world.front.screen().pack_rows();

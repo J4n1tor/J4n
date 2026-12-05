@@ -4,6 +4,7 @@
 
 use super::list::ROW_LINE;
 use super::{Next, Open, OpenAside, Prev, SwitchMode, show_chat};
+use crate::model::panels::Panel;
 use crate::model::{Note, Place, Store, Surface};
 use crate::parts::{MONO_FONT, Press, TextField, caps, kc, one_line, place, sp, ty, with_key};
 use crate::source::{self, Outbox};
@@ -26,6 +27,8 @@ const MIN_WORD: usize = 4;
 enum Act {
     Chat(String),
     Surface(Surface),
+    /// The Tasks or the Log panel, shown.
+    Panel(Panel),
     /// A command by name (`run`), with the words after it.
     Run(String, Vec<String>),
     /// A setting: the app's own (`app.palette`, `app.mode`, `app.motion`, `chat.steps`) changes at once; any other opens Settings.
@@ -97,7 +100,8 @@ impl Item {
     }
 }
 
-const SURFACES: [Surface; 6] = [Surface::Tasks, Surface::Log, Surface::Settings, Surface::Usage, Surface::Connect, Surface::Packs];
+const SURFACES: [Surface; 4] = [Surface::Settings, Surface::Usage, Surface::Connect, Surface::Packs];
+const PANELS: [Panel; 2] = [Panel::Tasks, Panel::Log];
 
 /// K1: every row the words find, in the groups Go to, Do and Settings.
 fn k1(s: &Store, query: &str) -> Vec<Item> {
@@ -117,13 +121,16 @@ fn k1(s: &Store, query: &str) -> Vec<Item> {
         item.place = Some(c.place.clone()).filter(|p| !p.label.is_empty());
         out.push(item);
     }
+    for panel in PANELS {
+        out.push(Item::new(Head::Go, panel.title(), Act::Panel(panel)));
+    }
     for surface in SURFACES {
         out.push(Item::new(Head::Go, surface.title(), Act::Surface(surface)));
     }
     let has_undo = s.palette.commands.iter().any(|c| c.run == "undo");
     for c in &s.palette.commands {
         let (head, act) = match c.group.as_str() {
-            "go" | "chat" => match SURFACES.iter().find(|x| x.title().eq_ignore_ascii_case(&c.run)) {
+            "go" | "chat" => match SURFACES.iter().map(|x| x.title()).chain(PANELS.iter().map(|p| p.title())).find(|x| x.eq_ignore_ascii_case(&c.run)) {
                 Some(_) => continue,
                 None if s.chats.list.iter().any(|ch| ch.id == c.run) => continue,
                 None => (Head::Go, Act::Chat(c.run.clone())),
@@ -300,6 +307,10 @@ impl PaletteView {
             }),
             Act::Surface(to) => self.store.update(cx, |s, cx| {
                 s.ui.surface = to;
+                cx.notify();
+            }),
+            Act::Panel(p) => self.store.update(cx, |s, cx| {
+                s.show_panel(p);
                 cx.notify();
             }),
             Act::Run(command, args) => {

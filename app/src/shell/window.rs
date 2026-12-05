@@ -161,7 +161,8 @@ impl PanelWindow {
         let focus = cx.focus_handle();
         let inner = match panel {
             Panel::Waiting => reg.focus(Slot::Waiting),
-            Panel::Tasks => reg.focus(Slot::TasksPanel),
+            Panel::Tasks => reg.focus(Slot::Tasks),
+            Panel::Log => reg.focus(Slot::Log),
             Panel::Terminal if store.read(cx).serves("term") => reg.focus(Slot::Terminal),
             _ => None,
         };

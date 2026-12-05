@@ -1,11 +1,12 @@
-//! Tasks, TK1: groups Running, Waiting on you and Done (folded); a row is the state dot, goal, model label, place,
-//! mark, time and cost. ↑↓ move, Enter opens the task's chat, `x` stops it.
+//! The Tasks panel, TK1: groups Running, Waiting on you and Done; a row is the state dot, goal, model label, place, mark,
+//! time and cost, the columns as the panel's width allows. Two chips on the head line list Done and J4n's own helper tasks.
+//! ↑↓ move, Enter opens the task's chat, `x` stops it.
 
-use super::{Forward, Next, Open, Prev, show_chat};
+use super::{Next, Open, Prev, show_chat};
+use crate::model::panels::Panel;
 use crate::model::tasks::{PlanRow, Task, TaskGroup, TasksModel};
-use crate::model::{Note, RunState, Store, Surface};
-use crate::parts::{Dot, Press, age, caps, mark, model_label, one_line, place, sp, status_dot, tick_for, ty, usd, with_key};
-use crate::shell::keys::BackToInput;
+use crate::model::{Note, RunState, Store};
+use crate::parts::{Dot, Press, age, caps, chip, mark, model_label, one_line, place, sp, status_dot, tick_for, ty, usd, with_key};
 use crate::source::{self, Outbox};
 use crate::theme::{Theme, ThemeExt};
 use gpui::{
@@ -25,6 +26,11 @@ const TIME_W: f32 = 36.0;
 const COST_W: f32 = 48.0;
 /// The head line over the groups.
 const HEAD_H: f32 = 34.0;
+/// The panel shows the model label from this width, the mark from the next, the place from the last: the goal keeps about
+/// 200 px of the row.
+const LABEL_FROM: f32 = 510.0;
+const MARK_FROM: f32 = 670.0;
+const PLACE_FROM: f32 = 810.0;
 /// The head line adds up what the tasks started in the last day spent.
 const DAY_MS: u64 = 86_400_000;
 /// Rows are dense: 12 px type on 15 px lines.
@@ -35,8 +41,6 @@ pub struct TasksView {
     pub focus: FocusHandle,
     chat_field: Option<FocusHandle>,
     scroll: ScrollHandle,
-    fwd: Forward,
-    want_focus: bool,
     /// The row last scrolled into view: a wheel scroll is not undone on the next draw.
     revealed: Option<String>,
     _subs: Vec<Subscription>,
@@ -44,14 +48,7 @@ pub struct TasksView {
 
 impl TasksView {
     pub fn new(store: Entity<Store>, chat_field: Option<FocusHandle>, cx: &mut Context<TasksView>) -> TasksView {
-        let fwd = Forward::new(Surface::Tasks, store.read(cx));
-        let want_focus = fwd.shown(store.read(cx));
-        let subs = vec![cx.observe(&store, |this: &mut TasksView, store, cx| {
-            if this.fwd.came(store.read(cx)) {
-                this.want_focus = true;
-            }
-            cx.notify();
-        })];
+        let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
         // A live time ticks every second while it is under a minute, every minute after.
         cx.spawn(async move |this, cx| {
             loop {
@@ -68,25 +65,17 @@ impl TasksView {
             }
         })
         .detach();
-        TasksView { store, focus: cx.focus_handle(), chat_field, scroll: ScrollHandle::new(), fwd, want_focus, revealed: None, _subs: subs }
+        TasksView { store, focus: cx.focus_handle(), chat_field, scroll: ScrollHandle::new(), revealed: None, _subs: subs }
     }
 
-    /// The rows ↑↓ walk through, in the order drawn: Running, Waiting on you, then Done when it is open.
+    /// The rows ↑↓ walk through, in the order drawn.
     fn walk(tasks: &TasksModel) -> Vec<String> {
-        groups(tasks).into_iter().filter(|(g, _)| *g != TaskGroup::Done || tasks.view.done_open).flat_map(|(_, ts)| ts).map(|t| t.id.clone()).collect()
+        groups(tasks).into_iter().flat_map(|(_, ts)| ts).map(|t| t.id.clone()).collect()
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<TasksView>) {
-        let mut ids = Self::walk(&self.store.read(cx).tasks);
+        let ids = Self::walk(&self.store.read(cx).tasks);
         let at = self.store.read(cx).tasks.view.selected.as_ref().and_then(|id| ids.iter().position(|i| i == id));
-        // ↓ past the last row open (or on none) opens Done, folded until then: its rows are reached by keys as by a click.
-        let tasks = &self.store.read(cx).tasks;
-        let at_end = ids.is_empty() || at == Some(ids.len() - 1);
-        if by > 0 && at_end && !tasks.view.done_open && tasks.list.iter().any(|t| TaskGroup::of(t.state) == TaskGroup::Done) {
-            // Done comes after the groups walked so far, so `at` still names the same row.
-            self.store.update(cx, |s, _| s.tasks.view.done_open = true);
-            ids = Self::walk(&self.store.read(cx).tasks);
-        }
         if ids.is_empty() {
             return;
         }
@@ -106,7 +95,7 @@ impl TasksView {
         });
     }
 
-    /// Enter: the task's chat; a task with no chat the app knows opens the Log on its rows.
+    /// Enter: the task's chat; a task with no chat the app knows shows the Log panel on its rows.
     fn open(&mut self, window: &mut Window, cx: &mut Context<TasksView>) {
         let Some(id) = self.store.read(cx).tasks.view.selected.clone() else { return };
         let to_chat = self.store.update(cx, |s, cx| {
@@ -117,7 +106,7 @@ impl TasksView {
             } else {
                 s.log.view.kind.clear();
                 s.log.view.find = task.id.clone();
-                s.ui.surface = Surface::Log;
+                s.show_panel(Panel::Log);
             }
             cx.notify();
             known
@@ -245,7 +234,7 @@ impl TasksView {
         }
         row.child(div().w(px(DOT_W)).flex_none().child(status_dot(theme, SharedString::from(format!("dot-{}", task.id)), Dot::of(task.state), 8.0)))
             .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if done { t.text_muted } else { t.text }).child(SharedString::from(task.line().to_string())))
-            .child(div().w(px(LABEL_W)).flex().flex_none().overflow_hidden().child(model_label(t, &task.by)))
+            .when(cols.label, |r| r.child(div().w(px(LABEL_W)).flex().flex_none().overflow_hidden().child(model_label(t, &task.by))))
             .when(cols.place, |r| r.child(div().w(px(PLACE_W)).flex().flex_none().overflow_hidden().child(place(t, &task.place))))
             .when(cols.mark, |r| r.child(tail))
             .child(div().w(px(TIME_W)).flex_none().flex().justify_end().text_color(time_colour).child(SharedString::from(age(ms))))
@@ -253,19 +242,31 @@ impl TasksView {
     }
 }
 
-/// The columns only some tasks fill: left out when no task has one (live rows carry no place and no mark yet).
+/// The columns drawn: those the panel's width has room for, and of those only the ones some task fills (live rows carry no
+/// place and no mark yet).
 #[derive(Clone, Copy)]
 struct Cols {
+    label: bool,
     place: bool,
     mark: bool,
 }
 
-/// The tasks by group, in the order drawn; Done newest first.
+impl Cols {
+    fn of(tasks: &TasksModel, w: f32) -> Cols {
+        Cols {
+            label: w >= LABEL_FROM,
+            place: w >= PLACE_FROM && tasks.list.iter().any(|t| !t.place.label.is_empty()),
+            mark: w >= MARK_FROM && tasks.list.iter().any(|t| t.mark.is_some() || t.plan_left > 0),
+        }
+    }
+}
+
+/// The tasks by group as listed, in the order drawn; Done newest first.
 fn groups(tasks: &TasksModel) -> Vec<(TaskGroup, Vec<&Task>)> {
     [TaskGroup::Running, TaskGroup::Waiting, TaskGroup::Done]
         .into_iter()
         .map(|g| {
-            let mut ts: Vec<&Task> = tasks.group(g).collect();
+            let mut ts: Vec<&Task> = tasks.listed(g).collect();
             if g == TaskGroup::Done {
                 ts.sort_by_key(|t| std::cmp::Reverse(t.ended_ms));
             }
@@ -283,49 +284,42 @@ fn title(g: TaskGroup) -> &'static str {
 }
 
 impl Render for TasksView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<TasksView>) -> impl IntoElement {
-        if std::mem::take(&mut self.want_focus) {
-            window.focus(&self.focus);
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<TasksView>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let t = theme.t;
         let now = crate::now_ms();
         let tasks = self.store.read(cx).tasks.clone();
-        let cols = Cols { place: tasks.list.iter().any(|t| !t.place.label.is_empty()), mark: tasks.list.iter().any(|t| t.mark.is_some() || t.plan_left > 0) };
+        let cols = Cols::of(&tasks, self.store.read(cx).panel_w(Panel::Tasks));
         let spent_day: u64 = tasks.list.iter().filter(|t| now.saturating_sub(t.started_ms) < DAY_MS).map(|t| t.spent_micros).sum();
         let selected = tasks.view.selected.clone();
-        let helpers = tasks.helpers();
+        let (helpers, done) = (tasks.helpers(), tasks.group(TaskGroup::Done).count());
         // The key hints show only what a key would do now.
         let picked = selected.as_ref().and_then(|id| tasks.list.iter().find(|t| t.id == *id));
         let can_stop = picked.is_some_and(|t| TaskGroup::of(t.state) != TaskGroup::Done);
 
+        // A chip lists a group or leaves it out; on, it looks as the Log's kind chips do.
+        let toggle = |id: &'static str, words: String, on: bool, flip: fn(&mut TasksModel), cx: &mut Context<TasksView>| {
+            div().id(id).press(&t).child(chip(&t, words, on)).on_click(cx.listener(move |this, _, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    flip(&mut s.tasks);
+                    cx.notify();
+                })
+            }))
+        };
         let head = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(sp::S12))
+            .gap(px(sp::S8))
             .h(px(HEAD_H))
             .px(px(sp::S12))
             .text_size(px(ty::ROW))
             .text_color(t.text_muted)
-            // The day's spend is left out while the screen is shared (`app.private`).
-            .when(theme.private.shows_spend(), |d| d.child(SharedString::from(format!("{} in 24h", usd(spent_day)))))
+            .when(done > 0, |d| d.child(toggle("tasks-done", format!("done {done}"), tasks.view.done, |m| m.view.done = !m.view.done, cx)))
+            .when(helpers > 0, |d| d.child(toggle("tasks-helpers", format!("internal {helpers}"), tasks.view.helpers, |m| m.view.helpers = !m.view.helpers, cx)))
             .child(div().flex_1())
-            // J4n's own helpers are counted, and listed on a click
-            .when(helpers > 0, |d| {
-                d.child(
-                    div()
-                        .id("tasks-helpers")
-                        .press(&t)
-                        .child(SharedString::from(format!("{} {helpers} internal", if tasks.view.helpers { "▾" } else { "▸" })))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.store.update(cx, |s, cx| {
-                                s.tasks.view.helpers = !s.tasks.view.helpers;
-                                cx.notify();
-                            })
-                        })),
-                )
-            })
+            // The day's spend is left out while the screen is shared (`app.private`).
+            .when(theme.private.shows_spend(), |d| d.child(div().flex_none().child(SharedString::from(format!("{} in 24h", usd(spent_day))))))
             .when(can_stop, |d| d.child(with_key(&t, "stop", "x")))
             .when(picked.is_some(), |d| d.child(with_key(&t, "open", "↵")));
 
@@ -335,40 +329,21 @@ impl Render for TasksView {
         for (n, p) in tasks.plan.iter().enumerate() {
             body = body.child(self.plan_row(&theme, p, n, cx));
         }
-        if groups(&tasks).iter().all(|(_, ts)| ts.is_empty()) {
+        if tasks.list.is_empty() {
             body = body.child(div().p(px(sp::S12)).text_color(t.text_muted).child("No tasks yet: a line in a chat starts one."));
         }
         for (g, ts) in groups(&tasks) {
             if ts.is_empty() {
                 continue;
             }
-            let fold = g == TaskGroup::Done;
-            let open = !fold || tasks.view.done_open;
-            let mut header = div()
-                .id(SharedString::from(format!("group-{}", title(g))))
-                .flex()
-                .items_center()
-                .gap(px(sp::S6))
-                .px(px(sp::S12))
-                .pt(px(if at == 0 { sp::S8 } else { sp::S12 }))
-                .pb(px(sp::S4))
-                .child(caps(&t, &format!("{} · {}", title(g), ts.len())));
-            if fold {
-                header = header
-                    .press(&t)
-                    .child(div().text_size(px(ty::CAPS)).text_color(t.text_faint).child(if open { "▾" } else { "▸" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.store.update(cx, |s, cx| {
-                            s.tasks.view.done_open = !s.tasks.view.done_open;
-                            cx.notify();
-                        })
-                    }));
-            }
-            body = body.child(header);
+            body = body.child(
+                div()
+                    .px(px(sp::S12))
+                    .pt(px(if at == 0 { sp::S8 } else { sp::S12 }))
+                    .pb(px(sp::S4))
+                    .child(caps(&t, &format!("{} · {}", title(g), ts.len()))),
+            );
             at += 1;
-            if !open {
-                continue;
-            }
             for task in ts {
                 let on = selected.as_deref() == Some(task.id.as_str());
                 if on {
@@ -392,13 +367,6 @@ impl Render for TasksView {
             .on_action(cx.listener(|this, _: &Prev, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open(window, cx)))
-            // Esc: the shell closes what is open and hands the keys to the chat's field, which is not drawn here, so this
-            // surface takes them back on its next draw.
-            .on_action(cx.listener(|this, _: &BackToInput, _, cx| {
-                this.want_focus = true;
-                cx.notify();
-                cx.propagate();
-            }))
             .flex()
             .flex_col()
             .size_full()
@@ -443,8 +411,10 @@ mod tests {
         let n = |s: &Store, g| s.tasks.group(g).count();
         assert_eq!((n(&s, TaskGroup::Running), n(&s, TaskGroup::Waiting), n(&s, TaskGroup::Done)), (1, 1, 1));
         assert_eq!(s.tasks.list[0].by.agent, "claude");
-        s.tasks.view.done_open = true;
-        assert_eq!(TasksView::walk(&s.tasks), ["t1", "t2", "t3"]);
+        assert_eq!(TasksView::walk(&s.tasks), ["t1", "t2", "t3"], "Done is listed from the start");
+        s.tasks.view.done = false;
+        assert_eq!(TasksView::walk(&s.tasks), ["t1", "t2"], "its chip off: Done is left out");
+        s.tasks.view.done = true;
         s.apply(Server::Rows {
             topic: Topic::Tasks,
             seq: 2,
@@ -457,6 +427,6 @@ mod tests {
             order: None,
         });
         assert_eq!((n(&s, TaskGroup::Running), n(&s, TaskGroup::Done)), (0, 2));
-        assert!(s.tasks.view.done_open, "the view's state outlives a delta");
+        assert!(s.tasks.view.done, "the view's state outlives a delta");
     }
 }

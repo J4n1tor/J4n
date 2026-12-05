@@ -13,7 +13,7 @@ use super::{Pane, Registry, Slot};
 use crate::model::chat::{Chat, Live};
 use crate::model::shell::Work;
 use crate::model::approval::Card;
-use crate::model::{Note, Place, RunState, Store, Surface};
+use crate::model::{Note, Place, RunState, Store};
 use crate::parts::{PageKey, Submit, TextField, page_list, place, sp, ty};
 use crate::shell::layout::COLUMN_MAX;
 use crate::source;
@@ -163,10 +163,15 @@ impl ChatView {
         });
     }
 
-    /// `see the run ↵`: the task's row in Tasks.
+    /// `see the run ↵`: the Tasks panel, on the task of the chat's last turn.
     fn see_run(&mut self, cx: &mut Context<ChatView>) {
+        let id = self.chat_id(cx);
         self.store.update(cx, |s, cx| {
-            s.ui.surface = Surface::Tasks;
+            let task = s.chats.list.iter().find(|c| c.id == id).and_then(|c| c.turns.last()).map(|t| t.task.clone()).filter(|t| !t.is_empty());
+            if task.is_some() {
+                s.tasks.view.selected = task;
+            }
+            s.show_panel(crate::model::panels::Panel::Tasks);
             cx.notify();
         });
     }

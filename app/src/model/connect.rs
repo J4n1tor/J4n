@@ -179,7 +179,7 @@ pub struct Pack {
     /// What it adds, one sentence.
     pub line: String,
     pub counts: Vec<PartCount>,
-    /// What the core says beside on and off: `acts from the next start`, `2 unmet`, why it was left out.
+    /// What the core says beside on and off: `2 unmet`, why it was left out.
     pub note: String,
     /// What it needs that is not there, in the core's words (`lanes needs the quick look and Main`): its detail's `needs …`.
     pub needs: Vec<String>,
@@ -266,11 +266,12 @@ pub fn packs_from_rows(rows: &[Row], old: &[Pack]) -> Vec<Pack> {
                 Intent::Run { command, args } => Some((command.clone(), args.clone())),
                 _ => None,
             });
-            // `on ⟳`: said, acting from the next start; `on · 2 unmet`; `left out`, its reason last in the detail.
+            // `on · 2 unmet`; `left out`, its reason last in the detail. `on ⟳` (acting once J4n starts again) says nothing: the
+            // served J4n starts again by itself once no task works, so there is nothing for the operator to do or wait for.
             let note = if state.starts_with("left out") {
                 row.detail.get(1..).and_then(<[_]>::last).map(|c| c.text.clone()).unwrap_or_else(|| "left out".into())
             } else if state.contains('⟳') {
-                "acts from the next start".into()
+                String::new()
             } else {
                 state.split_once(" · ").map(|(_, rest)| rest.to_string()).unwrap_or_default()
             };
@@ -394,7 +395,7 @@ mod tests {
         assert!(!packs[1].on && packs[1].widens && packs[1].experimental && !packs[1].locked);
         assert_eq!(packs[1].flip, Some(("pack".into(), vec!["on".into(), "accounts".into(), "yes".into()])));
         assert_eq!(packs[1].line, "Several logins.");
-        assert!(packs[2].on && packs[2].note == "acts from the next start");
+        assert!(packs[2].on && packs[2].note.is_empty(), "nothing is said of the restart");
         assert_eq!(packs[2].counts[0].words(), "test after edits");
     }
 

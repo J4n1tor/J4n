@@ -250,7 +250,7 @@ impl Front {
     /// `(`:undo e3` takes it back)`, and for a setting that waits for the next start, that it does.
     pub(super) fn undo_words(&self, edit: &str, setting: &str) -> String {
         let waits = self.setting_row(setting).is_some_and(|r| !r.is_live());
-        format!(" (`:undo {edit}` takes it back{})", if waits { "; ⟳ it acts from the next start: ⏎ restarts now" } else { "" })
+        format!(" (`:undo {edit}` takes it back{})", if waits { format!("; ⟳ it {}", super::AFTER) } else { String::new() })
     }
 
     /// The row of a setting as the Table holds it now.
@@ -352,8 +352,8 @@ impl Front {
         let step = Step { to: Where::User, file: Some(file), kind: kind.into(), id: id.into(), op };
         let draft = Draft { key: format!("{kind}:{id}:{field}"), title: format!("{kind} {id}: {field} {shown}"), why: "the operator's own edit".into(), evidence: 1, steps: vec![step], widens: Vec::new() };
         match self.edit(draft)? {
-            // a connection is read at the start: its switch waits for the next one, and the restart card follows
-            Edited::Done { id: e, .. } if kind == "connector" => Ok(format!("connector {id} is {} · ⟳ next start (`:undo {e}` takes it back)", if shown == "true" { "off" } else { "on" })),
+            // a connection is read at the start: its switch acts once J4n has started itself again
+            Edited::Done { id: e, .. } if kind == "connector" => Ok(format!("connector {id} is {} · ⟳ {} (`:undo {e}` takes it back)", if shown == "true" { "off" } else { "on" }, super::AFTER)),
             Edited::Done { id: e, .. } => Ok(format!("{kind} {id}: {field} is {shown} (`:undo {e}` takes it back)")),
             Edited::Proposed { id: p, widens } => Ok(format!("{kind} {id}: this widens what J4n may do ({}): `:accept {p}`", widens.join(", "))),
         }

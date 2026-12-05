@@ -1,4 +1,4 @@
-//! The plan card: what the planner said of the line (who planned, the roadmap, a tip, the rest behind `more`), each part as a
+//! The plan card: what the planner said of the line (who planned, the roadmap, the tips, the advice and risks), each part as a
 //! branch of a tree with its last steps, the join and what it waits on, and the GATHER line the joined answer follows.
 //! A part is drawn from its newest task (`tasks`) and its steps from this turn or from its own chat (watched while the card
 //! shows); a click on a part opens its chat. `stop` stops every part and the join; `change` starts a line in the box.
@@ -15,7 +15,6 @@ use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, div, px, relative};
 use j4n_proto::Control;
 use j4n_wire::Client;
-use std::collections::HashSet;
 
 /// The tree's column: its pipe is drawn down the middle.
 const PIPE_W: f32 = 14.0;
@@ -46,7 +45,7 @@ struct PartNow<'a> {
 
 /// The card of `card`, the plan of `turn` (item `ix` of the list).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: usize, open: &HashSet<String>, now: u64, s: &Store, store: &Entity<Store>, view: &WeakEntity<ChatView>, cx: &App) -> AnyElement {
+pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, now: u64, s: &Store, store: &Entity<Store>, view: &WeakEntity<ChatView>, cx: &App) -> AnyElement {
     let t = &theme.t;
     let line_h = (ty::ROW * ty::PROSE_LINE).round();
     let parts: Vec<PartNow> = card.parts.iter().map(|p| part_now(p, turn, s, now)).collect();
@@ -93,45 +92,31 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
         });
 
     let mut col = div().flex().flex_col().gap(px(sp::S4)).text_size(px(ty::ROW)).child(head);
-    let names: Vec<String> = card.parts.iter().enumerate().map(|(n, p)| format!("{} {}", n + 1, p.id)).chain(["join".to_string()]).collect();
-    if !card.roadmap.is_empty() {
-        let road = if card.roadmap.iter().all(|r| r.chars().count() <= 16) { card.roadmap.iter().enumerate().map(|(n, r)| format!("{} {r}", n + 1)).collect::<Vec<_>>().join(" → ") } else { names.join(" → ") };
-        col = col.child(labelled(theme, "roadmap", road, line_h));
+    // a short roadmap is one line in the head; a long one is said in full with the rest
+    let short_road = !card.roadmap.is_empty() && card.roadmap.iter().all(|r| r.chars().count() <= 16);
+    if short_road {
+        col = col.child(labelled(theme, "roadmap", card.roadmap.iter().enumerate().map(|(n, r)| format!("{} {r}", n + 1)).collect::<Vec<_>>().join(" → "), line_h));
     }
-    if let Some(tip) = card.tips.first() {
-        col = col.child(labelled(theme, "tip", tip.clone(), line_h));
-    }
-    let more: Vec<(&str, String)> = [
-        (!card.roadmap.is_empty()).then(|| ("roadmap", card.roadmap.iter().enumerate().map(|(n, r)| format!("{} {r}", n + 1)).collect::<Vec<_>>().join("\n"))),
-        (card.tips.len() > 1).then(|| ("tips", card.tips[1..].join("\n"))),
+    let said: Vec<(&str, String)> = [
+        (!card.roadmap.is_empty() && !short_road).then(|| ("roadmap", card.roadmap.iter().enumerate().map(|(n, r)| format!("{} {r}", n + 1)).collect::<Vec<_>>().join("\n"))),
+        (!card.tips.is_empty()).then(|| ("tip", card.tips.join("\n"))),
         (!card.advice.is_empty()).then(|| ("advice", card.advice.clone())),
         (!card.risks.is_empty()).then(|| ("risks", card.risks.join("\n"))),
         (!card.map.is_empty()).then(|| ("map", card.map.clone())),
-        card.tell_waits.then(|| ("chats", "`tell` between the parts' chats waits for a restart of J4n".to_string())),
+        card.tell_waits.then(|| ("chats", "`tell` between the parts' chats works once running tasks finish".to_string())),
     ]
     .into_iter()
     .flatten()
     .chain(card.questions.iter().map(|(q, a)| ("asked", format!("{q} — {}", if a.is_empty() { "no answer" } else { a }))))
     .collect();
-    let key = format!("plan:{}", turn.key);
-    if !more.is_empty() {
-        let shown = open.contains(&key);
-        let v = view.clone();
-        col = col.child(div().flex().child(chip(t, if shown { "▾ more" } else { "▸ more" }, shown).id(eid(&turn.key, "plan-more")).press(t).on_click(move |_, _, cx| {
-            let key = key.clone();
-            v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
-        })));
-        if shown {
-            col = col.child(div().flex().flex_col().gap(px(sp::S4)).children(more.into_iter().map(|(label, words)| {
-                div()
-                    .flex()
-                    .gap(px(sp::S8))
-                    .line_height(relative(ty::PROSE_LINE))
-                    .child(div().flex_none().w(px(LABEL_W)).text_color(t.text_faint).child(label))
-                    .child(div().flex_1().min_w(px(0.0)).text_color(t.text_muted).child(SharedString::from(words)))
-            })));
-        }
-    }
+    col = col.children(said.into_iter().map(|(label, words)| {
+        div()
+            .flex()
+            .gap(px(sp::S8))
+            .line_height(relative(ty::PROSE_LINE))
+            .child(div().flex_none().w(px(LABEL_W)).text_color(t.text_faint).child(label))
+            .child(div().flex_1().min_w(px(0.0)).text_color(t.text_muted).child(SharedString::from(words)))
+    }));
 
     // the tree: each part, its last steps under it, and the join
     let mut tree = div().flex().flex_col().pt(px(sp::S4));
@@ -161,7 +146,7 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
         tree = tree.child(branch(theme, pipe, line_h + sp::S6).child(name));
         for step in p.steps.iter().rev().take(PART_STEPS).rev() {
             let step = Step { out: Vec::new(), ..step.clone() };
-            tree = tree.child(branch(theme, Pipe::On, line_h + sp::S2).child(div().flex_1().min_w(px(0.0)).pl(px(sp::S4)).child(step_el(t, &step, &project))));
+            tree = tree.child(branch(theme, Pipe::On, line_h + sp::S2).child(div().flex_1().min_w(px(0.0)).pl(px(sp::S4)).child(step_el(t, &step, &project, false))));
         }
     }
     let waits: Vec<String> = parts.iter().enumerate().filter(|(_, p)| at_work(p)).map(|(n, _)| (n + 1).to_string()).collect();
@@ -195,31 +180,20 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, ix: 
             .child(caps(t, "gather").flex_none())
             .when(!gathered, |d| d.child(div().text_color(t.text_faint).child("—"))),
     );
-    // what J4n said of the parts as they went (sent back, held, reviewed), folded under GATHER
+    // what J4n said of the parts as they went (sent back, held, reviewed), under GATHER
     if !turn.plan_notes.is_empty() {
-        let key = format!("plan-notes:{}", turn.key);
-        let shown = open.contains(&key);
-        let n = turn.plan_notes.len();
-        let words = format!("{} {n} note{} on the parts", if shown { "▾" } else { "▸" }, if n == 1 { "" } else { "s" });
-        let v = view.clone();
-        col = col.child(div().flex().child(chip(t, words, shown).id(eid(&turn.key, "plan-notes")).press(t).on_click(move |_, _, cx| {
-            let key = key.clone();
-            v.update(cx, |this, cx| this.toggle(key, ix, cx)).ok();
-        })));
-        if shown {
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(sp::S4))
-                    .border_l_2()
-                    .border_color(t.border_subtle)
-                    .pl(px(sp::S12))
-                    .line_height(relative(ty::PROSE_LINE))
-                    .text_color(t.text_muted)
-                    .children(turn.plan_notes.iter().map(|n| div().child(SharedString::from(n.clone())))),
-            );
-        }
+        col = col.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(sp::S4))
+                .border_l_2()
+                .border_color(t.border_subtle)
+                .pl(px(sp::S12))
+                .line_height(relative(ty::PROSE_LINE))
+                .text_color(t.text_muted)
+                .children(turn.plan_notes.iter().map(|n| div().child(SharedString::from(n.clone())))),
+        );
     }
     col.into_any_element()
 }

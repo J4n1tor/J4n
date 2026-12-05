@@ -1,4 +1,4 @@
-//! The panels: Waiting on you, Tasks, Terminal and Browser. Each is hidden until its button or key shows it; where a shown
+//! The panels: Waiting on you, Tasks, the Log, Terminal and Browser. Each is hidden until its button or key shows it; where a shown
 //! panel goes (docked right, docked at the bottom, an overlay drawer, or not drawn) is the shell's layout function's call,
 //! from the window's size. With none shown the chat has the whole width.
 
@@ -14,18 +14,20 @@ use std::collections::HashSet;
 pub enum Panel {
     Waiting,
     Tasks,
+    Log,
     Browser,
     Terminal,
 }
 
 impl Panel {
     /// The right dock's order, top to bottom.
-    pub const ALL: [Panel; 4] = [Panel::Waiting, Panel::Tasks, Panel::Browser, Panel::Terminal];
+    pub const ALL: [Panel; 5] = [Panel::Waiting, Panel::Tasks, Panel::Log, Panel::Browser, Panel::Terminal];
 
     pub fn title(self) -> &'static str {
         match self {
             Panel::Waiting => "Waiting on you",
             Panel::Tasks => "Tasks",
+            Panel::Log => "Log",
             Panel::Terminal => "Terminal",
             Panel::Browser => "Browser",
         }
@@ -35,6 +37,7 @@ impl Panel {
         match name {
             "waiting" => Some(Panel::Waiting),
             "tasks" => Some(Panel::Tasks),
+            "log" => Some(Panel::Log),
             "terminal" => Some(Panel::Terminal),
             "browser" => Some(Panel::Browser),
             _ => None,
@@ -78,6 +81,7 @@ impl Default for PanelState {
 pub struct Panels {
     pub waiting: PanelState,
     pub tasks: PanelState,
+    pub log: PanelState,
     pub terminal: PanelState,
     pub browser: PanelState,
     /// The right dock's width and the bottom dock's height, as last dragged.
@@ -96,6 +100,7 @@ impl Default for Panels {
         Panels {
             waiting: PanelState::default(),
             tasks: PanelState::default(),
+            log: PanelState { side: Dock::Bottom, ..PanelState::default() },
             terminal: PanelState { side: Dock::Bottom, ..PanelState::default() },
             browser: PanelState::default(),
             right_w: RIGHT_W,
@@ -110,6 +115,7 @@ impl Panels {
         match p {
             Panel::Waiting => &self.waiting,
             Panel::Tasks => &self.tasks,
+            Panel::Log => &self.log,
             Panel::Terminal => &self.terminal,
             Panel::Browser => &self.browser,
         }
@@ -119,6 +125,7 @@ impl Panels {
         match p {
             Panel::Waiting => &mut self.waiting,
             Panel::Tasks => &mut self.tasks,
+            Panel::Log => &mut self.log,
             Panel::Terminal => &mut self.terminal,
             Panel::Browser => &mut self.browser,
         }
@@ -217,6 +224,25 @@ impl Store {
         }
     }
 
+    /// How wide panel `p` is drawn now, so a panel lays out its columns for its room: its window's, the right dock's, the
+    /// drawer's, or its share of the bottom dock (the chat area's width, side by side). Not drawn: the right dock's.
+    pub fn panel_w(&self, p: Panel) -> f32 {
+        let st = self.ui.panels.get(p);
+        if st.shown && st.out {
+            return st.out_size.map_or(self.ui.panels.right_w, |(w, _)| w);
+        }
+        let l = self.layout();
+        if l.bottom.contains(&p) {
+            l.chat_w / l.bottom.len() as f32
+        } else if l.drawer == Some(p) {
+            l.drawer_w
+        } else if l.right_w > 0.0 {
+            l.right_w
+        } else {
+            self.ui.panels.right_w
+        }
+    }
+
     /// The layout of the window as last drawn.
     pub fn layout(&self) -> crate::shell::layout::Layout {
         let (w, h) = self.run.win;
@@ -265,8 +291,7 @@ impl Store {
         }
     }
 
-    /// The rail, the bar or Alt+1…4: the group's first surface comes forward (so Tasks from the Log goes back to Tasks), and
-    /// an open drawer closes.
+    /// The rail, the bar or Alt+1, Alt+3, Alt+4: the group's first surface comes forward, and an open drawer closes.
     pub fn go(&mut self, group: super::Group) {
         self.ui.surface = group.surfaces()[0];
         self.ui.drawer = None;
@@ -497,11 +522,11 @@ mod tests {
     fn go_brings_the_groups_first_surface_and_closes_the_drawer() {
         let mut s = Store::default();
         s.fit_window(860.0, 700.0);
-        s.ui.surface = crate::model::Surface::Log;
+        s.ui.surface = crate::model::Surface::Usage;
         s.show_panel(Panel::Tasks);
         assert_eq!(s.ui.drawer, Some(Panel::Tasks));
-        s.go(crate::model::Group::Tasks);
-        assert_eq!((s.ui.surface, s.ui.drawer), (crate::model::Surface::Tasks, None));
+        s.go(crate::model::Group::Settings);
+        assert_eq!((s.ui.surface, s.ui.drawer), (crate::model::Surface::Settings, None));
         assert!(s.ui.panels.tasks.shown, "the panel stays shown; its button opens it again");
         s.go(crate::model::Group::Connect);
         assert_eq!(s.ui.surface, crate::model::Surface::Connect);
@@ -564,7 +589,7 @@ mod tests {
         assert_eq!(chat, "left");
         assert_eq!(
             places,
-            [("waiting", "hidden", false), ("tasks", "right", true), ("browser", "hidden", false), ("terminal", "bottom", true)].map(|(a, b, c)| (a.to_string(), b.to_string(), c))
+            [("waiting", "hidden", false), ("tasks", "right", true), ("log", "hidden", false), ("browser", "hidden", false), ("terminal", "bottom", true)].map(|(a, b, c)| (a.to_string(), b.to_string(), c))
         );
     }
 }

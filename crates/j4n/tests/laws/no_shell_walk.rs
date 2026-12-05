@@ -238,7 +238,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.keys(b":chats\r");
     w.see("the refusal that leads", |s| flat(s).contains("the chats are off") && flat(s).contains("⏎ turns them on"));
     w.keys(ENTER);
-    w.see("chats on, from the next start", |s| flat(s).contains("chats.on is true") && flat(s).contains("⏎ restarts now"));
+    w.see("chats on, once the running tasks finish", |s| flat(s).contains("chats.on is true") && flat(s).contains("applies when the running tasks finish"));
 
     // Settings › Features, the switches an operator changes: tabs.all (a bool) brings back every tab and page at once, the row says the new
     // word, and no restart is asked; the walk goes on through the pages it brought back

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `chat.rs` | `Chat(Left)`, `Chat(Right)` (the message box is the chat's) |
 //! | `approval.rs` | `Waiting`, `WaitingHead` |
-//! | `tasks.rs` | `Tasks`, `TasksPanel`, `Log`, `Palette` (Ctrl+K) |
+//! | `tasks.rs` | `Tasks`, `Log`, `LogFind`, `Palette` (Ctrl+K) |
 //! | `settings.rs` | `Settings`, `Usage` |
 //! | `connect.rs` | `Connect`, `Packs`, `FirstRun` |
 //! | `term_browser.rs` | `Terminal`, `TerminalHead`, `Browser`, `BrowserHead` |
@@ -52,10 +52,12 @@ pub enum Slot {
     Browser,
     /// The right side of the Browser header: the account place and the page.
     BrowserHead,
+    /// The Tasks panel: what runs, what waits on you, what is done, and the plan's rows.
     Tasks,
-    /// The Tasks panel: what runs and what waits, beside the chat.
-    TasksPanel,
+    /// The Log panel: one line per event.
     Log,
+    /// The Log's find field: its focus only, so the keys leave it when the Log is no longer drawn.
+    LogFind,
     /// Ctrl+K: drawn in an overlay 640 wide, centred, 80 from the top.
     Palette,
     Settings,
@@ -109,7 +111,7 @@ pub fn panel_views(p: Panel, store: &Entity<Store>, window: &mut Window, cx: &mu
     let mut reg = Registry::default();
     match p {
         Panel::Waiting => approval::panel_views(&mut reg, store, true, window, cx),
-        Panel::Tasks => tasks::panel_views(&mut reg, store, cx),
+        Panel::Tasks | Panel::Log => tasks::panel_views(&mut reg, store, None, cx),
         Panel::Terminal | Panel::Browser => term_browser::panel_views(&mut reg, store, cx),
     }
     reg

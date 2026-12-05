@@ -932,7 +932,7 @@
    }
   ],
   "view": {
-   "done_open": true,
+   "done": true,
    "selected": "t21"
   }
  },
@@ -2564,7 +2564,8 @@
   ]
  },
  "ui": {
-  "surface": "tasks",
+  "surface": "chat",
+  "panels": { "tasks": { "shown": true }, "log": { "shown": true, "side": "bottom" } },
   "tab": 0,
   "split_tab": 1,
   "split": true

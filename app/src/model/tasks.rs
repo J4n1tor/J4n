@@ -16,15 +16,21 @@ pub struct TasksModel {
 }
 
 /// The Tasks view's own state.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TasksView {
-    /// Done is folded until it is opened.
-    pub done_open: bool,
+    /// Done's rows are listed (its chip on).
+    pub done: bool,
     /// The task in focus, by id: `x` stops it, Enter opens it.
     pub selected: Option<String>,
-    /// J4n's own helper tasks (reads of a line, cards, checks) are listed too, one line each.
+    /// J4n's own helper tasks (reads of a line, cards, checks) are listed too, one line each (their chip on).
     pub helpers: bool,
+}
+
+impl Default for TasksView {
+    fn default() -> TasksView {
+        TasksView { done: true, selected: None, helpers: false }
+    }
 }
 
 /// One task row: state dot, goal, model label, place, time, cost, mark.
@@ -58,6 +64,11 @@ impl TasksModel {
     /// Tasks in the three groups of TK1: Running, Waiting on you, Done. J4n's helper tasks only while they are asked for.
     pub fn group(&self, group: TaskGroup) -> impl Iterator<Item = &Task> {
         self.list.iter().filter(move |t| TaskGroup::of(t.state) == group && (self.view.helpers || t.helper.is_empty()))
+    }
+
+    /// The groups as listed: Done only while its chip is on.
+    pub fn listed(&self, group: TaskGroup) -> impl Iterator<Item = &Task> {
+        self.group(group).filter(move |_| group != TaskGroup::Done || self.view.done)
     }
 
     /// How many of the tasks are J4n's helpers.

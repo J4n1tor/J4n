@@ -1,4 +1,5 @@
-//! The layout the app remembers per user: which panels are shown and where, the docks' sizes, split, and the look. One file,
+//! The layout the app remembers per user: which panels are shown and where, the docks' sizes, split, the Tasks panel's
+//! chips, and the look. One file,
 //! `$XDG_STATE_HOME/j4n-app/layout.json` (`~/.local/state/j4n-app/layout.json`), kept apart from J4n's own folder, which
 //! holds the core's state. Read once at start; written a moment after the last change, on quit, and when the main window
 //! closes, through a temporary file renamed over the old one. A run on a fixture never reads or writes it.
@@ -21,6 +22,9 @@ pub struct Remembered {
     pub bottom_h: f32,
     pub split: bool,
     pub look: Look,
+    /// A file of an earlier build has none: Done listed, J4n's helpers not.
+    #[serde(default)]
+    pub tasks: TaskChips,
 }
 
 /// Each panel's state, by name.
@@ -29,8 +33,30 @@ pub struct Remembered {
 pub struct Shown {
     pub waiting: PanelState,
     pub tasks: PanelState,
+    /// A file of an earlier build has no Log panel: it docks at the bottom, as a new one does.
+    #[serde(default = "log_panel")]
+    pub log: PanelState,
     pub terminal: PanelState,
     pub browser: PanelState,
+}
+
+fn log_panel() -> PanelState {
+    Panels::default().log
+}
+
+/// The Tasks panel's two chips: Done's rows listed, J4n's own helper tasks listed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskChips {
+    pub done: bool,
+    pub helpers: bool,
+}
+
+impl Default for TaskChips {
+    fn default() -> TaskChips {
+        let v = crate::model::tasks::TasksView::default();
+        TaskChips { done: v.done, helpers: v.helpers }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,14 +120,21 @@ impl Look {
 }
 
 impl Remembered {
-    pub fn of(panels: &Panels, split: bool, look: Look) -> Remembered {
+    pub fn of(panels: &Panels, split: bool, look: Look, tasks: TaskChips) -> Remembered {
         Remembered {
             v: VERSION,
-            panels: Shown { waiting: panels.waiting.clone(), tasks: panels.tasks.clone(), terminal: panels.terminal.clone(), browser: panels.browser.clone() },
+            panels: Shown {
+                waiting: panels.waiting.clone(),
+                tasks: panels.tasks.clone(),
+                log: panels.log.clone(),
+                terminal: panels.terminal.clone(),
+                browser: panels.browser.clone(),
+            },
             right_w: panels.right_w,
             bottom_h: panels.bottom_h,
             split,
             look,
+            tasks,
         }
     }
 
@@ -110,6 +143,7 @@ impl Remembered {
         Panels {
             waiting: self.panels.waiting.clone(),
             tasks: self.panels.tasks.clone(),
+            log: self.panels.log.clone(),
             terminal: self.panels.terminal.clone(),
             browser: self.panels.browser.clone(),
             right_w: self.right_w.max(crate::shell::layout::RIGHT_MIN),
@@ -198,7 +232,7 @@ mod tests {
         p.waiting.shown = true;
         p.terminal.side = Dock::Right;
         p.right_w = 360.0;
-        Remembered::of(&p, false, Look { palette: "sumi".into(), mode: Some("light".into()), motion: false, private: Some("bars".into()), steps: Some("folded".into()) })
+        Remembered::of(&p, false, Look { palette: "sumi".into(), mode: Some("light".into()), motion: false, private: Some("bars".into()), steps: Some("folded".into()) }, TaskChips { done: false, helpers: true })
     }
 
     #[test]
@@ -209,6 +243,18 @@ mod tests {
         let p = sample().panels();
         assert!(p.waiting.shown && p.terminal.side == Dock::Right && p.right_w == 360.0);
         assert!(!path.with_extension("json.tmp").exists(), "the temporary file is renamed, not left");
+    }
+
+    /// A file written before the Log was a panel and the Tasks panel had chips reads: the Log docks at the bottom, Done is
+    /// listed and the helpers are not.
+    #[test]
+    fn a_file_of_an_earlier_build_reads() {
+        let path = folder("earlier").join("layout.json");
+        let old = r#"{"v": 1, "panels": {"tasks": {"shown": true}}, "right_w": 400, "bottom_h": 280, "split": true, "look": {"palette": "sumi", "motion": true}}"#;
+        std::fs::write(&path, old).expect("written");
+        let Read::Found(r) = read(&path) else { panic!("an earlier file reads") };
+        assert!(r.panels().tasks.shown && r.panels().log.side == Dock::Bottom && !r.panels().log.shown);
+        assert_eq!(r.tasks, TaskChips { done: true, helpers: false });
     }
 
     #[test]

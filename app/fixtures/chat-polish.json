@@ -76,11 +76,68 @@
         "why": "push-is-yours: pushing is yours"
        },
        {
-        "kind": "verdict",
-        "no": false,
-        "said": "you allowed",
-        "line": "Bash: python3 -m unittest 2>&1 | tail -4 && git add todo.py test_todo.py && git commit -q -m \"Add --version flag\n\nPrints it.\"",
-        "why": ""
+        "kind": "step",
+        "icon": "read",
+        "targets": [
+         "todo.py"
+        ],
+        "key": "s1"
+       },
+       {
+        "kind": "step",
+        "icon": "edit",
+        "targets": [
+         "todo.py"
+        ],
+        "key": "s2",
+        "added": 12,
+        "removed": 3,
+        "mark": "allowed"
+       },
+       {
+        "kind": "step",
+        "icon": "run",
+        "targets": [
+         "python3 -m unittest 2>&1 | tail -4"
+        ],
+        "key": "s3",
+        "ran": true,
+        "failed": true,
+        "exit": "1",
+        "took_ms": 400,
+        "out": [
+         "Ran 4 tests in 0.002s",
+         "",
+         "FAILED (failures=1)"
+        ],
+        "mark": "you"
+       },
+       {
+        "kind": "step",
+        "icon": "edit",
+        "targets": [
+         "test_todo.py"
+        ],
+        "key": "s4",
+        "added": 4,
+        "removed": 1,
+        "mark": "allowed"
+       },
+       {
+        "kind": "step",
+        "icon": "run",
+        "targets": [
+         "python3 -m unittest 2>&1 | tail -4 && git add todo.py test_todo.py && git commit -q -m \"Add --version flag\""
+        ],
+        "key": "s5",
+        "ran": true,
+        "took_ms": 900,
+        "out": [
+         "Ran 4 tests in 0.002s",
+         "",
+         "OK"
+        ],
+        "mark": "you"
        },
        {
         "kind": "verdict",

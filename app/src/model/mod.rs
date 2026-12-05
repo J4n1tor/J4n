@@ -263,7 +263,6 @@ pub struct Note {
 pub enum Group {
     #[default]
     Chats,
-    Tasks,
     Settings,
     Connect,
 }
@@ -274,8 +273,6 @@ pub enum Group {
 pub enum Surface {
     #[default]
     Chat,
-    Tasks,
-    Log,
     Settings,
     Usage,
     Connect,
@@ -287,7 +284,6 @@ impl Surface {
     pub fn group(self) -> Group {
         match self {
             Surface::Chat => Group::Chats,
-            Surface::Tasks | Surface::Log => Group::Tasks,
             Surface::Settings | Surface::Usage => Group::Settings,
             Surface::Connect | Surface::Packs | Surface::FirstRun => Group::Connect,
         }
@@ -296,8 +292,6 @@ impl Surface {
     pub fn title(self) -> &'static str {
         match self {
             Surface::Chat => "Chat",
-            Surface::Tasks => "Tasks",
-            Surface::Log => "Log",
             Surface::Settings => "Settings",
             Surface::Usage => "Usage",
             Surface::Connect => "Connect",
@@ -308,13 +302,12 @@ impl Surface {
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Chats, Group::Tasks, Group::Settings, Group::Connect];
+    pub const ALL: [Group; 3] = [Group::Chats, Group::Settings, Group::Connect];
 
     /// The surfaces of the group's tab strip (the chats group's tabs are its chats).
     pub fn surfaces(self) -> &'static [Surface] {
         match self {
             Group::Chats => &[Surface::Chat],
-            Group::Tasks => &[Surface::Tasks, Surface::Log],
             Group::Settings => &[Surface::Settings, Surface::Usage],
             Group::Connect => &[Surface::Connect, Surface::Packs, Surface::FirstRun],
         }
@@ -323,7 +316,6 @@ impl Group {
     pub fn title(self) -> &'static str {
         match self {
             Group::Chats => "Chats",
-            Group::Tasks => "Tasks",
             Group::Settings => "Settings",
             Group::Connect => "Connect",
         }
