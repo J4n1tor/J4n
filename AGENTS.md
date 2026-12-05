@@ -23,7 +23,8 @@ change it. The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The ru
 | `scripts/t check -p <crate> --tests` | type-check after a change to a type, a signature, `Cargo.toml` or a new file |
 | `scripts/t test -p <crate> --test <target> <filter>` | the tests a change touches |
 | `J4N_BLESS=1 scripts/t test …` | rewrite goldens and generated files after an intended change |
-| `scripts/check.sh` | the full gate (leak scan, every test, the screen's speed ratchet); once per branch |
+| `scripts/check.sh` | the full gate (leak scan, every test, the screen's speed ratchet, clippy); once per branch |
+| `scripts/app-check [build\|clippy\|test\|all]` | the desktop app in `app/` (its own workspace, not in the gate); `all` before an app commit |
 
 `scripts/t` runs cargo with an empty `HOME`, no agent CLIs on `PATH`, a dead proxy and a memory cap. A test that writes into
 `HOME` fails. Make all the edits of one change before building; builds are slow. More: [docs/TESTING.md](docs/TESTING.md).
@@ -44,7 +45,9 @@ change it. The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The ru
 | `j4n-reach` | web fetch and search, MCP | `src/web/`, `src/mcp/` |
 | `j4n-memory` | the Log index (SQLite FTS) and the project card | `src/card.rs` |
 | `j4n-proto` | serde types between core and screen (`Down`, `Up`, `Node`) | `src/lib.rs` |
-| `j4n-tui` | the terminal screen | `src/app.rs`, `src/term.rs`, `src/headless.rs` |
+| `j4n-wire` | the data protocol between a running J4n and a client in another process (the desktop app): JSON lines on a Unix socket | `src/lib.rs`, `src/link.rs` |
+| `j4n-drive` | what J4n drives for a task: its terminal (a PTY and screen with start, read, send, wait, close) and `j4n form` | `src/term/`, `src/form.rs` |
+| `j4n-tui` | the in-terminal screen (kept; new screens go to the app) | `src/app.rs`, `src/term.rs`, `src/headless.rs` |
 | `j4n-shape`, `j4n-qc`, `j4n-bench`, `j4n-contribute`, `j4n-inbox`, `j4n-habits`, `j4n-ledger`, `j4n-parts` | the Rust halves of the packs of the same name | |
 | `j4n-lab`, `j4n-forge` | development tools: fake CLIs from a seed, and a scorer for connecting to them | |
 
@@ -53,6 +56,7 @@ change it. The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The ru
 | `packs/<id>/pack.toml` | a pack's manifest: id, summary, `use_when`, `needs`, stability |
 | `packs/<id>/<kind>/*.toml` | a pack's rows of one kind: `settings`, `commands`, `rules`, `gates`, `flows`, `connectors`, `pages`, `views`, `asks`, `checks`, … |
 | `packs/base/kinds/` | the TOML schema of every kind, checked against the Rust structs |
+| `app/` | the desktop app (GPUI, its own workspace and lock): `src/screens/`, `src/parts/`, `src/theme/`, and `src/source/live.rs`, which reads the core over `j4n-wire` |
 | `fixtures/` | test inputs and goldens |
 | `scripts/` | `t`, `check.sh`, release scripts |
 | `docs/reference/` | generated; never edit by hand |
