@@ -298,7 +298,7 @@ impl Front {
     /// The doer and its account (none: its own sign-in) as one edit: `lane.doer`, `lane.account` and, for an account kept in the J4n home that
     /// this project has no row for, a copy of its row (its connector and plan), so a task here runs as it with its sign-in. The main chat is
     /// moved to it at once, pinned to that login; what it says, or why not.
-    fn setup_pick_account(&self, main: &str, doer: &str, account: Option<&str>) -> Result<String, String> {
+    pub(super) fn setup_pick_account(&self, main: &str, doer: &str, account: Option<&str>) -> Result<String, String> {
         use crate::change::Where;
         use crate::proposal::{Draft, Edited, Step, StepOp};
         let setting = |id: &str, v: &str| {

@@ -206,6 +206,7 @@ fn main() {
             let mut theme = Theme::new(palette, mode, motion);
             theme.follow = follow;
             theme.private = private;
+            j4n_app::private::set_shown(private);
             theme.steps = steps;
             cx.set_global(theme);
             cx.set_global(source::Outbox::default());

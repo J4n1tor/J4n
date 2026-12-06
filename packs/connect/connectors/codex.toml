@@ -6,6 +6,7 @@ api = 1
 # the prompt: a second manifest, `codex-resume`, would say that), and a change of folder is in the file-change event's first path.
 [[connector]]
 id = "codex"
+title = "Codex"
 doc = "OpenAI's Codex CLI, one turn per run."
 is = "agent"
 dialect = "jsonl-map"

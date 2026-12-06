@@ -45,6 +45,17 @@ pub struct Chat {
     /// What the chat shows folded open when first drawn: `why:<turn>:<n>` (an item's why-this-model line), `steps:<turn>`.
     /// A fixture sets it to show those states; after that the view keeps its own.
     pub open: Vec<String>,
+    /// What runs the chat in four parts, from its row in the list of chats (`data.runs`).
+    pub runs: Option<super::Runs>,
+    /// The same as `chat:here` says it on the chat's own feed, which knows a chat the list does not (the first, before a line).
+    pub here_runs: Option<super::Runs>,
+}
+
+impl Chat {
+    /// What the chat header names: `chat:here`'s, else the list's, else what ran the newest turn.
+    pub fn runs(&self) -> Option<&super::Runs> {
+        self.here_runs.as_ref().or(self.runs.as_ref()).or_else(|| self.turns.iter().rev().find_map(|t| t.by.runs.as_ref()))
+    }
 }
 
 /// One turn: the operator's line, then the agent's answer.
@@ -153,7 +164,7 @@ impl PlanCard {
     fn of(data: &serde_json::Value) -> PlanCard {
         let w = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
         let words = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(String::from).collect::<Vec<_>>();
-        let label = |v: &serde_json::Value| ModelLabel { agent: w(v, "doer"), slot: 0, model: w(v, "model"), effort: w(v, "effort") };
+        let label = |v: &serde_json::Value| ModelLabel { agent: w(v, "doer"), slot: 0, model: w(v, "model"), effort: w(v, "effort"), runs: super::Runs::of(&v["runs"]) };
         let planner = &data["planner"];
         PlanCard {
             planner: label(planner),
@@ -479,6 +490,7 @@ pub fn from_chats_rows(store: &mut Store) {
         chat.state = RunState::of_word(data.get("state").and_then(|v| v.as_str()).unwrap_or(""));
         chat.waiting = data.get("waiting").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         chat.touched_ms = data.get("touched_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+        chat.runs = super::Runs::of(&data["runs"]);
         // New, §Data "Tabs": `data.place` on chats rows; not sent by the core yet.
         if let Some(place) = data.get("place").and_then(|v| serde_json::from_value(v.clone()).ok()) {
             chat.place = place;
@@ -571,6 +583,12 @@ pub fn join(store: &mut Store) {
 
 fn kind(row: &Row) -> &str {
     row.data.as_ref().and_then(|d| d.get("kind")).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// What runs a lane, in four parts: `data.runs`, or `data.lane.runs` as the core puts it on a chat's lane rows.
+fn lane_runs(row: &Row) -> Option<super::Runs> {
+    let d = row.data.as_ref()?;
+    super::Runs::of(&d["runs"]).or_else(|| super::Runs::of(&d["lane"]["runs"]))
 }
 
 fn num(row: &Row, key: &str) -> u64 {
@@ -702,7 +720,7 @@ fn fold(rows: &[Row]) -> Vec<Turn> {
                 // theirs. The colour slot is given by `join`.
                 let doer = word(row, "doer");
                 if turn.by.agent.is_empty() || (turn.by.agent == CHECK && doer != CHECK) {
-                    turn.by = ModelLabel { agent: doer.to_string(), slot: 0, model: word(row, "model").to_string(), effort: String::new() };
+                    turn.by = ModelLabel { agent: doer.to_string(), slot: 0, model: word(row, "model").to_string(), effort: String::new(), runs: lane_runs(row) };
                     turn.task = word(row, "task").to_string();
                 }
                 turn.state = RunState::of_word(word(row, "state"));

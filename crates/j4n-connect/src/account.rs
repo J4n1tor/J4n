@@ -393,6 +393,33 @@ impl Book {
         log.read(from).filter(|e| e.kind == "account.checked" && e.data.get("account").and_then(Json::as_str) == Some(id)).last().and_then(|e| e.data.get("email").and_then(Json::as_str).filter(|s| !s.is_empty()).map(str::to_string))
     }
 
+    /// Who a login of `connector` is signed in as, as the program's own check says (`[connector.signin.check]`): `account` empty is the
+    /// operator's own login, asked as the operator with nothing of J4n's in its environment. Only the facts the program said are there
+    /// (`logged_in`, and of `email`, `plan`, `org`, `method`, `expires` the ones it gave). J4n reads no file of the login.
+    pub fn whoami(&self, connector: &str, account: &str, cwd: &Path) -> Result<Json, String> {
+        let row = (!account.is_empty()).then(|| self.get(account)).transpose()?;
+        let c = match &row {
+            Some((_, c)) => *c,
+            None => self.connectors.get(connector).ok_or_else(|| format!("there is no connector called `{connector}`"))?,
+        };
+        let s = c.signin.clone().unwrap_or_default();
+        let who = match row {
+            Some((a, c)) if !a.is_yours() => {
+                if !self.dir(&a.id).join("home").is_dir() {
+                    return Ok(json!({ "logged_in": false }));
+                }
+                looked_at(self, &a, c, &s, self.env(&a, c), cwd)?
+            }
+            _ => {
+                let own = |w: &mut String| if let Some(p) = c.program.as_deref().filter(|p| p.contains('/') && !w.contains('/')) { p.clone_into(w) };
+                let mut check = s.check.clone().filter(|k| !k.argv.is_empty() && !k.argv.iter().any(|w| w.contains("{account."))).unwrap_or_else(|| SigninCheck { argv: c.probe.auth.clone(), ..SigninCheck::default() });
+                check.argv.first_mut().into_iter().for_each(own);
+                ask_who(&check, &[], BTreeMap::new(), cwd)?
+            }
+        };
+        Ok(who.facts())
+    }
+
     /// What a task that runs as an account is launched as (the engine puts it before the place's walls).
     pub fn launcher(self: &Arc<Book>) -> Launcher {
         let book = self.clone();
@@ -750,6 +777,22 @@ struct Who {
     ok: bool,
     email: Option<String>,
     plan: Option<String>,
+    org: Option<String>,
+    method: Option<String>,
+    expires: Option<String>,
+}
+
+impl Who {
+    /// What the program said, as facts: only the ones it said.
+    fn facts(&self) -> Json {
+        let mut f = json!({ "logged_in": self.ok });
+        for (k, v) in [("email", &self.email), ("plan", &self.plan), ("org", &self.org), ("method", &self.method), ("expires", &self.expires)] {
+            if let Some(v) = v {
+                f[k] = json!(v);
+            }
+        }
+        f
+    }
 }
 
 /// Ask the harness, as the account: its `check`, else the connector's `probe.auth`.
@@ -772,12 +815,13 @@ fn ask_who(check: &SigninCheck, v: &[(&str, String)], env: BTreeMap<String, Stri
         return Err("timed out asking who it is signed in as".into());
     }
     let said: Option<Json> = serde_json::from_str(text.trim()).ok();
-    let word = |p: &Option<String>| p.as_deref().and_then(|p| said.as_ref()?.pointer(p)).and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_string));
+    // a word, or a number (a time the program gives in seconds or milliseconds), as it said it
+    let word = |p: &Option<String>| p.as_deref().and_then(|p| said.as_ref()?.pointer(p)).and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_string).or_else(|| v.as_number().map(ToString::to_string)));
     let ok = match &check.ok {
         Some(p) => said.as_ref().and_then(|s| s.pointer(p)).is_some_and(|v| v.as_bool().unwrap_or_else(|| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()))),
         None => exit.code == Some(0),
     };
-    Ok(Who { ok, email: word(&check.email), plan: word(&check.plan) })
+    Ok(Who { ok, email: word(&check.email), plan: word(&check.plan), org: word(&check.org), method: word(&check.method), expires: word(&check.expires) })
 }
 
 fn check(job: &Job, book: &Book, log: &Log, id: &str) -> Result<String, String> {

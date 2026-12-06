@@ -429,7 +429,7 @@ fn the_base_screen_has_the_tabs_the_trust_page_under_accounts_and_the_commands_t
     assert_eq!(ids(find(&tree, "system").unwrap()), ["features", "look", "settings", "config", "keys", "loop", "gates", "packs", "commands"]);
     assert!(s.views.get("trust").is_some() && s.views.get("settings").is_some());
     let words: Vec<&str> = s.commands.all().iter().flat_map(|c| c.words.iter().map(String::as_str)).collect();
-    assert_eq!(words, [":archive", "/archive", ":calibrate", ":chart", "/chart", ":chats", ":clear", "/clear", ":compact", "/compact", ":config", ":settings", ":context", "/context", ":grant", ":grants", ":history", ":key", ":lanes", ":library", ":models", ":look", ":new", ":pack", ":packs", ":plan", ":plans", ":proposals", ":providers", ":resume", ":roster", ":setup", ":doctor", ":shell", ":signin", ":term", ":top", ":trust", ":unarchive", ":usage", "/usage", ":watch"]);
+    assert_eq!(words, [":archive", "/archive", ":calibrate", ":chart", "/chart", ":chats", ":clear", "/clear", ":compact", "/compact", ":config", ":settings", ":context", "/context", ":grant", ":grants", ":history", ":key", ":lanes", ":library", ":models", ":login", ":look", ":new", ":pack", ":packs", ":plan", ":plans", ":proposals", ":providers", ":resume", ":roster", ":setup", ":doctor", ":shell", ":signin", ":term", ":top", ":trust", ":unarchive", ":usage", "/usage", ":watch"]);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use j4n_core::pack::{Catalog, Harness, Pack};
 use j4n_core::table::{Layer, LayerKind, SourceFile};
 
 /// `(path in the pack, its text)`.
-pub const BASE: [(&str, &str); 68] = [
+pub const BASE: [(&str, &str); 71] = [
     ("asks/points.toml", include_str!("../../../packs/base/asks/points.toml")),
     ("boxes/bwrap.toml", include_str!("../../../packs/base/boxes/bwrap.toml")),
     ("checks/detect.toml", include_str!("../../../packs/base/checks/detect.toml")),
@@ -14,6 +14,7 @@ pub const BASE: [(&str, &str); 68] = [
     ("claims/proof.toml", include_str!("../../../packs/base/claims/proof.toml")),
     ("connectors/agents.toml", include_str!("../../../packs/base/connectors/agents.toml")),
     ("failures/table.toml", include_str!("../../../packs/base/failures/table.toml")),
+    ("failures/login.toml", include_str!("../../../packs/base/failures/login.toml")),
     ("folds/decisions.toml", include_str!("../../../packs/base/folds/decisions.toml")),
     ("folds/juards.toml", include_str!("../../../packs/base/folds/juards.toml")),
     ("folds/spend.toml", include_str!("../../../packs/base/folds/spend.toml")),
@@ -72,9 +73,11 @@ pub const BASE: [(&str, &str); 68] = [
     ("settings/web.toml", include_str!("../../../packs/base/settings/web.toml")),
     ("settings/wire.toml", include_str!("../../../packs/base/settings/wire.toml")),
     ("settings/work.toml", include_str!("../../../packs/base/settings/work.toml")),
+    ("settings/logins.toml", include_str!("../../../packs/base/settings/logins.toml")),
     ("templates/main.toml", include_str!("../../../packs/base/templates/main.toml")),
     ("views/f1.toml", include_str!("../../../packs/base/views/f1.toml")),
     ("views/main.toml", include_str!("../../../packs/base/views/main.toml")),
+    ("views/logins.toml", include_str!("../../../packs/base/views/logins.toml")),
 ];
 
 pub fn base() -> Layer {

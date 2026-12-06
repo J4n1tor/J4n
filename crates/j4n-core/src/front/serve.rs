@@ -589,7 +589,15 @@ impl Serve {
         }
         let show = self.front.screen().show();
         Some(match bind {
-            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.listed_rows().iter().rev().map(|r| task_row(r, show, self.data))).collect(),
+            page::TASKS => self.front.switch_row(&self.thread).into_iter().chain(self.front.plan_rows(&self.thread)).chain(self.front.lane_rows(&self.thread)).chain(self.listed_rows().iter().rev().map(|r| {
+                let mut row = task_row(r, show, self.data);
+                // what runs it, in four parts
+                if let Some(d) = row.data.as_mut() {
+                    let model = d["model"].as_str().unwrap_or_default().to_string();
+                    d["runs"] = self.front.runs_of(&r.spec.doer, &model, r.spec.account.as_deref());
+                }
+                row
+            })).collect(),
             j4n_proto::CHATS if self.front.chats_on() => self.front.chat_list(),
             j4n_proto::CHATS => Vec::new(),
             page::BAR => vec![self.bar()],
@@ -880,6 +888,8 @@ impl Serve {
                 }
             }
         }
+        // what runs each lane, in four parts: the program, the model, how it is paid and the login
+        self.front.lane_runs(&mut rows);
         for r in rows.iter_mut() {
             let Some(id) = r.data.as_ref().and_then(|d| d["view"]["id"].as_str()).map(String::from) else { continue };
             let value = made.entry(id.clone()).or_insert_with(|| self.view_value(&id)).clone();
@@ -1109,7 +1119,7 @@ impl Serve {
         let mut out: Vec<Down> = self.look_down();
         out.extend(self.complete_step());
         // the logins found on this machine, or a program's answer to the pre-flight, came in from a probe apart from this work: the views are sent again
-        let (landed, probed) = (self.front.found_landed() + self.front.setup_landed(), self.front.0.who.landed());
+        let (landed, probed) = (self.front.found_landed() + self.front.setup_landed() + self.front.logins_landed(), self.front.0.who.landed());
         if (landed, probed) != (self.landed, self.probed) {
             // a need the start could not judge before a doer's probe answered is judged now
             if probed != self.probed {
@@ -1249,6 +1259,7 @@ impl crate::view::Sources for Src<'_> {
             Coll::Table(kind) => screen.tables.rows(kind),
             Coll::Fold(id) => match id.as_str() {
                 "account-add" => front.account_add_rows(),
+                "logins" => front.login_rows(),
                 "connect" => front.connect_rows(),
                 // the deciders there are; with none, the one row that says why and leads to the key that fixes it
                 "deciders" => {

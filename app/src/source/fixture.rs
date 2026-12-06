@@ -9,7 +9,7 @@ use crate::model::shell::ConnState;
 use serde_json::Value as Json;
 use std::path::Path;
 
-const MOMENTS: [&str; 7] = ["at_ms", "asked_ms", "since_ms", "started_ms", "ended_ms", "touched_ms", "changed_ms"];
+const MOMENTS: [&str; 9] = ["at_ms", "asked_ms", "since_ms", "started_ms", "ended_ms", "touched_ms", "changed_ms", "worked_ms", "failed_ms"];
 
 pub fn load(path: &Path) -> Result<Store, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;

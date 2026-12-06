@@ -1,0 +1,7 @@
+api = 1
+
+[[setting]]
+id = "login.fallback"
+doc = "A turn a program refused for its login (no subscription, a sign-in that expired, signed out: the failure rows with a `login` word) goes on once as the next login of the same program that is not marked, the operator's own first, and a chat pinned to a marked login runs on the next one; both are said in the chat. Off: the turn fails, and the login is still marked."
+ty = "bool"
+default = true

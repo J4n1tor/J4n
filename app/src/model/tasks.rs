@@ -281,7 +281,7 @@ pub fn from_task_rows(store: &mut Store) {
                 state: RunState::of_word(&s("state")),
                 chat: s("thread"),
                 // New, §Data "Tasks": `place`, not sent yet.
-                by: ModelLabel { agent: s("doer"), slot: 1, model: s("model"), effort: s("effort") },
+                by: ModelLabel { agent: s("doer"), slot: 1, model: s("model"), effort: s("effort"), runs: super::Runs::of(&d["runs"]) },
                 started_ms: n("started_ms"),
                 ended_ms: n("ended_ms"),
                 spent_micros: n("spent_micros"),

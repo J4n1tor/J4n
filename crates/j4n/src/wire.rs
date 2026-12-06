@@ -693,6 +693,11 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         let accounts = accounts.clone();
         Arc::new(move || accounts.logins())
     });
+    // who a login is signed in as, as its program's own check says: asked off the screen's thread, when the logins are first shown
+    front.whoami = Some({
+        let (accounts, root) = (accounts.clone(), root.clone());
+        Arc::new(move |connector: &str, account: &str| accounts.whoami(connector, account, &root))
+    });
     // where a login keeps its doers' sessions: an archived chat's are deleted when it is removed
     front.homes = Some({
         let (user_home, home) = (user_home.clone(), home.clone());

@@ -61,6 +61,19 @@ impl Outbox {
     }
 }
 
+/// One of J4n's commands (`:login use claude/work`), sent as `run`; in a fixture `local` plays its effect on the store and the
+/// status line says nothing was sent.
+pub fn run(store: &Entity<Store>, command: &str, args: Vec<String>, cx: &mut App, local: impl FnOnce(&mut Store)) {
+    if cx.global::<Outbox>().is_live() {
+        cx.global::<Outbox>().send(Client::Run { id: next_id(), command: command.to_string(), args });
+        return;
+    }
+    store.update(cx, |s, cx| {
+        local(s);
+        cx.notify();
+    });
+}
+
 /// A typed line, as the message box sends it: `say` to J4n, or in a fixture a new turn in the chat in front.
 pub fn say(store: &Entity<Store>, chat: &str, text: String, cx: &mut App) {
     if cx.global::<Outbox>().is_live() {

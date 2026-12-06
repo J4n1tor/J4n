@@ -19,3 +19,5 @@ class = { ty = "enum:transient|rate-limit|permanent|refused|tool", required = tr
 any = { ty = "list<str>", required = true, doc = "Words, any one of which in the failure (in lower case, compared without case) makes it this kind." }
 order = { ty = "int", default = 100, doc = "Rows are read from the lowest `order`; the first that matches wins." }
 wait = { ty = "dur", doc = "For `rate-limit`: how long to wait when the failure does not say when the limit ends." }
+connector = { ty = "str", doc = "Read only for a run of this program (a harness's own words). Left out: for a run of any." }
+login = { ty = "str", doc = "The words say the login the run went out on cannot work, and how it stands now: `no subscription`, `token expired`, `signed out`. The login is marked so, and the work goes on once on another login of the same program that works." }

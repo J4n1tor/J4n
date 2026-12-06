@@ -466,9 +466,10 @@ pub struct Rig {
 }
 
 /// The base pack's data that the loop's rules need, exactly as the binary has it.
-const BASE: [(&str, &str); 11] = [
+const BASE: [(&str, &str); 12] = [
     ("claims/proof.toml", include_str!("../../../../packs/base/claims/proof.toml")),
     ("failures/table.toml", include_str!("../../../../packs/base/failures/table.toml")),
+    ("failures/login.toml", include_str!("../../../../packs/base/failures/login.toml")),
     ("folds/juards.toml", include_str!("../../../../packs/base/folds/juards.toml")),
     ("folds/spend.toml", include_str!("../../../../packs/base/folds/spend.toml")),
     ("folds/served.toml", include_str!("../../../../packs/base/folds/served.toml")),

@@ -6,7 +6,7 @@ use super::{Next, Open, Prev, show_chat};
 use crate::model::panels::Panel;
 use crate::model::tasks::{PlanRow, Task, TaskGroup, TasksModel};
 use crate::model::{Note, RunState, Store};
-use crate::parts::{Dot, Press, age, caps, chip, mark, model_label, one_line, place, sp, status_dot, tick_for, ty, usd, with_key};
+use crate::parts::{Dot, Press, age, caps, chip, mark, model_label_in, one_line, place, sp, status_dot, tick_for, ty, usd, with_key};
 use crate::source::{self, Outbox};
 use crate::theme::{Theme, ThemeExt};
 use gpui::{
@@ -234,7 +234,7 @@ impl TasksView {
         }
         row.child(div().w(px(DOT_W)).flex_none().child(status_dot(theme, SharedString::from(format!("dot-{}", task.id)), Dot::of(task.state), 8.0)))
             .child(div().flex_1().min_w(px(0.0)).truncate().text_color(if done { t.text_muted } else { t.text }).child(SharedString::from(task.line().to_string())))
-            .when(cols.label, |r| r.child(div().w(px(LABEL_W)).flex().flex_none().overflow_hidden().child(model_label(t, &task.by))))
+            .when(cols.label, |r| r.child(div().w(px(LABEL_W)).flex().flex_none().overflow_hidden().child(model_label_in(t, &task.by, 18.0))))
             .when(cols.place, |r| r.child(div().w(px(PLACE_W)).flex().flex_none().overflow_hidden().child(place(t, &task.place))))
             .when(cols.mark, |r| r.child(tail))
             .child(div().w(px(TIME_W)).flex_none().flex().justify_end().text_color(time_colour).child(SharedString::from(age(ms))))

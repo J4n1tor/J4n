@@ -6,6 +6,7 @@ api = 1
 
 [[connector]]
 id = "claude"
+title = "Claude Code"
 doc = "Claude Code, a live session kept between turns; its questions come back in-band."
 is = "agent"
 dialect = "claude-stream"
@@ -79,9 +80,13 @@ argv = ["claude", "auth", "status", "--json"]
 ok = "/loggedIn"
 email = "/email"
 plan = "/subscriptionType"
+org = "/orgName"
+method = "/authMethod"
+expires = "/loginExpiresAt"
 
 [[connector]]
 id = "pi"
+title = "pi"
 doc = "Pi in RPC mode: a live session, steered and aborted without losing the transcript."
 is = "agent"
 dialect = "pi-rpc"
@@ -112,6 +117,7 @@ reads = ["AGENTS.md|CLAUDE.md"]
 
 [[connector]]
 id = "omp"
+title = "OMP"
 doc = "OMP in RPC mode: like Pi, and it asks leave for each tool in-band."
 is = "agent"
 dialect = "pi-rpc"

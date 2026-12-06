@@ -69,7 +69,7 @@ pub(super) fn card(theme: &Theme, chat: &str, turn: &Turn, card: &PlanCard, now:
     };
     let at_work = |p: &PartNow| !p.part.held && TaskGroup::of(p.state) != TaskGroup::Done;
     let live = !card.stopped && !card.nothing && if joined { TaskGroup::of(join_state) != TaskGroup::Done } else { parts.iter().any(at_work) || !checks.is_empty() };
-    let slot = |m: &ModelLabel| ModelLabel { slot: s.chats.doers.iter().position(|d| *d == m.agent).map_or(0, |n| (n % 6) as u8 + 1), model: short_model(&m.model), ..m.clone() };
+    let slot = |m: &ModelLabel| ModelLabel { slot: s.chats.doers.iter().position(|d| *d == m.agent).map_or(0, |n| (n % 6) as u8 + 1), model: crate::model::short_model(&m.model), ..m.clone() };
 
     let right: Vec<String> = [(card.took_ms > 0).then(|| age(card.took_ms)), (card.usd_micros > 0).then(|| usd(card.usd_micros))].into_iter().flatten().collect();
     let tasks: Vec<String> = parts.iter().filter(|p| at_work(p)).map(|p| p.task.clone()).chain(checks.iter().cloned()).chain(joined.then(|| card.join_task.clone())).filter(|t| !t.is_empty()).collect();
@@ -235,19 +235,6 @@ fn task_now<'a>(s: &'a Store, id: &str, now: u64) -> (RunState, u64, Option<&'a 
     (state, ms, row)
 }
 
-/// A model as the card says it: `claude-opus-5-5` is `opus 5.5`; a short name stays as it is.
-fn short_model(model: &str) -> String {
-    let m = model.strip_prefix("claude-").unwrap_or(model);
-    let mut words: Vec<&str> = m.split('-').collect();
-    let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
-    if words.len() >= 3 && digits(words[words.len() - 1]) && digits(words[words.len() - 2]) {
-        let minor = words.pop().unwrap_or_default();
-        let major = words.pop().unwrap_or_default();
-        return format!("{} {major}.{minor}", words.join("-"));
-    }
-    m.to_string()
-}
-
 /// A line of the head: its word in the label column, its words cut to one line.
 fn labelled(theme: &Theme, label: &'static str, words: String, line_h: f32) -> Div {
     let t = &theme.t;
@@ -331,7 +318,8 @@ fn open_chat(store: &Entity<Store>, chat: &str, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_words, short_model};
+    use super::join_words;
+    use crate::model::short_model;
     use crate::model::chat::PlanCard;
 
     /// A join left with nothing says so in its row; a stopped plan, a waiting join and one at work say theirs.

@@ -12,7 +12,7 @@ mod state;
 
 pub use grp::{Grp, GrpItem, GrpTone};
 pub use input::{INPUT_H, Submit, TextField, find_box};
-pub use label::{age, fit_words, model_label, one_line, tick_for, time, usd};
+pub use label::{age, fit_words, model_label, model_label_in, one_line, tick_for, time, usd};
 pub use menu::{MenuItem, dd, menu};
 pub use motion::{BLINK_MS, DockMotion, OPEN_MS, PULSE_TICK, appear, attention, caret_shown, pulse, take_blinking, take_pulsing};
 pub use nav::{Count, STATUS_ICON, badge, icon, nav_item};

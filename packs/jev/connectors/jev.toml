@@ -25,6 +25,7 @@ models = ["respan/span-01"]
 
 [[connector]]
 id = "light"
+title = "J4n's own short read"
 doc = "A small chat model for the questions no decider settles: it answers one closed JSON object."
 is = "model"
 dialect = "openai"

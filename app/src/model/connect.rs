@@ -15,6 +15,198 @@ pub struct ConnectModel {
     pub deciders: String,
     /// The standing row opened to its "why this model" lines: `agent · model · effort`.
     pub open: Option<String>,
+    /// Every login a program runs as (the view `logins`), the operator's own among them.
+    pub logins: Vec<Login>,
+    /// The login whose label is being written, by its id.
+    #[serde(skip)]
+    pub renaming: Option<String>,
+}
+
+/// One login, as the view `logins` sends it (its row's `data`): a program and an account of it, how it is paid, where it
+/// stands, and only the facts its program gave. A fact the program did not give is empty, and nothing is drawn for it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Login {
+    /// `<connector>` for the operator's own login, `<connector>/<account>` for an account's.
+    pub id: String,
+    pub connector: String,
+    pub account: String,
+    /// The operator's own login of the program (no account names it).
+    pub own: bool,
+    /// The program's title (`Claude Code`): the logins are grouped by it.
+    pub program: String,
+    /// `subscription`, `key` or `unknown`.
+    pub paid: String,
+    /// What the login is shown as: the operator's name for it, else its e-mail, else its account.
+    pub label: String,
+    /// The operator named it (`:login name`).
+    pub named: bool,
+    pub email: String,
+    pub plan: String,
+    pub org: String,
+    /// How it signs in, as the program says it.
+    pub method: String,
+    /// When the sign-in ends, as the program says it.
+    pub expires: String,
+    pub logged_in: Option<bool>,
+    pub state: String,
+    pub reason: String,
+    /// When a run on it last worked, and when one was last refused (moments, ms; 0 never).
+    pub worked_ms: u64,
+    pub failed_ms: u64,
+    /// The project runs on it.
+    pub pinned: bool,
+    /// The chats bound to it, by id.
+    pub chats: Vec<String>,
+    /// `good`, `bad` or `dim`.
+    pub tone: String,
+    /// The state as shown: `not checked` when nothing is known.
+    pub shown_state: String,
+    /// The command that signs it in again (`:signin <connector>`, `:account signin <account>`).
+    pub signin: String,
+    /// What the row may do, each the core's own command: `use unpin signin rename forget check`.
+    pub acts: std::collections::BTreeMap<String, String>,
+}
+
+impl Login {
+    /// The row's `data`: the login itself, or a map holding it under `login`. Times may come as floats.
+    pub fn of(data: &serde_json::Value) -> Option<Login> {
+        let d = if data.get("login").is_some_and(|l| l.is_object()) { &data["login"] } else { data };
+        let mut l: Login = serde_json::from_value(strip_times(d.clone())).ok()?;
+        let ms = |k: &str| d.get(k).and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64))).unwrap_or(0);
+        (l.worked_ms, l.failed_ms) = (ms("worked_ms"), ms("failed_ms"));
+        (!l.id.is_empty()).then_some(l)
+    }
+
+    /// The row's `tone`: good, bad, or dim for anything else.
+    pub fn tone(&self) -> LoginTone {
+        match self.tone.as_str() {
+            "good" => LoginTone::Good,
+            "bad" => LoginTone::Bad,
+            _ => LoginTone::Dim,
+        }
+    }
+
+    /// The core's command for act `act` (`use`, `signin` …), split as `run` takes it; none when the row has no such act.
+    pub fn act(&self, act: &str) -> Option<(String, Vec<String>)> {
+        self.acts.get(act).and_then(|line| command_of(line))
+    }
+}
+
+/// The times out of a login's map before serde reads it: a float there would fail the whole row.
+fn strip_times(mut v: serde_json::Value) -> serde_json::Value {
+    if let Some(m) = v.as_object_mut() {
+        m.remove("worked_ms");
+        m.remove("failed_ms");
+        m.remove("login");
+    }
+    v
+}
+
+/// A command line as the core words it (`:login use claude/work`) as `run`'s command and arguments.
+pub fn command_of(line: &str) -> Option<(String, Vec<String>)> {
+    let mut words = line.trim().trim_start_matches(':').split_whitespace().map(str::to_string);
+    let command = words.next()?;
+    Some((command, words.collect()))
+}
+
+/// A login's row as the Agents page draws it: only what the login has; a part with nothing to say is none, never a placeholder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoginRow {
+    pub id: String,
+    pub title: String,
+    /// `your <program> login` for the operator's own.
+    pub own: Option<String>,
+    /// The facts its program gave, one line: `user@example.com · Example · max · expires …`.
+    pub facts: Option<String>,
+    /// `Runs this project`, `Used by c1, c2`.
+    pub used: Option<String>,
+    pub state: String,
+    pub tone: LoginTone,
+    pub reason: Option<String>,
+    /// `last ran 2m ago` or `refused 1h ago`, whichever came last.
+    pub ran: Option<String>,
+    pub buttons: Vec<LoginButton>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoginTone {
+    Good,
+    Bad,
+    #[default]
+    Dim,
+}
+
+/// A button of a login's row: the act it runs (the row's `acts` key) and its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoginButton {
+    pub act: &'static str,
+    pub label: &'static str,
+    /// Drawn in `accent`: the thing to do now (sign in again, on a login that does not work).
+    pub strong: bool,
+}
+
+/// The row of login `l`. `nth`: its place among its program's logins, from 1; `chat`: a chat's title by its id; `now` in ms.
+/// The buttons are the row's own acts, in a fixed order; `check` is the page's, not a row's, and use and unpin are one place:
+/// a pinned login offers unpin, any other use.
+pub fn login_row(l: &Login, nth: usize, p: crate::private::Private, now: u64, chat: &dyn Fn(&str) -> String) -> LoginRow {
+    let (title, facts) = crate::private::login_words(l, nth, p);
+    let tone = l.tone();
+    let chats = l.chats.iter().map(|c| chat(c)).collect::<Vec<_>>().join(", ");
+    let used = match (l.pinned, chats.is_empty()) {
+        (true, false) => Some(format!("Runs this project · used by {chats}")),
+        (true, true) => Some("Runs this project".to_string()),
+        (false, false) => Some(format!("Used by {chats}")),
+        (false, true) => None,
+    };
+    let ran = match (l.worked_ms, l.failed_ms) {
+        (0, 0) => None,
+        (w, f) if w >= f => Some(format!("last ran {} ago", crate::parts::age(now.saturating_sub(w)))),
+        (_, f) => Some(format!("refused {} ago", crate::parts::age(now.saturating_sub(f)))),
+    };
+    let all = [
+        ("use", "Use for this project", !l.pinned),
+        // the own login is what the project runs on unpinned: nothing to unpin
+        ("unpin", "Unpin", l.pinned && !l.own),
+        ("signin", "Sign in again", true),
+        ("rename", "Rename", true),
+        ("forget", "Forget", true),
+    ];
+    let buttons = all
+        .into_iter()
+        .filter(|(act, _, shown)| *shown && l.acts.contains_key(*act))
+        .map(|(act, label, _)| LoginButton { act, label, strong: act == "signin" && tone == LoginTone::Bad })
+        .collect();
+    LoginRow {
+        id: l.id.clone(),
+        title,
+        own: l.own.then(|| format!("your {} login", l.program)),
+        facts: (!facts.is_empty()).then(|| facts.join(" · ")),
+        used,
+        state: if l.shown_state.is_empty() { l.state.clone() } else { l.shown_state.clone() },
+        tone,
+        reason: (!l.reason.is_empty()).then(|| l.reason.clone()),
+        ran,
+        buttons,
+    }
+}
+
+/// The logins grouped by program, in the order each program first comes; each login with its place in its group, from 1.
+pub fn by_program(logins: &[Login]) -> Vec<(String, Vec<(usize, &Login)>)> {
+    let mut groups: Vec<(String, Vec<(usize, &Login)>)> = Vec::new();
+    for l in logins {
+        let program = if l.program.is_empty() { l.connector.clone() } else { l.program.clone() };
+        match groups.iter_mut().find(|(p, _)| *p == program) {
+            Some((_, ls)) => ls.push((ls.len() + 1, l)),
+            None => groups.push((program, vec![(1, l)])),
+        }
+    }
+    groups
+}
+
+/// The logins as the view `logins` sends them, in its order.
+pub fn logins_from_rows(rows: &[Row]) -> Vec<Login> {
+    rows.iter().filter_map(|r| r.data.as_ref().and_then(Login::of)).collect()
 }
 
 /// One agent card.
@@ -457,6 +649,115 @@ mod tests {
         assert!(done.packs.asking.as_ref().is_some_and(|a| a.step == 2));
         assert!(list.first_run.running && open.first_run.started && !done.first_run.running);
         assert!(list.first_run.sentences.iter().all(|s| sentence_runs(s).iter().any(|(_, value)| *value)), "every sentence names a value");
+    }
+
+    /// A row of the view `logins` as the core sends it: the login under `data`, its times as floats.
+    fn login_json(extra: serde_json::Value) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "id": "agent/work", "connector": "agent", "account": "work", "own": false, "program": "Some CLI", "paid": "subscription",
+            "label": "work", "named": true, "state": "no subscription", "reason": "payment is past due", "failed_ms": 9000.0,
+            "pinned": false, "chats": [], "tone": "bad", "shown_state": "no subscription", "signin": ":account signin work",
+            "acts": {"use": ":login use agent/work", "unpin": ":login unpin", "signin": ":account signin work", "rename": ":login name agent/work",
+                     "forget": ":account remove work", "check": ":login check"}
+        });
+        if let (Some(m), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            m.extend(e.clone());
+        }
+        v
+    }
+
+    /// The facts a program did not give are not drawn, and a login with no e-mail is shown by its label.
+    #[test]
+    fn a_login_row_shows_only_the_facts_it_has() {
+        use crate::private::Private;
+        let none = |_: &str| String::new();
+        let rows = [Row { key: "agent/work".into(), data: Some(serde_json::json!({ "login": login_json(serde_json::json!({})) })), ..Row::default() }];
+        let logins = logins_from_rows(&rows);
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].failed_ms, 9000, "a float time reads");
+        let row = login_row(&logins[0], 1, Private::Off, 69_000, &none);
+        assert_eq!(row.title, "work", "no e-mail: the label");
+        assert_eq!(row.facts, None, "no fact given, no facts line");
+        assert_eq!(row.used, None, "no chat and no pin: nothing said");
+        assert_eq!(row.ran.as_deref(), Some("refused 1m ago"));
+        assert_eq!((row.state.as_str(), row.tone, row.reason.as_deref()), ("no subscription", LoginTone::Bad, Some("payment is past due")));
+        assert_eq!(row.own, None);
+
+        let own = Login::of(&login_json(serde_json::json!({
+            "id": "agent", "account": "", "own": true, "label": "user@example.com", "named": false, "email": "user@example.com",
+            "plan": "max", "expires": "2027-01-01", "tone": "good", "state": "works", "shown_state": "works", "pinned": true,
+            "worked_ms": 60_000, "failed_ms": 0, "chats": ["c1"],
+            "acts": {"use": ":login use agent", "unpin": ":login unpin", "signin": ":signin agent", "rename": ":login name agent", "check": ":login check"}
+        })))
+        .expect("a login");
+        let titled = |c: &str| format!("chat {c}");
+        let row = login_row(&own, 1, Private::Off, 120_000, &titled);
+        assert_eq!(row.title, "user@example.com");
+        assert_eq!(row.facts.as_deref(), Some("max · expires 2027-01-01"), "the e-mail is the title, not said twice; no org, no method");
+        assert_eq!(row.own.as_deref(), Some("your Some CLI login"));
+        assert_eq!(row.used.as_deref(), Some("Runs this project · used by chat c1"));
+        assert_eq!(row.buttons.iter().map(|b| b.act).collect::<Vec<_>>(), ["signin", "rename"], "the own login in use: nothing to use or unpin");
+        assert_eq!(row.ran.as_deref(), Some("last ran 1m ago"));
+        let hidden = login_row(&own, 1, Private::On, 120_000, &titled);
+        assert_eq!(hidden.title, "your login");
+        assert!(hidden.facts.as_deref().is_none_or(|f| !f.contains('@') && !f.contains("max")), "{hidden:?}");
+    }
+
+    /// The buttons are the row's acts: a pinned login offers unpin, another use; no forget where the core gives none; check is
+    /// the page's.
+    #[test]
+    fn a_login_rows_buttons_are_its_acts() {
+        use crate::private::Private;
+        let none = |_: &str| String::new();
+        let acts = |l: &Login| login_row(l, 1, Private::Off, 0, &none).buttons.iter().map(|b| b.act).collect::<Vec<_>>();
+        let work = Login::of(&login_json(serde_json::json!({}))).expect("a login");
+        assert_eq!(acts(&work), ["use", "signin", "rename", "forget"]);
+        assert!(login_row(&work, 1, Private::Off, 0, &none).buttons.iter().any(|b| b.act == "signin" && b.strong), "a login that does not work: sign in is the thing to do");
+        let pinned = Login { pinned: true, ..work.clone() };
+        assert_eq!(acts(&pinned), ["unpin", "signin", "rename", "forget"]);
+        let mut own = work.clone();
+        own.acts.remove("forget");
+        assert_eq!(acts(&own), ["use", "signin", "rename"]);
+        assert_eq!(work.act("forget"), Some(("account".into(), vec!["remove".into(), "work".into()])), "sent as the core wrote it");
+        assert_eq!(command_of(":login use agent/work"), Some(("login".into(), vec!["use".into(), "agent/work".into()])));
+        own.acts.clear();
+        assert!(acts(&own).is_empty());
+    }
+
+    /// The logins fixture holds logins in three states, of two programs, one of them paid by a key with no e-mail: what the
+    /// Agents page's shot shows.
+    #[test]
+    fn the_logins_fixture_covers_the_states() {
+        let store = crate::source::fixture::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/logins.json")).expect("the fixture reads");
+        let logins = &store.connect.logins;
+        for tone in [LoginTone::Good, LoginTone::Bad, LoginTone::Dim] {
+            assert!(logins.iter().any(|l| l.tone() == tone), "a login {tone:?}");
+        }
+        assert!(by_program(logins).len() >= 2, "two programs");
+        assert!(logins.iter().any(|l| l.paid == "key" && l.email.is_empty()), "a key with no e-mail");
+        assert!(store.ui.runs_open.is_some() && store.chats.list.iter().all(|c| c.runs().is_some()), "the header's picker opens on what runs the chat");
+    }
+
+    /// `chat:here` on a chat's feed says what runs that chat; it is what the header names before the list's.
+    #[test]
+    fn chat_here_names_what_runs_the_chat() {
+        let mut store = crate::model::Store::default();
+        let value = serde_json::json!({"id": "", "runs": {"program": "Some CLI", "model": "m-1", "paid": "per-token key", "login": "Some CLI key"}});
+        store.apply_chat("c1", j4n_wire::Server::Value { topic: j4n_wire::Topic::Bind, seq: 1, value });
+        let runs = store.chats.list.iter().find(|c| c.id == "c1").and_then(|c| c.runs().cloned()).expect("runs");
+        assert_eq!(runs.rest(crate::private::Private::Off), "m-1 · per-token key · Some CLI key");
+        assert_eq!(runs.rest(crate::private::Private::On), "m-1 · per-token key · login hidden");
+        assert!(crate::model::Runs::of(&serde_json::Value::Null).is_none(), "null: nothing drawn");
+    }
+
+    /// The logins are grouped by program, two programs side by side, each login numbered in its own group.
+    #[test]
+    fn logins_group_by_program() {
+        let l = |id: &str, program: &str| Login { id: id.into(), program: program.into(), ..Login::default() };
+        let all = [l("a", "One"), l("b", "Two"), l("a/x", "One")];
+        let groups = by_program(&all);
+        assert_eq!(groups.iter().map(|(p, ls)| (p.as_str(), ls.len())).collect::<Vec<_>>(), [("One", 2), ("Two", 1)]);
+        assert_eq!(groups[0].1[1].0, 2);
     }
 
     #[test]

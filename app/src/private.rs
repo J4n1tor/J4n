@@ -13,8 +13,9 @@
 //! The screens draw an account's words from what this module gives them ([`usage`], [`header_usage`], [`connect_state`]),
 //! never from the account itself ([`opened`] for the card opened to its window); a test reads their source for that.
 
-use crate::model::connect::AccountRow;
+use crate::model::connect::{AccountRow, Login};
 use crate::model::settings::Account;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The setting's three words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +57,45 @@ impl Private {
     pub fn shows_spend(self) -> bool {
         self == Private::Off
     }
+}
+
+/// The switch as last set, for the parts that draw a login with no theme at hand (a turn's or a task's `runs`). Set by
+/// [`set_shown`] wherever the theme's `private` is set.
+static SHOWN: AtomicU8 = AtomicU8::new(0);
+
+/// The theme's `private` was set: the parts drawn from now on follow it.
+pub fn set_shown(p: Private) {
+    SHOWN.store(Private::ALL.iter().position(|x| *x == p).unwrap_or(0) as u8, Ordering::Relaxed);
+}
+
+/// The switch as [`set_shown`] last set it.
+pub fn shown() -> Private {
+    Private::ALL.get(SHOWN.load(Ordering::Relaxed) as usize).copied().unwrap_or_default()
+}
+
+/// What a login is drawn as in `runs` (a chat header, a turn, a task): as the core said it with the switch off, else `login
+/// hidden`, as an unnamed login is its e-mail and a named one may be a person's name.
+pub fn runs_login(login: &str, p: Private) -> String {
+    match p {
+        Private::Off => login.to_string(),
+        Private::On | Private::Bars => if login.is_empty() { String::new() } else { "login hidden".into() },
+    }
+}
+
+/// A login's title and its facts' words, as `app.private` lets them show. `nth`: its place among its program's logins, from 1,
+/// which names it while the screen is shared (`your login`, `login 2`). Off: its label, and the e-mail among the facts when the
+/// label is not it, then org, plan, how it signs in and when that ends. On and bars: no e-mail, org or plan (a login, a plan
+/// word, as for the accounts).
+pub fn login_words(l: &Login, nth: usize, p: Private) -> (String, Vec<String>) {
+    let expires = (!l.expires.is_empty()).then(|| format!("expires {}", l.expires));
+    if p == Private::Off {
+        let title = if l.label.is_empty() { l.id.clone() } else { l.label.clone() };
+        let email = (!l.email.is_empty() && l.email != title).then(|| l.email.clone());
+        let facts = [email, Some(l.org.clone()), Some(l.plan.clone()), Some(l.method.clone()), expires].into_iter().flatten().filter(|f| !f.is_empty()).collect();
+        return (title, facts);
+    }
+    let title = if l.own { "your login".to_string() } else if l.paid == "key" { "key".to_string() } else { format!("login {nth}") };
+    (title, [Some(l.method.clone()), expires].into_iter().flatten().filter(|f| !f.is_empty()).collect())
 }
 
 /// The accounts as Usage and the header may draw them. `on`: the agent's name and `hidden while sharing`, no reading. `bars`:

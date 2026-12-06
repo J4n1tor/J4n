@@ -5,6 +5,7 @@ api = 1
 # real captures (`fixtures/connectors/opencode-run.jsonl`). A session carries on with `--session`, which stands before the prompt.
 [[connector]]
 id = "opencode"
+title = "OpenCode"
 doc = "The opencode CLI."
 is = "agent"
 dialect = "jsonl-map"
@@ -106,6 +107,7 @@ events = [
 # the model the task names is the session's default. The row above stays, as the default until the operator chooses this one.
 [[connector]]
 id = "opencode-acp"
+title = "OpenCode"
 doc = "The opencode CLI over ACP: its permission asks are answered by J4n's gate."
 is = "agent"
 dialect = "acp"

@@ -370,6 +370,14 @@ pub struct SigninCheck {
     pub email: Option<String>,
     #[serde(default)]
     pub plan: Option<String>,
+    #[serde(default)]
+    pub org: Option<String>,
+    /// How it signs in (a subscription's login, a key).
+    #[serde(default)]
+    pub method: Option<String>,
+    /// When the sign-in ends.
+    #[serde(default)]
+    pub expires: Option<String>,
 }
 
 /// What a child is started with for one job, beyond the row's `modes`: flags, and environment added to the child's.
@@ -413,6 +421,9 @@ pub struct Connector {
     pub dialect: Dialect,
     #[serde(default)]
     pub program: Option<String>,
+    /// The program's name as the operator knows it, where J4n says what runs a task.
+    #[serde(default)]
+    pub title: Option<String>,
     /// Programs to look for, in order: the first one on this machine stands where `{found}` is in `probe.argv` and
     /// `start` (the browser of account windows: Chromium, Chrome, Brave or Edge, on Linux or macOS).
     #[serde(default)]

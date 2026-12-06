@@ -9,5 +9,5 @@
 > {"t":"bye"}
 = {"cells":[{"text":"say hello from the socket","tone":"plain"},{"text":"","tone":"dim"},{"text":"#:#","tone":"dim"}],"data":{"at_ms":"#","kind":"turn"},"key":"s#","tone":"plain"}
 = {"by":"core","cells":[{"icon":"session","text":"bound to test (pinned)","tone":"accent"},{"text":"","tone":"dim"}],"data":{"at_ms":"#","kind":"note"},"key":"s#","parent":"s#","tone":"plain"}
-= {"by":"core","cells":[{"icon":"done","text":"A work","tone":"plain"},{"text":"","tone":"dim"},{"text":"#dur","tone":"dim"}],"data":{"at_ms":"#","doer":"test","kind":"lane","lane":{"doer":"test","own":true},"model":"","state":"done","task":"t#","usd_micros":"#"},"key":"t#","parent":"s#","tone":"plain"}
+= {"by":"core","cells":[{"icon":"done","text":"A work","tone":"plain"},{"text":"","tone":"dim"},{"text":"#dur","tone":"dim"}],"data":{"at_ms":"#","doer":"test","kind":"lane","lane":{"doer":"test","own":true,"runs":{"login":"your own test login","model":"","paid":"unknown","program":"test"}},"model":"","state":"done","task":"t#","usd_micros":"#"},"key":"t#","parent":"s#","tone":"plain"}
 = {"by":"doer","cells":[{"text":"hello from the socket","tone":"plain"},{"text":"","tone":"dim"}],"data":{"at_ms":"#","kind":"step","task":"t#"},"key":"s#","parent":"t#","tone":"plain"}

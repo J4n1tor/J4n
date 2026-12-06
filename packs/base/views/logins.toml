@@ -1,0 +1,16 @@
+api = 1
+
+[[view]]
+id = "logins"
+doc = "Every login a program runs as, the operator's own among them: the program, how it is paid, where it stands and why, and only the facts its program gave (e-mail, plan, org, how it signs in, when the sign-in ends); with the keys to use it here, sign it in again, name it and check it."
+from = { from = "fold:logins", order = "id" }
+cells = ["{label}", "{program}", "{shown_state}", "{plan}", "{reason}"]
+titles = ["login", "program", "state", "plan", "why"]
+tone = "tone"
+data = "{login}"
+detail = ["{email}", "{org}", "{method}", "{expires}"]
+acts = [
+  { key = "enter", label = "use here", run = ":login use {id}" },
+  { key = "s", label = "sign in again", run = "{signin}" },
+  { key = "c", label = "check", run = ":login check" },
+]

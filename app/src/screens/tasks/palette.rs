@@ -326,7 +326,10 @@ impl PaletteView {
                     "app.palette" => theme.set(theme.palette.next(), theme.mode),
                     "app.mode" => theme.flip_mode(),
                     "app.motion" => theme.motion = !theme.motion,
-                    "app.private" => theme.private = theme.private.next(),
+                    "app.private" => {
+                        theme.private = theme.private.next();
+                        crate::private::set_shown(theme.private);
+                    }
                     crate::screens::settings::STEPS => theme.steps = theme.steps.next(),
                     _ => {}
                 }

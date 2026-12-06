@@ -36,6 +36,7 @@ pub mod library;
 mod keyfile;
 pub mod lane;
 pub mod lanewords;
+pub mod logins;
 pub mod live;
 pub mod ready;
 pub mod librarian;
@@ -222,6 +223,8 @@ pub struct Cfg {
     pub credits: Option<usage::Credits>,
     /// The logins there are, `(doer, account)`, read when asked (`/usage` says every one); none: no account is known.
     pub accounts: Option<Logins>,
+    /// Who a login is signed in as, as its program says, `(connector, account)`; none: nothing is asked.
+    pub whoami: Option<logins::Whoami>,
     /// Where each login keeps its doers' sessions, for the removal of an archived chat; none: no file is deleted.
     pub homes: Option<archive::Homes>,
     /// Offload: the switch, the cap, the order, and the classes of chore the pack `offload` ships; the default sends nothing away.
@@ -399,6 +402,7 @@ impl Cfg {
             gateways: Vec::new(),
             credits: None,
             accounts: None,
+            whoami: None,
             homes: None,
             offload: Default::default(),
             crew: Default::default(),
@@ -519,6 +523,9 @@ struct Core {
     drafts: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// The logins of the operator's own the connectors' probes found (Agents › Add account).
     found: Arc<accounts::Found>,
+    /// What the Log says of each login, and what each program said of who it is signed in as (Agents › Logins).
+    logins: std::sync::Mutex<logins::Book>,
+    login_checks: Arc<logins::Checks>,
     /// What the Agents tab has read: the programs found, the lab runs, the canaries of the Log.
     connect: connect::Seen,
     /// What makes, applies and takes back proposals; none, and `:accept` says there is nothing to accept with.
@@ -666,7 +673,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { consent: Default::default(), envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { consent: Default::default(), envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), logins: Default::default(), login_checks: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -2199,6 +2206,7 @@ impl Front {
             "calibrate" => return self.calibrate(thread, &cmd.args),
             // answered from the Log: no doer, no model, no task
             "usage" => self.usage_say(thread),
+            "login" => return self.login_said(thread, &cmd.args),
             "context" => self.context_say(thread),
             "chart" => {
                 let bind = cmd.args.first().map(|a| if a.starts_with("chart:") { a.clone() } else { format!("chart:{a}") });

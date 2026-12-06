@@ -93,6 +93,12 @@ impl Store {
     /// A message of the chat feed of `thread`: its rows, folded into that chat's turns. Rows do not name their thread
     /// (STAGE4B §2.4), so each feed watches one thread on a connection of its own and says which.
     pub fn apply_chat(&mut self, thread: &str, msg: Server) {
+        // `chat:here` on the feed's connection: where that connection is, which is the feed's chat
+        if let Server::Value { topic: Topic::Bind, value, .. } = &msg {
+            let thread = if thread.is_empty() { "main" } else { thread };
+            self.chats.by_id_mut(thread).here_runs = Runs::of(&value["runs"]);
+            return;
+        }
         let Server::Rows { reset, rows, put, drop, order, from, .. } = msg else { return };
         let thread = if thread.is_empty() { "main" } else { thread };
         self.wire.chat.entry(thread.to_string()).or_default().apply(reset, rows, put, drop, order);
@@ -190,6 +196,49 @@ pub struct ModelLabel {
     pub model: String,
     /// New, §Data "Chat turn" / "Tasks": `effort` on `turn`/`lane` and task rows. The core does not send it yet.
     pub effort: String,
+    /// What runs it in four parts, where the core says so (`runs` on task, lane and chat rows): drawn in place of the bare doer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Runs>,
+}
+
+/// What runs a chat, a task or a lane: the program, the model, how it is paid and the login, as the core words them
+/// (`runs {program, model, paid, login}`). A part the core left empty is not drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Runs {
+    pub program: String,
+    pub model: String,
+    pub paid: String,
+    pub login: String,
+}
+
+impl Runs {
+    /// The core's `runs`; none for null or one that names no program (a flow, the operator).
+    pub fn of(v: &serde_json::Value) -> Option<Runs> {
+        let w = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        let runs = Runs { program: w("program"), model: w("model"), paid: w("paid"), login: w("login") };
+        (!runs.program.is_empty()).then_some(runs)
+    }
+
+    /// The parts after the program, as drawn: `model · paid · login`, the login as `app.private` lets it show.
+    pub fn rest(&self, p: crate::private::Private) -> String {
+        let login = crate::private::runs_login(&self.login, p);
+        let model = short_model(&self.model);
+        [model.as_str(), self.paid.as_str(), login.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+/// A model as the card says it: `claude-opus-5-5` is `opus 5.5`; a short name stays as it is.
+pub fn short_model(model: &str) -> String {
+    let m = model.strip_prefix("claude-").unwrap_or(model);
+    let mut words: Vec<&str> = m.split('-').collect();
+    let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
+    if words.len() >= 3 && digits(words[words.len() - 1]) && digits(words[words.len() - 2]) {
+        let minor = words.pop().unwrap_or_default();
+        let major = words.pop().unwrap_or_default();
+        return format!("{} {major}.{minor}", words.join("-"));
+    }
+    m.to_string()
 }
 
 /// What the stop made of a task or an item.
@@ -338,6 +387,8 @@ pub struct Ui {
     pub palette_open: bool,
     /// The place picker of the message box (Ctrl+P).
     pub place_open: bool,
+    /// The chat whose header's login picker is open, by id.
+    pub runs_open: Option<String>,
     /// The picker opens in the right pane of a split (its message box had the keys); else in the left.
     #[serde(skip)]
     pub place_right: bool,
@@ -364,6 +415,7 @@ impl Default for Ui {
             closed: Vec::new(),
             palette_open: false,
             place_open: false,
+            runs_open: None,
             place_right: false,
             card: None,
             card_open: false,

@@ -169,3 +169,17 @@ fn a_missing_key_is_permanent_like_a_401() {
     assert_eq!(class("unexpected status 401 Unauthorized: Missing bearer or basic authentication"), Class::Permanent);
     assert_eq!(class("could not reach the model: Network Error: peer closed connection"), Class::Transient);
 }
+
+#[test]
+fn a_program_that_refuses_its_login_is_a_login_failure_of_that_program_and_never_transient() {
+    let billing = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly), or use an Anthropic API key instead";
+    let f = base();
+    let seen = f.classify_for(billing, 0, "claude");
+    assert_eq!(seen.class, Class::Permanent, "{:?}", seen.row);
+    assert_eq!(seen.login.as_deref(), Some("no subscription"));
+    assert_eq!(f.classify_for("OAuth token has expired. Please obtain a new token", 0, "claude").login.as_deref(), Some("token expired"));
+    assert_eq!(f.classify_for("Invalid API key · Please run /login", 0, "claude").login.as_deref(), Some("signed out"));
+    // the rows are the program's own: the same words from another program are not read as a login of it
+    assert_eq!(f.classify_for(billing, 0, "codex").login, None);
+    assert_eq!(f.classify(billing, 0).login, None);
+}

@@ -69,7 +69,7 @@ impl Front {
 
     /// A chat is pinned to a login by `:switch <doer> account=<name>` or by the operator's pick in Agents › Setup (`lane.account`); a login a
     /// turn was sent to for its limit is not a pin.
-    fn login_pin(b: &Binding) -> Option<&str> {
+    pub(super) fn login_pin(b: &Binding) -> Option<&str> {
         b.account.as_deref().filter(|a| !a.is_empty() && matches!(b.how.as_str(), "switch" | "picked"))
     }
 
@@ -89,6 +89,10 @@ impl Front {
     }
 
     fn route_as(&self, thread: &str, b: &Binding, role: &str) -> Binding {
+        // a login marked as one that cannot work is not run on, pinned or not: the next one that works takes the turn, and the chat says so
+        if let Some(moved) = self.login_route(thread, b) {
+            return moved;
+        }
         let logins = self.logins_of(&b.doer);
         if logins.is_empty() {
             return b.clone();

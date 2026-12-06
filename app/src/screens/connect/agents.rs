@@ -1,18 +1,19 @@
-//! Connect (C1): a card per agent (its dot, name, version, health, model chips with their efforts), its quarantined
+//! Connect (C1): the logins first, a card per program with a row per login (where it stands and why, the facts its program
+//! gave, what uses it, and the row's own acts); then a card per agent (its dot, name, version, health, model chips with their efforts), its quarantined
 //! accounts under it (plan and window %, *sign in ↗*), its verified standing (rows `model · effort`, columns write ·
 //! review · read · quick, cells proved / finished over 30 days; a row opens the items' *why this model* lines), and the
 //! deciders as one line with *+ add* `a`.
 
 use crate::private::{self, Private};
-use crate::model::{RunState, Store};
+use crate::model::{RunState, Store, Surface};
 use crate::model::chat::Item;
-use crate::model::connect::{AccountRow, Agent, Health, KINDS, SignIn, Standing};
+use crate::model::connect::{AccountRow, Agent, Health, KINDS, Login, LoginRow, LoginTone, SignIn, Standing, by_program, login_row};
 use super::PAGE_W;
-use crate::parts::{Dot, Press, age, agent_dot, caps, chip, kc, plain_dot, r, sp, status_dot, tag, ty};
+use crate::parts::{Dot, Press, Submit, TextField, age, agent_dot, caps, chip, kc, plain_dot, r, sp, status_dot, tag, ty};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    AnyElement, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
@@ -22,13 +23,218 @@ const LABEL_W: f32 = 130.0;
 pub struct ConnectView {
     store: Entity<Store>,
     pub focus: FocusHandle,
-    _watch: Subscription,
+    /// The label of the login being renamed.
+    name: Entity<TextField>,
+    /// The page was in front when last seen: each time it comes to the front, each program is asked who it is signed in as.
+    shown: bool,
+    _subs: Vec<Subscription>,
 }
 
 impl ConnectView {
     pub fn new(store: Entity<Store>, cx: &mut Context<ConnectView>) -> ConnectView {
-        let watch = cx.observe(&store, |_, _, cx| cx.notify());
-        ConnectView { store, focus: cx.focus_handle(), _watch: watch }
+        let name = cx.new(|cx| TextField::new("a name for this login", cx));
+        let subs = vec![
+            cx.observe(&store, |this: &mut ConnectView, store, cx| {
+                let shown = store.read(cx).ui.surface == Surface::Connect;
+                if shown && !this.shown {
+                    this.check(cx);
+                }
+                this.shown = shown;
+                cx.notify();
+            }),
+            cx.subscribe(&name, |this: &mut ConnectView, _, Submit(text): &Submit, cx| this.named(text.clone(), cx)),
+        ];
+        ConnectView { store, focus: cx.focus_handle(), name, shown: false, _subs: subs }
+    }
+
+    /// `:login check`: each program is asked again who it is signed in as. Only a running J4n is asked.
+    fn check(&mut self, cx: &mut Context<ConnectView>) {
+        if cx.global::<crate::source::Outbox>().is_live() {
+            super::run(&self.store, "login", vec!["check".into()], cx, |_| {});
+        }
+    }
+
+    /// A login row's act (`use`, `unpin`, `signin`, `forget`), sent as the core wrote it on the row. In a fixture the status line
+    /// names it, and use and unpin move the pin.
+    fn act(&mut self, login: &Login, act: &'static str, cx: &mut Context<ConnectView>) {
+        if act == "rename" {
+            let label = if login.named { login.label.clone() } else { String::new() };
+            self.name.update(cx, |f, cx| f.set_text(label, cx));
+            self.store.update(cx, |s, cx| {
+                s.connect.renaming = Some(login.id.clone());
+                cx.notify();
+            });
+            return;
+        }
+        let Some((command, args)) = login.act(act) else { return };
+        let (id, program) = (login.id.clone(), login.program.clone());
+        let line = format!(":{command} {}", args.join(" "));
+        super::run(&self.store, &command, args, cx, move |s| {
+            for l in s.connect.logins.iter_mut().filter(|l| l.program == program) {
+                match act {
+                    "use" => l.pinned = l.id == id,
+                    "unpin" => l.pinned = l.own,
+                    _ => {}
+                }
+            }
+            s.shell.note = Some(crate::model::Note { text: format!("{line} (a fixture: nothing was sent)"), bad: false });
+        });
+    }
+
+    /// The renamed login's label is sent (`:login name <id> <label>`); empty shows it by its e-mail again.
+    fn named(&mut self, label: String, cx: &mut Context<ConnectView>) {
+        let Some(id) = self.store.update(cx, |s, cx| {
+            cx.notify();
+            s.connect.renaming.take()
+        }) else {
+            return;
+        };
+        let Some(login) = self.store.read(cx).connect.logins.iter().find(|l| l.id == id).cloned() else { return };
+        let Some((command, mut args)) = login.act("rename") else { return };
+        args.extend(label.split_whitespace().map(str::to_string));
+        let words = label.trim().to_string();
+        super::run(&self.store, &command, args, cx, move |s| {
+            if let Some(l) = s.connect.logins.iter_mut().find(|l| l.id == id) {
+                l.named = !words.is_empty();
+                l.label = if words.is_empty() { l.email.clone() } else { words };
+            }
+        });
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<ConnectView>) {
+        self.store.update(cx, |s, cx| {
+            s.connect.renaming = None;
+            cx.notify();
+        });
+    }
+
+    /// The logins, a card per program; none while J4n has sent none.
+    fn logins(&self, logins: &[Login], renaming: Option<&str>, theme: &Theme, chat: &dyn Fn(&str) -> String, cx: &mut Context<ConnectView>) -> Option<Div> {
+        if logins.is_empty() {
+            return None;
+        }
+        let t = &theme.t;
+        let now = crate::now_ms();
+        let mut section = div().flex().flex_col().gap(px(sp::S8)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(sp::S8))
+                .px(px(sp::S2))
+                .child(caps(t, "Logins"))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("logins-check")
+                        .text_size(px(ty::ROW))
+                        .text_color(t.text_muted)
+                        .press_with(t, |d| d.text_color(t.text))
+                        .child("check again")
+                        .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
+                ),
+        );
+        for (program, ls) in by_program(logins) {
+            let count = if ls.len() == 1 { "1 login".to_string() } else { format!("{} logins", ls.len()) };
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .p(px(sp::S10))
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border_subtle)
+                .rounded(px(r::CARD))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(sp::S6))
+                        .pb(px(sp::S6))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(program)))
+                        .child(div().text_size(px(ty::ROW)).text_color(t.text_muted).child(SharedString::from(format!("· {count}")))),
+                );
+            for (nth, l) in ls {
+                let row = login_row(l, nth, theme.private, now, chat);
+                card = card.child(self.login_line(l, &row, renaming == Some(l.id.as_str()), t, cx));
+            }
+            section = section.child(card);
+        }
+        Some(section)
+    }
+
+    /// One login: its dot, title and whose it is; the facts its program gave; what uses it; why it stands where it does. On the
+    /// right where it stands and when it last ran; under it the row's acts.
+    fn login_line(&self, l: &Login, row: &LoginRow, renaming: bool, t: &Tokens, cx: &mut Context<ConnectView>) -> Div {
+        let (dot, colour) = match row.tone {
+            LoginTone::Good => (t.ok, t.ok),
+            LoginTone::Bad => (t.error, t.error),
+            LoginTone::Dim => (t.text_faint, t.text_muted),
+        };
+        let line = |text: &str, colour| div().text_size(px(ty::ROW)).text_color(colour).child(SharedString::from(text.to_string()));
+        let mut left = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .gap(px(sp::S2))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(sp::S6))
+                    .child(plain_dot(dot, 6.0))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                    .children(row.own.as_deref().map(|own| line(&format!("· {own}"), t.text_muted))),
+            )
+            .children(row.facts.as_deref().map(|f| line(f, t.text_muted)))
+            .children(row.used.as_deref().map(|u| line(u, t.text_faint)))
+            .children(row.reason.as_deref().map(|why| line(&format!("“{why}”"), t.text_muted)));
+        if renaming {
+            left = left.child(
+                div()
+                    .id(SharedString::from(format!("rename-{}", l.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(sp::S8))
+                    .mt(px(sp::S4))
+                    .child(div().flex_1().px(px(sp::S6)).py(px(sp::S2)).border_1().border_color(t.focus).rounded(px(r::BUTTON)).child(self.name.clone()))
+                    .child(line("↵ names it · empty: its e-mail", t.text_faint))
+                    .child(
+                        div()
+                            .id("rename-cancel")
+                            .text_size(px(ty::ROW))
+                            .text_color(t.text_muted)
+                            .press_with(t, |d| d.underline())
+                            .child("cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_rename(cx))),
+                    ),
+            );
+        }
+        let buttons = row.buttons.iter().map(|b| {
+            let (login, act) = (l.clone(), b.act);
+            div()
+                .id(SharedString::from(format!("login-{}-{}", act, l.id)))
+                .text_size(px(ty::ROW))
+                .when(b.strong, |d| d.text_color(t.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!b.strong, |d| d.text_color(t.text_muted))
+                .press_with(t, |d| d.underline())
+                .child(b.label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(&login, act, cx);
+                    if act == "rename" {
+                        window.focus(&this.name.focus_handle(cx));
+                    }
+                }))
+        });
+        let right = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_end()
+            .gap(px(sp::S2))
+            .child(line(&row.state, colour))
+            .children(row.ran.as_deref().map(|r| line(r, t.text_faint)))
+            .child(div().flex().gap(px(sp::S10)).pt(px(sp::S2)).children(buttons));
+        div().flex().gap(px(sp::S12)).py(px(sp::S8)).border_t_1().border_color(t.border_subtle).child(left).child(right)
     }
 
     fn add(&mut self, cx: &mut Context<ConnectView>) {
@@ -37,6 +243,14 @@ impl ConnectView {
 
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<ConnectView>) {
         let k = &ev.keystroke;
+        // a label being written takes its own keys; Esc lets it go
+        if self.store.read(cx).connect.renaming.is_some() {
+            if k.key == "escape" {
+                self.cancel_rename(cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if k.key == "a" && !k.modifiers.modified() {
             self.add(cx);
             cx.stop_propagation();
@@ -273,6 +487,9 @@ impl Render for ConnectView {
             .collect();
         // what each doer finished in this run: one that served a task is not shown as untested
         let served: Vec<usize> = connect.agents.iter().map(|a| s.tasks.list.iter().filter(|t| t.by.agent == a.name && t.state == RunState::Done).count()).collect();
+        let titles: Vec<(String, String)> = s.chats.list.iter().map(|c| (c.id.clone(), c.title.clone())).collect();
+        let chat = move |id: &str| titles.iter().find(|(c, _)| c == id).map_or_else(|| id.to_string(), |(_, title)| title.clone());
+        let logins = self.logins(&connect.logins, connect.renaming.as_deref(), &theme, &chat, cx);
         let cards: Vec<Div> = connect.agents.iter().zip(served).map(|(a, n)| self.card(connect.open.as_deref(), &items, a, n, &theme, cx)).collect();
         let deciders = connect.deciders;
         let foot = div()
@@ -306,7 +523,7 @@ impl Render for ConnectView {
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.focus)))
             .size_full()
             .overflow_y_scroll()
-            .child(div().flex().flex_col().gap(px(sp::S10)).p(px(sp::S12)).max_w(px(PAGE_W)).children(cards).child(foot))
+            .child(div().flex().flex_col().gap(px(sp::S10)).p(px(sp::S12)).max_w(px(PAGE_W)).children(logins).children(cards).child(foot))
     }
 }
 

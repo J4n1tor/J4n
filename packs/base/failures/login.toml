@@ -1,0 +1,36 @@
+api = 1
+
+# A login that cannot work, in the words of the program that refused it (kind `failure`, `connector` and `login`). Trying the same login
+# again cannot cure it, so the rows are `permanent`; the `login` word marks the login (Agents › Logins shows it), and the work goes on
+# once on the next login of the same program that works. A program with no row here keeps the table's `gone`. The rows come before
+# `gone` and after the limits: a refusal of a subscription is not the provider saying "not now".
+
+[[failure]]
+id = "claude-no-subscription"
+doc = "Claude Code cannot use the Claude subscription of this login: a payment is past due, the plan ended, or the account has no plan that includes Claude Code."
+connector = "claude"
+class = "permanent"
+login = "no subscription"
+order = 22
+any = [
+  "use your claude subscription", "payment is past due", "settings/billing", "credit balance is too low", "subscription has expired",
+  "subscription is not active", "does not have access to claude code", "requires a claude pro or max", "organization has been disabled",
+]
+
+[[failure]]
+id = "claude-token-expired"
+doc = "Claude Code's sign-in of this login expired or was revoked: signing in again mends it."
+connector = "claude"
+class = "permanent"
+login = "token expired"
+order = 23
+any = ["oauth token has expired", "token has expired", "token expired", "oauth token revoked", "token has been revoked", "refresh token"]
+
+[[failure]]
+id = "claude-signed-out"
+doc = "Claude Code is not signed in on this login, or its key is refused: signing in again mends it."
+connector = "claude"
+class = "permanent"
+login = "signed out"
+order = 24
+any = ["not logged in", "please run /login", "invalid api key", "run claude auth login", "login required"]

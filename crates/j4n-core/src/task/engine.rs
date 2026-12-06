@@ -1803,9 +1803,14 @@ impl Engine {
                 self.compaction_over(id, false, only.then(|| message.clone()));
             }
             RunEv::Error(message) => {
-                let seen = self.failures.classify(&message, self.clock.now_ms());
+                let doer = self.live.get(id).map(|l| l.doer_id.clone()).unwrap_or_default();
+                let seen = self.failures.classify_for(&message, self.clock.now_ms(), &doer);
                 let tune = self.book.get(id).map(|r| r.spec.tune).unwrap_or_default();
                 let mut data = json!({ "text": message, "class": seen.class.word(), "wait_ms": seen.wait_ms, "row": seen.row, "endpoint": tune.endpoint, "model": tune.model });
+                // the login it went out on cannot work: where that login stands now, which the front marks it with and falls back from
+                if let Some(word) = &seen.login {
+                    data["login"] = json!(word);
+                }
                 // which login said it: a limit is the login's, not the doer's
                 if let Some(a) = self.book.get(id).and_then(|r| r.spec.account) {
                     data["account"] = json!(a);

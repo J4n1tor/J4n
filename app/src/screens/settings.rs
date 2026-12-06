@@ -91,7 +91,10 @@ fn set_app(key: &str, value: &Json, cx: &mut App) {
             theme.follow = word == crate::remember::SYSTEM;
         }
         "app.motion" => theme.motion = value.as_bool().unwrap_or(true),
-        "app.private" => theme.private = Private::by_name(word).unwrap_or_default(),
+        "app.private" => {
+            theme.private = Private::by_name(word).unwrap_or_default();
+            crate::private::set_shown(theme.private);
+        }
         STEPS => theme.steps = Feed::by_name(word).unwrap_or_default(),
         _ => {}
     }

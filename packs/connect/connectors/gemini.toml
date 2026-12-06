@@ -4,6 +4,7 @@ api = 1
 # login is its own (`gemini` once, in a terminal); a turn without one fails with the agent's words.
 [[connector]]
 id = "gemini"
+title = "Gemini CLI"
 doc = "Google's Gemini CLI, over ACP."
 is = "agent"
 dialect = "acp"

@@ -44,6 +44,8 @@ impl Front {
         self.compact_step(thread);
         // a chat that waits out a limit goes on at once as a login that is open
         self.limits_step(thread);
+        // a turn refused for its login marks it and goes on once as another login of the same program; one that worked marks its login
+        self.login_step(thread);
         self.retry_step(thread);
         // the reflexes that check a task's end, off this thread (the judge may take its time)
         self.reflex_step(thread);

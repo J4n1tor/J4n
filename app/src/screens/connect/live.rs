@@ -2,7 +2,7 @@
 //! each read is a connection of its own on a thread of its own, reconnecting as the main reader does; the window gets the whole
 //! list of rows each time it changes.
 
-use crate::model::connect::{agents_from_rows, deciders_from_rows, packs_from_rows};
+use crate::model::connect::{agents_from_rows, deciders_from_rows, logins_from_rows, packs_from_rows};
 use crate::model::tasks::commands_from_rows;
 use crate::model::{Keyed, Store};
 use crate::source::{live, next_id};
@@ -21,6 +21,7 @@ enum Read {
     Agents,
     Deciders,
     Commands,
+    Logins,
 }
 
 impl Read {
@@ -31,6 +32,7 @@ impl Read {
             Read::Commands => (Topic::Bind, "", "commands:all"),
             Read::Agents => (Topic::Settings, "connector-agents", ""),
             Read::Deciders => (Topic::Settings, "connector-deciders", ""),
+            Read::Logins => (Topic::Settings, "logins", ""),
         };
         Client::Watch {
             id: next_id(),
@@ -50,13 +52,14 @@ impl Read {
             Read::Agents => s.connect.agents = agents_from_rows(rows, &s.connect.agents),
             Read::Deciders => s.connect.deciders = deciders_from_rows(rows),
             Read::Commands => s.palette.commands = commands_from_rows(rows),
+            Read::Logins => s.connect.logins = logins_from_rows(rows),
         }
     }
 }
 
 pub fn start(store: Entity<Store>, cx: &mut App) {
     let (tx, mut rx) = unbounded::<(Read, Vec<Row>)>();
-    for read in [Read::Packs, Read::Agents, Read::Deciders, Read::Commands] {
+    for read in [Read::Packs, Read::Agents, Read::Deciders, Read::Commands, Read::Logins] {
         let tx = tx.clone();
         std::thread::Builder::new().name("j4n-app connect".into()).spawn(move || watch(read, tx)).ok();
     }

@@ -430,7 +430,8 @@ fn risk_colour(t: &Tokens, risk: Risk) -> gpui::Hsla {
 }
 
 /// Letter, verb, target (mono, muted), risk word, age: the closed card's line and the open card's header.
-fn head(l: &Look, c: &Card) -> Div {
+/// `whole`: a question is drawn whole, wrapping (the focused card); a closed card keeps it to its one line.
+fn head(l: &Look, c: &Card, whole: bool) -> Div {
     let t = &l.t;
     let words = div()
         .flex()
@@ -439,7 +440,12 @@ fn head(l: &Look, c: &Card) -> Div {
         .items_center()
         .gap(px(sp::S6))
         .overflow_hidden()
-        .child(div().flex_none().whitespace_nowrap().child(SharedString::from(c.verb.clone())))
+        // a question of J4n's is read whole, wrapping, or cut with `…` on a closed card's one line; an approval's verb is one word or two
+        .child(match (c.kind == CardKind::Question, whole) {
+            (true, true) => div().flex_1().min_w(px(0.0)).child(SharedString::from(c.verb.clone())),
+            (true, false) => one_line(c.verb.clone(), LINE_H).flex_1(),
+            (false, _) => div().flex_none().whitespace_nowrap().child(SharedString::from(c.verb.clone())),
+        })
         .when(!c.target.is_empty(), |d| d.child(one_line(c.target.clone(), LINE_H).flex_1().font_family(MONO_FONT).text_size(px(ty::ROW)).text_color(t.text_muted)));
     // J4n's own questions (which chat takes a line, a missing need) carry no time: no age is shown for them.
     let when = if l.sent { "sent".to_string() } else if c.asked_ms == 0 { String::new() } else { age(l.now.saturating_sub(c.asked_ms)) };
@@ -474,7 +480,7 @@ fn closed_card(l: &Look, c: &Card, n: usize, store: &Entity<Store>) -> AnyElemen
         .px(px(sp::S10))
         .when(l.sent, |d| d.opacity(0.45))
         .press_with(&l.t, move |st| st.border_color(hover))
-        .child(head(l, c))
+        .child(head(l, c, false))
         .on_click(move |_, _, cx| focus_card(&store, letter, cx))
         .into_any_element()
 }
@@ -497,7 +503,7 @@ fn choices(l: &Look, c: &Card, sel: Option<u8>, store: &Entity<Store>) -> Grp {
                 GrpTone::Plain
             };
             let key = if on && open { "↵".to_string() } else { ch.key.to_string() };
-            GrpItem::new(ch.label.clone(), Some(&key), tone)
+            GrpItem::new(ch.label.clone(), Some(&key), tone).detail(&ch.detail)
         })
         .collect();
     let keys: Vec<u8> = c.answers().map(|ch| ch.key).collect();
@@ -512,7 +518,7 @@ fn choices(l: &Look, c: &Card, sel: Option<u8>, store: &Entity<Store>) -> Grp {
             None => set_open(&store, Some(card.letter), card.primary().map(|p| p.key), cx),
         }
     });
-    grp.tall()
+    grp.tall().fit()
 }
 
 /// Under the focused card's line: the place it widens, its chat and why it asks; a tamper's task, doer and what it removed.
@@ -551,7 +557,7 @@ fn focused_card(l: &Look, c: &Card, store: &Entity<Store>) -> AnyElement {
         .gap(px(sp::S8))
         .p(px(sp::S10))
         .when(l.sent, |d| d.opacity(0.45))
-        .child(head(l, c))
+        .child(head(l, c, true))
         .child(div().flex().items_center().gap(px(sp::S8)).min_w(px(0.0)).child(place_line(l, c).flex_1()).when(c.kind != CardKind::Tamper, |d| {
             d.child(
                 div()
@@ -562,7 +568,7 @@ fn focused_card(l: &Look, c: &Card, store: &Entity<Store>) -> AnyElement {
                     .on_click(move |_, _, cx| set_open(&more_store, Some(card.letter), card.primary().map(|p| p.key), cx)),
             )
         }))
-        .child(div().flex().child(foot))
+        .child(div().flex().flex_col().min_w(px(0.0)).child(foot))
         .when(l.keys, |d| d.child(ring(t)))
         .into_any_element()
 }
@@ -592,7 +598,7 @@ fn open_card(l: &Look, c: &Card, sel: Option<u8>, scroll: &ScrollHandle, store: 
                 .px(px(sp::S10))
                 .border_b_1()
                 .border_color(t.border_subtle)
-                .child(head(l, c).flex_1().min_w(px(0.0)))
+                .child(head(l, c, false).flex_1().min_w(px(0.0)))
                 .child(
                     div()
                         .id(("close", c.letter as usize))
@@ -624,12 +630,13 @@ fn open_card(l: &Look, c: &Card, sel: Option<u8>, scroll: &ScrollHandle, store: 
                 .flex()
                 .items_center()
                 .gap(px(sp::S8))
-                .h(px(OPEN_FOOT_H))
+                .min_h(px(OPEN_FOOT_H))
+                .py(px(sp::S6))
                 .px(px(sp::S10))
                 .border_t_1()
                 .border_color(t.border_subtle)
                 .overflow_hidden()
-                .child(foot),
+                .child(div().flex().flex_col().flex_1().min_w(px(0.0)).child(foot)),
         )
         .when(l.keys, |d| d.child(ring(t)))
         .into_any_element()
@@ -810,3 +817,4 @@ mod tests {
         assert_eq!(shown(&s, 'B'), None);
     }
 }
+

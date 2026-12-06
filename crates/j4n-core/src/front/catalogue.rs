@@ -168,14 +168,16 @@ pub struct Help {
     pub word: String,
     pub doc: String,
     seen: String,
+    /// On the help card (a command's `card`).
+    card: bool,
 }
 
 impl Front {
     /// Every command of the packs that are on that says what it does: the core's phrases, then the packs' commands, each first word once.
     pub fn help_rows(&self) -> Vec<Help> {
         let screen = self.screen();
-        let phrases = self.0.phrases.docs().iter().map(|(w, d)| Help { word: w.clone(), doc: d.clone(), seen: format!("{w} {d}").to_lowercase() });
-        let commands = screen.commands.all().iter().filter(|c| !c.doc.trim().is_empty() && !c.words.is_empty()).map(|c| Help { word: c.words[0].clone(), doc: c.doc.clone(), seen: format!("{} {} {}", c.id, c.words.join(" "), c.doc).to_lowercase() });
+        let phrases = self.0.phrases.docs().iter().map(|(w, d)| Help { word: w.clone(), doc: d.clone(), seen: format!("{w} {d}").to_lowercase(), card: true });
+        let commands = screen.commands.all().iter().filter(|c| !c.doc.trim().is_empty() && !c.words.is_empty()).map(|c| Help { word: c.words[0].clone(), doc: c.doc.clone(), seen: format!("{} {} {}", c.id, c.words.join(" "), c.doc).to_lowercase(), card: c.card });
         let mut out: Vec<Help> = Vec::new();
         for h in phrases.chain(commands) {
             if !out.iter().any(|o| o.word == h.word) {
@@ -197,7 +199,7 @@ impl Front {
     /// on, words only (no doc and no setting's value), within [`HELP_CAP`] tokens.
     pub fn help_card(&self) -> String {
         let mut card = HELP_HEAD.to_string();
-        for h in self.help_rows() {
+        for h in self.help_rows().into_iter().filter(|h| h.card) {
             if crate::brief::tokens(&format!("{card} {}", h.word)) > HELP_CAP {
                 break;
             }

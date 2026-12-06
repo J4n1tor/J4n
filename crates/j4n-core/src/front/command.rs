@@ -32,6 +32,9 @@ pub struct CommandRow {
     /// What each word after the command's own is completed from (`front/complete.rs`): `["on|off", "pack"]`.
     #[serde(default)]
     pub complete: Vec<String>,
+    /// Off: the help card a doer is given leaves it out (a command the app's own page does, which a model has no cause to name).
+    #[serde(default)]
+    pub card: Option<bool>,
     #[serde(default)]
     pub core: Option<String>,
     #[serde(default)]
@@ -63,6 +66,8 @@ pub struct Command {
     pub target: Target,
     /// What stands beside it when its pack is not settled.
     pub tag: String,
+    /// On the help card a doer is given.
+    pub card: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,7 +99,7 @@ impl Commands {
             };
             let layer = tables.raw(CommandRow::NAME, id).and_then(|m| ["core", "flow", "open"].iter().find_map(|k| m.from.get(*k))).cloned().unwrap_or_default();
             let words = r.words.clone().unwrap_or_else(|| vec![format!(":{}", r.id)]);
-            list.push(Command { id: r.id, doc: r.doc, words, was: r.was, args: r.args, takes: r.takes, complete: r.complete, target, tag: tags.get(&layer).cloned().unwrap_or_default() });
+            list.push(Command { id: r.id, doc: r.doc, words, was: r.was, args: r.args, takes: r.takes, complete: r.complete, target, tag: tags.get(&layer).cloned().unwrap_or_default(), card: r.card.unwrap_or(true) });
         }
         (Commands { list }, found)
     }

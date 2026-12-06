@@ -60,7 +60,10 @@ fn whole(f: &Fx) -> Vec<Row> {
     let events: Vec<Ev> = f.rig.log.read(0).filter(|e| e.thread.as_deref() == Some("main")).collect();
     let cut = j4n_core::front::chats::cleared_before(&events);
     let tagged: Vec<Ev> = events.iter().filter(|e| e.seq > cut).cloned().collect();
-    j4n_core::front::rows::fold_in(f.front.screen().show(), None, tagged.iter()).rows()
+    // a lane row is sent with what runs it, which the Log alone does not say: the front adds it to every chat row it sends
+    let mut rows = j4n_core::front::rows::fold_in(f.front.screen().show(), None, tagged.iter()).rows();
+    f.front.lane_runs(&mut rows);
+    rows
 }
 
 /// The rows of the chat in the last `Rows` of `downs`, and their `from`.

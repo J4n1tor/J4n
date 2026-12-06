@@ -1,0 +1,783 @@
+{
+ "shell": {
+  "places": [
+   {
+    "kind": "scratch",
+    "label": "scratch"
+   },
+   {
+    "kind": "folder",
+    "label": "~/code/shop"
+   },
+   {
+    "kind": "folder",
+    "label": "~/Documents/tax"
+   },
+   {
+    "kind": "browser",
+    "label": "browser · personal",
+    "account": 2
+   },
+   {
+    "kind": "browser",
+    "label": "browser · work",
+    "account": 4
+   },
+   {
+    "kind": "host",
+    "label": "build-host"
+   }
+  ],
+  "next_place": {
+   "kind": "browser",
+   "label": "browser · personal + scratch",
+   "account": 2
+  },
+  "busy": {
+   "taking": null,
+   "work": [
+    {
+     "task": "t20",
+     "label": "review the diff",
+     "since_ms": 20000
+    }
+   ],
+   "asks": 5
+  },
+  "thread": "c1"
+ },
+ "usage": {
+  "accounts": [
+   {
+    "name": "claude-1",
+    "agent": "claude",
+    "slot": 1,
+    "plan": "max",
+    "window_pct": 42,
+    "week_pct": 61,
+    "stop_pct": 97,
+    "resets": "2h",
+    "today": [
+     {
+      "goal": "rate limit in limits.py",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "high"
+      },
+      "usd_micros": 60000
+     },
+     {
+      "goal": "review the diff",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "opus",
+       "effort": "medium"
+      },
+      "usd_micros": 30000
+     },
+     {
+      "goal": "Lisbon flights",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "medium"
+      },
+      "usd_micros": 50000
+     }
+    ],
+    "series": [
+     {
+      "at_ms": 18000000,
+      "pct": 0.0
+     },
+     {
+      "at_ms": 17100000,
+      "pct": 2.4
+     },
+     {
+      "at_ms": 16200000,
+      "pct": 4.8
+     },
+     {
+      "at_ms": 15300000,
+      "pct": 7.2
+     },
+     {
+      "at_ms": 14400000,
+      "pct": 9.6
+     },
+     {
+      "at_ms": 13500000,
+      "pct": 12.0
+     },
+     {
+      "at_ms": 12600000,
+      "pct": 14.4
+     },
+     {
+      "at_ms": 11700000,
+      "pct": 16.8
+     },
+     {
+      "at_ms": 10800000,
+      "pct": 19.2
+     },
+     {
+      "at_ms": 9900000,
+      "pct": 21.6
+     },
+     {
+      "at_ms": 9000000,
+      "pct": 24.0
+     },
+     {
+      "at_ms": 8100000,
+      "pct": 26.4
+     },
+     {
+      "at_ms": 7200000,
+      "pct": 28.8
+     },
+     {
+      "at_ms": 6300000,
+      "pct": 31.2
+     },
+     {
+      "at_ms": 5400000,
+      "pct": 33.6
+     },
+     {
+      "at_ms": 4500000,
+      "pct": 36.0
+     },
+     {
+      "at_ms": 3600000,
+      "pct": 38.4
+     },
+     {
+      "at_ms": 2700000,
+      "pct": 40.8
+     },
+     {
+      "at_ms": 1800000,
+      "pct": 42
+     },
+     {
+      "at_ms": 900000,
+      "pct": 42
+     }
+    ]
+   },
+   {
+    "name": "codex-1",
+    "agent": "codex",
+    "slot": 2,
+    "plan": "plus",
+    "window_pct": 81,
+    "week_pct": 47,
+    "stop_pct": 97,
+    "resets": "40m",
+    "today": [
+     {
+      "goal": "/health route",
+      "by": {
+       "agent": "codex",
+       "slot": 2,
+       "model": "gpt-5",
+       "effort": "medium"
+      },
+      "usd_micros": 40000
+     },
+     {
+      "goal": "nightly build",
+      "by": {
+       "agent": "codex",
+       "slot": 2,
+       "model": "gpt-5",
+       "effort": "low"
+      },
+      "usd_micros": 120000
+     }
+    ],
+    "series": [
+     {
+      "at_ms": 18000000,
+      "pct": 0.0
+     },
+     {
+      "at_ms": 17100000,
+      "pct": 4.5
+     },
+     {
+      "at_ms": 16200000,
+      "pct": 9.0
+     },
+     {
+      "at_ms": 15300000,
+      "pct": 13.5
+     },
+     {
+      "at_ms": 14400000,
+      "pct": 18.0
+     },
+     {
+      "at_ms": 13500000,
+      "pct": 22.5
+     },
+     {
+      "at_ms": 12600000,
+      "pct": 27.0
+     },
+     {
+      "at_ms": 11700000,
+      "pct": 31.5
+     },
+     {
+      "at_ms": 10800000,
+      "pct": 36.0
+     },
+     {
+      "at_ms": 9900000,
+      "pct": 40.5
+     },
+     {
+      "at_ms": 9000000,
+      "pct": 45.0
+     },
+     {
+      "at_ms": 8100000,
+      "pct": 49.5
+     },
+     {
+      "at_ms": 7200000,
+      "pct": 54.0
+     },
+     {
+      "at_ms": 6300000,
+      "pct": 58.5
+     },
+     {
+      "at_ms": 5400000,
+      "pct": 63.0
+     },
+     {
+      "at_ms": 4500000,
+      "pct": 67.5
+     },
+     {
+      "at_ms": 3600000,
+      "pct": 72.0
+     },
+     {
+      "at_ms": 2700000,
+      "pct": 76.5
+     },
+     {
+      "at_ms": 1800000,
+      "pct": 81
+     },
+     {
+      "at_ms": 900000,
+      "pct": 81
+     }
+    ]
+   }
+  ]
+ },
+ "term": {
+  "place": {
+   "kind": "scratch",
+   "label": "scratch · t21"
+  },
+  "keys": {
+   "agent": "claude",
+   "slot": 1,
+   "model": "sonnet",
+   "effort": "high"
+  },
+  "blocks": [
+   {
+    "cmd": "python3 -c 'import csv…' > flights.csv",
+    "output": [],
+    "by": "claude",
+    "exit": 0,
+    "ms": 80
+   },
+   {
+    "cmd": "pytest -q tests/test_limits.py",
+    "output": [
+     "..F",
+     "FAILED tests/test_limits.py::test_burst - assert 429 == 200",
+     "1 failed, 2 passed in 0.41s"
+    ],
+    "by": "you",
+    "exit": 1,
+    "ms": 410
+   },
+   {
+    "cmd": "docker compose up -d db",
+    "output": [],
+    "by": "claude",
+    "exit": null,
+    "ms": 0,
+    "held": "C"
+   }
+  ]
+ },
+ "browser": {
+  "account": "personal",
+  "slot": 2,
+  "place": {
+   "kind": "browser",
+   "label": "browser · personal",
+   "account": 2
+  },
+  "url": "https://fares-b.example.com/results",
+  "title": "results",
+  "acting": "reading results 2/3"
+ },
+ "chats": {
+  "list": [
+   {
+    "id": "c1",
+    "title": "Lisbon flights",
+    "state": "running",
+    "waiting": 1,
+    "place": {
+     "kind": "browser",
+     "label": "browser · personal",
+     "account": 2
+    },
+    "touched_ms": 12000,
+    "turns": [
+     {
+      "key": "t1",
+      "you": "Find the three cheapest flights to Lisbon next weekend, Friday out and Sunday back, and put them in a table.",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "sonnet",
+       "effort": "medium"
+      },
+      "places": [
+       {
+        "kind": "browser",
+        "label": "browser · personal",
+        "account": 2
+       },
+       {
+        "kind": "scratch",
+        "label": "scratch"
+       }
+      ],
+      "at_ms": 120000,
+      "took_ms": 0,
+      "usd_micros": 50000,
+      "state": "running",
+      "blocks": [
+       {
+        "kind": "text",
+        "text": "I searched two fare sites in the personal browser window and kept prices with bags included. The best three so far:"
+       },
+       {
+        "kind": "table",
+        "head": [
+         "airline",
+         "out",
+         "back",
+         "price"
+        ],
+        "rows": [
+         [
+          "[airline A]",
+          "Fri 18:05",
+          "Sun 20:40",
+          "[price]"
+         ],
+         [
+          "[airline B]",
+          "Fri 07:15",
+          "Sun 21:10",
+          "[price]"
+         ],
+         [
+          "[airline C]",
+          "Fri 12:30",
+          "Sun 16:55",
+          "[price]"
+         ]
+        ]
+       }
+      ],
+      "chips": [
+       "▸ 9 steps",
+       "2 sites read",
+       "flights.csv in scratch"
+      ]
+     }
+    ],
+    "live": {
+     "text": "checking a third site",
+     "waits_on": "A",
+     "since_ms": 12000,
+     "state": "running"
+    }
+   },
+   {
+    "id": "c2",
+    "title": "rate-limit",
+    "state": "running",
+    "waiting": 0,
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "touched_ms": 20000,
+    "turns": [
+     {
+      "key": "t2",
+      "you": "Add a per-client rate limit and a /health endpoint, review it, update the README.",
+      "by": {
+       "agent": "J4n",
+       "slot": 6,
+       "model": "",
+       "effort": ""
+      },
+      "places": [
+       {
+        "kind": "folder",
+        "label": "~/code/shop"
+       }
+      ],
+      "at_ms": 180000,
+      "usd_micros": 190000,
+      "state": "running",
+      "blocks": [],
+      "split": {
+       "done_when": "the project check is green",
+       "done_default": true,
+       "left": 2,
+       "plan_seen": true,
+       "items": [
+        {
+         "n": 1,
+         "goal": "rate limit in limits.py",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "sonnet",
+          "effort": "high"
+         },
+         "kind": "write",
+         "state": "done",
+         "mark": {
+          "kind": "proved"
+         },
+         "why": "write work in Python: sonnet · high is proved 11 of 12 here",
+         "took_ms": 60000
+        },
+        {
+         "n": 2,
+         "goal": "/health route",
+         "by": {
+          "agent": "codex",
+          "slot": 2,
+          "model": "gpt-5",
+          "effort": "medium"
+         },
+         "kind": "write",
+         "state": "done",
+         "mark": {
+          "kind": "held_proved"
+         },
+         "why": "a small route: codex · medium is cheaper and proved 7 of 8",
+         "took_ms": 120000
+        },
+        {
+         "n": 3,
+         "goal": "review the diff",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "opus",
+          "effort": "medium"
+         },
+         "kind": "review",
+         "depends": [
+          1,
+          2
+         ],
+         "state": "running",
+         "why": "review needs the strongest reader",
+         "took_ms": 20000
+        },
+        {
+         "n": 4,
+         "goal": "README section",
+         "by": {
+          "agent": "claude",
+          "slot": 1,
+          "model": "haiku",
+          "effort": "low"
+         },
+         "kind": "quick",
+         "depends": [
+          3
+         ],
+         "state": "idle",
+         "why": "a short text: haiku · low"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "c3",
+    "title": "tax receipts",
+    "state": "waiting",
+    "waiting": 1,
+    "place": {
+     "kind": "folder",
+     "label": "~/Documents/tax"
+    },
+    "touched_ms": 60000,
+    "turns": [
+     {
+      "key": "t3",
+      "you": "Sum the receipts of last year by month.",
+      "by": {
+       "agent": "claude",
+       "slot": 1,
+       "model": "haiku",
+       "effort": "low"
+      },
+      "places": [
+       {
+        "kind": "folder",
+        "label": "~/Documents/tax"
+       }
+      ],
+      "at_ms": 240000,
+      "usd_micros": 4000,
+      "state": "waiting",
+      "blocks": [
+       {
+        "kind": "text",
+        "text": "I need to read the receipts folder first."
+       }
+      ],
+      "chips": [
+       "▸ 2 steps"
+      ]
+     }
+    ],
+    "live": {
+     "text": "waiting to read the folder",
+     "waits_on": "B",
+     "since_ms": 60000,
+     "state": "waiting"
+    }
+   },
+   {
+    "id": "c4",
+    "title": "notes",
+    "state": "idle",
+    "place": {
+     "kind": "scratch",
+     "label": "scratch"
+    },
+    "hint": "Ask anything; it runs in a scratch folder and asks before it reaches out.",
+    "turns": []
+   }
+  ]
+ },
+ "tasks": {
+  "list": [
+   {
+    "id": "t20",
+    "goal": "review the diff",
+    "state": "running",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "opus",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 20000,
+    "ended_ms": 0,
+    "spent_micros": 30000,
+    "chat": "c2",
+    "plan_left": 3,
+    "plan_seen": true,
+    "done_when": "the project check is green"
+   },
+   {
+    "id": "t21",
+    "goal": "scrape plan prices",
+    "state": "running",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "sonnet",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "browser",
+     "label": "browser · work",
+     "account": 4
+    },
+    "started_ms": 360000,
+    "ended_ms": 0,
+    "spent_micros": 80000,
+    "chat": "c1",
+    "mark": {
+     "kind": "stuck",
+     "detail": "same call 4×"
+    }
+   },
+   {
+    "id": "t15",
+    "goal": "fix flaky login test",
+    "state": "done",
+    "by": {
+     "agent": "codex",
+     "slot": 2,
+     "model": "gpt-5",
+     "effort": "low"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 540000,
+    "ended_ms": 240000,
+    "spent_micros": 20000,
+    "chat": "c2",
+    "mark": {
+     "kind": "tampered",
+     "detail": "tests touched · 2 asserts gone"
+    }
+   },
+   {
+    "id": "t22",
+    "goal": "start the database for the tests",
+    "state": "waiting",
+    "by": {
+     "agent": "claude",
+     "slot": 1,
+     "model": "sonnet",
+     "effort": "high"
+    },
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "started_ms": 90000,
+    "chat": "c2"
+   },
+   {
+    "id": "t23",
+    "goal": "send the fare alert form",
+    "state": "waiting",
+    "by": {
+     "agent": "codex",
+     "slot": 2,
+     "model": "gpt-5",
+     "effort": "medium"
+    },
+    "place": {
+     "kind": "browser",
+     "label": "browser · work",
+     "account": 4
+    },
+    "started_ms": 30000,
+    "chat": "c1"
+   }
+  ]
+ },
+ "asks": {
+  "cards": [
+   {
+    "ask": "q1",
+    "letter": "A",
+    "kind": "question",
+    "verb": "Run the ping with pi, or keep this chat on Claude Code?",
+    "target": "",
+    "asked_ms": 30000,
+    "chat": "rate-limit",
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "why": "",
+    "choices": [
+     {
+      "id": "switch",
+      "label": "Switch this chat to pi",
+      "key": 1,
+      "primary": true,
+      "detail": "Every next line runs on pi · deepseek v4.1 flash, paid by your OpenRouter key."
+     },
+     {
+      "id": "once",
+      "label": "Run only this ping on pi",
+      "key": 2,
+      "detail": "The chat stays on Claude Code; pi does this one task and reports back here."
+     },
+     {
+      "id": "stay",
+      "label": "Stay on Claude Code",
+      "key": 3,
+      "detail": "Nothing changes."
+     }
+    ]
+   },
+   {
+    "ask": "q2",
+    "letter": "B",
+    "kind": "question",
+    "verb": "Which chat takes this line?",
+    "target": "",
+    "asked_ms": 30000,
+    "chat": "rate-limit",
+    "place": {
+     "kind": "folder",
+     "label": "~/code/shop"
+    },
+    "why": "",
+    "choices": [
+     {
+      "id": "c2",
+      "label": "rate-limit",
+      "key": 1,
+      "primary": true
+     },
+     {
+      "id": "c4",
+      "label": "notes",
+      "key": 2
+     },
+     {
+      "id": "new",
+      "label": "New chat",
+      "key": 3
+     }
+    ]
+   }
+  ]
+ },
+ "ui": {
+  "surface": "chat",
+  "tab": 1,
+  "split": false
+ }
+}

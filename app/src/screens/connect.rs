@@ -14,9 +14,8 @@ mod packs;
 
 use super::{Registry, Slot};
 use crate::model::{Note, Store};
-use crate::source::{Outbox, next_id};
+use crate::source::Outbox;
 use gpui::{App, AppContext, Entity, Window};
-use j4n_wire::Client;
 
 /// Connect's and Packs' one column (as Settings').
 const PAGE_W: f32 = 760.0;
@@ -38,14 +37,7 @@ pub fn register(reg: &mut Registry, store: &Entity<Store>, _window: &mut Window,
 
 /// One of J4n's commands (`:account signin claude-2`), sent as `run`; in a fixture `local` plays its effect on the store.
 fn run(store: &Entity<Store>, command: &str, args: Vec<String>, cx: &mut App, local: impl FnOnce(&mut Store)) {
-    if cx.global::<Outbox>().is_live() {
-        cx.global::<Outbox>().send(Client::Run { id: next_id(), command: command.to_string(), args });
-        return;
-    }
-    store.update(cx, |s, cx| {
-        local(s);
-        cx.notify();
-    });
+    crate::source::run(store, command, args, cx, local);
 }
 
 /// A word in the status line, as the shell shows J4n's notes.

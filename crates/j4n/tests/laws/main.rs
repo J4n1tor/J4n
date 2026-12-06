@@ -10,6 +10,7 @@ mod reference_docs;
 mod settings_api_cases;
 mod gate_distrust_cases;
 mod accounts_flow;
+mod logins_flow;
 mod catalogue;
 mod limits_headless;
 mod orchestrate_run;

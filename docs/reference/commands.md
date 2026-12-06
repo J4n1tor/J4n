@@ -59,6 +59,7 @@ What a line can start with, per pack. A command of a pack that is off leads to t
 | `:chats` | List the chats, the ones that wait for you first (chats.on): `⏎` goes into one, `esc` closes the list. |
 | `:top` | Go to the orchestrator, the top of the chats (chats.on). |
 | `:shell` | Open a terminal of your own in the app's Terminal panel: your login shell in the project's folder, or `:shell htop` for a program. It runs as you, in your environment, with no walls (you type there); no task reaches it. At most six are open at once. |
+| `:login` | The logins J4n runs as (Agents › Logins): `:login use claude` runs this project on your own login of a program, `:login use claude/work` on an account of it, `:login unpin` lets go of the pin, `:login name claude/work <label>` names one, `:login check` asks each program again who it is signed in as. |
 | `:remember` | Keep a note in the memory: `:remember the build needs --release`. |
 | `:recall` | Find what was noted, said or reported by its words: `:recall release build`. |
 

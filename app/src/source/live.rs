@@ -165,6 +165,15 @@ fn watch(topic: Topic, thread: &str, from: Option<u64>) -> Client {
     }
 }
 
+/// The watch of `chat:here`, a `bind`.
+fn here_watch() -> Client {
+    let mut w = watch(Topic::Bind, "", None);
+    if let Client::Watch { bind, .. } = &mut w {
+        j4n_proto::CHAT_HERE.clone_into(bind);
+    }
+    w
+}
+
 /// The reader: connect, watch every topic the app shows but the chats' own, pass each message on; on an end or an error, say
 /// so and connect again. The Log is asked from the last event held (a reconnect gets only what it missed, STAGE4B §2.5), the
 /// first time from 500 back.
@@ -431,8 +440,12 @@ fn chat_feed(thread: &str, ended: &AtomicBool, stop: &Mutex<Option<Stop>>, tx: &
                 if let (Ok(writer), Ok(mut all)) = (conn.writer(), writers.lock()) {
                     all.insert(thread.to_string(), writer);
                 }
+                // `chat:here` is where this connection is, the feed's chat: what runs it, in four parts, for the chat header. A J4n
+                // with the chats off sends null, and one that binds no `chat:here` an error this feed leaves unread.
+                let _ = conn.send(&here_watch());
                 while let Ok(Some(msg)) = conn.take() {
-                    if matches!(msg, Server::Rows { topic: Topic::Chat, .. }) && tx.unbounded_send(Incoming::Chat(thread.to_string(), msg)).is_err() {
+                    let ours = matches!(msg, Server::Rows { topic: Topic::Chat, .. } | Server::Value { topic: Topic::Bind, .. });
+                    if ours && tx.unbounded_send(Incoming::Chat(thread.to_string(), msg)).is_err() {
                         return;
                     }
                 }

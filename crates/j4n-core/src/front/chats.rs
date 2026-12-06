@@ -724,7 +724,12 @@ impl Front {
             Cell::new(right, if word == "waits" { Tone::Warn } else { Tone::Dim }),
         ];
         let ended = rows.iter().filter_map(|r| r.ended_ms).max();
-        let data = json!({ "chat": c.id, "state": word, "branch": c.task.is_some(), "doer": who, "seat": seat, "window": window, "micros": micros, "ended_ms": ended, "at_ms": at_ms });
+        // what runs the chat, in four parts: its newest task, else its binding
+        let runs = match rows.last() {
+            Some(r) => self.runs_of(&r.spec.doer, if r.model.is_empty() { r.spec.tune.model.as_deref().unwrap_or_default() } else { &r.model }, r.spec.account.as_deref()),
+            None => self.binding(&thread).map_or(Json::Null, |b| self.runs_of(&b.doer, b.model.as_deref().unwrap_or_default(), b.account.as_deref())),
+        };
+        let data = json!({ "chat": c.id, "state": word, "branch": c.task.is_some(), "doer": who, "seat": seat, "window": window, "micros": micros, "ended_ms": ended, "at_ms": at_ms, "runs": runs });
         PRow { key: c.id.clone(), cells, tone, parent: c.parent.clone(), data: Some(data), ..PRow::default() }
     }
 
@@ -741,6 +746,12 @@ impl Front {
         }
         crumb.reverse();
         let state = rows.iter().find(|r| r.key == here).and_then(|r| r.data.as_ref().map(|d| (d["state"].clone(), r.cells[0].icon.clone())));
+        // what runs the chat here, in four parts: its row's, else its last turn's, else what its thread is bound to
+        let thread = if here.is_empty() { self.0.cfg().thread.clone() } else { here.to_string() };
+        let runs = rows.iter().find(|r| r.key == here).and_then(|r| r.data.as_ref()).map(|d| d["runs"].clone()).filter(|r| !r.is_null()).unwrap_or_else(|| match self.last_task(&thread) {
+            Some(r) => self.runs_of(&r.spec.doer, if r.model.is_empty() { r.spec.tune.model.as_deref().unwrap_or_default() } else { &r.model }, r.spec.account.as_deref()),
+            None => self.binding(&thread).map_or(Json::Null, |b| self.runs_of(&b.doer, b.model.as_deref().unwrap_or_default(), b.account.as_deref())),
+        });
         json!({
             "top": here.is_empty() || here == self.0.cfg().thread,
             "id": here,
@@ -754,6 +765,7 @@ impl Front {
             "windows": self.windows_row(),
             "today": self.today_words(),
             "form": self.gauge_form(),
+            "runs": runs,
         })
     }
 
@@ -853,10 +865,14 @@ impl Front {
                 .iter()
                 .map(|i| {
                     let label = chats.iter().find(|c| c.parent.as_deref() == Some(thread) && c.item == i.id).map_or_else(|| i.id.clone(), |c| c.id.clone());
-                    json!({ "label": label, "doer": book.get(&i.task).map(|r| r.spec.doer).unwrap_or_default() })
+                    let runs = book.get(&i.task).map_or(Json::Null, |r| self.runs_of(&r.spec.doer, if r.model.is_empty() { r.spec.tune.model.as_deref().unwrap_or_default() } else { &r.model }, r.spec.account.as_deref()));
+                    json!({ "label": label, "doer": book.get(&i.task).map(|r| r.spec.doer).unwrap_or_default(), "runs": runs })
                 })
                 .collect();
-            self.write(&top, "chat.plan", Actor::Core, json!({ "chat": thread, "done": done, "total": total, "lanes": lanes, "key": key }));
+            // a lane's login is shown by its e-mail when nobody named it: then the event is private, as every e-mail is
+            let named = lanes.iter().any(|l| l["runs"]["login"].as_str().is_some_and(|w| w.contains('@')));
+            let n = crate::log::New::of("chat.plan", Actor::Core, json!({ "chat": thread, "done": done, "total": total, "lanes": lanes, "key": key })).thread(&top);
+            let _ = self.log().append(if named { n.class(crate::schema::DataClass::Private) } else { n });
         }
     }
 

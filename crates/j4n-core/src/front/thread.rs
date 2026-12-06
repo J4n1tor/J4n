@@ -187,6 +187,11 @@ impl Binds {
         self.lock().binds.get(thread).cloned()
     }
 
+    /// Every thread's binding.
+    pub fn all(&self) -> Vec<(String, Binding)> {
+        self.lock().binds.iter().map(|(t, b)| (t.clone(), b.clone())).collect()
+    }
+
     /// The newest task of `thread` that `:fresh` ended the session of: a task up to it, in the order they were queued, is not one a line goes on from.
     pub fn cut(&self, thread: &str) -> Option<String> {
         self.lock().cut.get(thread).cloned()

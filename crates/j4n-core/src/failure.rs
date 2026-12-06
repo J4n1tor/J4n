@@ -9,6 +9,9 @@
 //!   provider's or the network's: nothing keys on `transient` for them (`retry.auto`, the host's error count), so they are not tried again by themselves.
 //!
 //! The first row by `order` whose words occur wins; an entry of digits only is a status code and must stand alone.
+//!
+//! A row may be of one connector (`connector`): it is read only for a run of that program, so a harness's own words for a login that
+//! cannot work (no subscription, a token that expired, signed out) are its row's, and its `login` word is where that login stands now.
 
 use crate::table::{Kind, Problem, Tables};
 use serde::Deserialize;
@@ -55,6 +58,12 @@ pub struct FailureRow {
     #[serde(default = "hundred")]
     pub order: i64,
     pub wait: Option<String>,
+    /// Read only for a run of this connector.
+    #[serde(default)]
+    pub connector: Option<String>,
+    /// The words say the login the run went out on cannot work, and how it stands (`no subscription`, `token expired`, `signed out`).
+    #[serde(default)]
+    pub login: Option<String>,
 }
 
 fn hundred() -> i64 {
@@ -70,6 +79,8 @@ struct Row {
     class: Class,
     any: Vec<String>,
     wait_ms: Option<u64>,
+    connector: Option<String>,
+    login: Option<String>,
 }
 
 /// What the words of a failure said.
@@ -80,6 +91,8 @@ pub struct Seen {
     pub class: Class,
     /// For a rate limit: how long until it ends.
     pub wait_ms: Option<u64>,
+    /// The words say the run's login cannot work, and how it stands.
+    pub login: Option<String>,
 }
 
 #[derive(Default)]
@@ -131,22 +144,29 @@ impl Failures {
                     continue;
                 }
             };
-            rows.push((r.order, Row { id: r.id, class: r.class, any, wait_ms }));
+            let login = r.login.map(|w| w.trim().to_string()).filter(|w| !w.is_empty());
+            let connector = r.connector.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+            rows.push((r.order, Row { id: r.id, class: r.class, any, wait_ms, connector, login }));
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
         (Failures(rows.into_iter().map(|(_, r)| r).collect()), problems)
     }
 
-    /// What `message` says, as of `now_ms`.
+    /// What `message` says, as of `now_ms`, for a run of no program in particular: the rows of one connector are not read.
     pub fn classify(&self, message: &str, now_ms: u64) -> Seen {
+        self.classify_for(message, now_ms, "")
+    }
+
+    /// What `message` says of a run of the program `doer`, as of `now_ms`: its own rows and the rows of every program.
+    pub fn classify_for(&self, message: &str, now_ms: u64, doer: &str) -> Seen {
         let m = message.to_lowercase();
-        let Some(row) = self.0.iter().find(|r| r.any.iter().any(|w| has(&m, w))) else {
-            return Seen { row: None, class: Class::Transient, wait_ms: None };
+        let Some(row) = self.0.iter().filter(|r| r.connector.as_deref().is_none_or(|c| c == doer)).find(|r| r.any.iter().any(|w| has(&m, w))) else {
+            return Seen { row: None, class: Class::Transient, wait_ms: None, login: None };
         };
         let wait_ms = (row.class == Class::RateLimit)
             .then(|| resets_at(message).map(|at| at.saturating_sub(now_ms).saturating_add(MARGIN_MS)).or(row.wait_ms))
             .flatten();
-        Seen { row: Some(row.id.clone()), class: row.class, wait_ms }
+        Seen { row: Some(row.id.clone()), class: row.class, wait_ms, login: row.login.clone() }
     }
 
     pub fn is_empty(&self) -> bool {

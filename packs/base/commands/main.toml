@@ -217,3 +217,13 @@ doc = "Open a terminal of your own in the app's Terminal panel: your login shell
 words = [":shell"]
 args = ["program"]
 core = "shell"
+
+[[command]]
+id = "login"
+doc = "The logins J4n runs as (Agents › Logins): `:login use claude` runs this project on your own login of a program, `:login use claude/work` on an account of it, `:login unpin` lets go of the pin, `:login name claude/work <label>` names one, `:login check` asks each program again who it is signed in as."
+words = [":login"]
+core = "login"
+# the app's Agents › Logins does it, and a doer has no cause to name it
+card = false
+args = ["use | unpin | name | check", "the login"]
+takes = ["use <login>", "unpin", "name <login> <label>", "check"]

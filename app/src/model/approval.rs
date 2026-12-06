@@ -163,6 +163,8 @@ pub struct Choice {
     pub widens: bool,
     pub primary: bool,
     pub no: bool,
+    /// A line under the label when the choices are stacked: what picking it does. The wire's `note` on a choice.
+    pub detail: String,
 }
 
 /// What a wider grant lets through (the same shape, under the ceiling, the pinned files unchanged).
@@ -304,6 +306,7 @@ fn card_of(n: usize, asked: &Asked) -> Card {
                     key: 1 + i as u8,
                     widens: o.widens,
                     primary: o.recommended,
+                    detail: o.note.clone(),
                     ..Choice::default()
                 })
                 .collect();
