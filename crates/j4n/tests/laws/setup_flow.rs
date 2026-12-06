@@ -261,7 +261,7 @@ fn the_other_keys_of_the_page_do_what_their_rows_say() {
     to_row(&mut op, "give it the key");
     op.press(vec![press(KeyCode::Enter)]);
     wait("doer.keys names claude", &mut op, || setting(&w, "doer.keys") == "claude");
-    op.until("the row says it waits", |s| s.lines().any(|l| l.contains("it is given the API key · ⟳ next start")));
+    op.until("the row says it waits", |s| s.lines().any(|l| l.contains("it is given the API key · ↻ next start")));
     to_row(&mut op, "give it the key");
     op.press(vec![press(KeyCode::Char('u'))]);
     wait("doer.keys taken back", &mut op, || setting(&w, "doer.keys").is_empty());
@@ -272,9 +272,9 @@ fn the_other_keys_of_the_page_do_what_their_rows_say() {
     op.until("the card", |s| s.contains("widens what J4n may do") && s.contains("y yes"));
     op.press(vec![press(KeyCode::Char('y'))]);
     wait("its pack on for every project", &mut op, || pack_on(&d.j4n_home(), "agent") == Some(true));
-    op.until("the row waits", |s| s.contains("its pack is on from the next start · ⟳"));
+    op.until("the row waits", |s| s.contains("its pack is on from the next start · ↻"));
     let row = steps(&w).into_iter().find(|r| r.key == pack).unwrap();
-    assert!(says(&row).contains("⟳") && !says(&row).contains("turns it on"), "{}", says(&row));
+    assert!(says(&row).contains("↻") && !says(&row).contains("turns it on"), "{}", says(&row));
     assert!(!row.actions.iter().any(|a| a.label.contains("turn on")), "no key turns it on again: {:?}", row.actions);
     // the Decider on, then `none` turns it off for every project
     to_row(&mut op, "Span through");
@@ -316,7 +316,7 @@ fn the_decider_turned_on_from_its_row_is_on_for_every_project_and_this_project_o
     op.press(vec![press(KeyCode::Char('y'))]);
     wait("the pack on for every project", &mut op, || decider_on(&d.j4n_home()) == Some(true));
     assert_eq!(decider_on(&here), None, "this project's folder says nothing of it");
-    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ⟳"));
+    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ↻"));
     // the row the others leave: `:undo` takes it back, and `this project only` writes this project's folder alone
     assert_eq!(w.front.say("main", ":undo"), j4n_core::front::Said::Command("undo".into()));
     wait("the pack off again", &mut op, || decider_on(&d.j4n_home()).is_none_or(|on| !on));
@@ -365,9 +365,9 @@ fn the_decider_step_and_the_status_bar_say_the_same_thing() {
     op.until("the card", |s| s.contains("widens what J4n may do") && s.contains("y yes"));
     op.press(vec![press(KeyCode::Char('y'))]);
     wait("the pack on", &mut op, || decider_on(&d.j4n_home()) == Some(true));
-    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ⟳"));
-    assert!(step(&w, "Decider").contains("on from the next start · ⟳"), "{}", step(&w, "Decider"));
-    assert!(status(&w).contains("Decider on from the next start ⟳"), "the bar says what the step says: {}", status(&w));
+    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ↻"));
+    assert!(step(&w, "Decider").contains("on from the next start · ↻"), "{}", step(&w, "Decider"));
+    assert!(status(&w).contains("Decider on from the next start ↻"), "the bar says what the step says: {}", status(&w));
     drop(op);
     w.close();
 }

@@ -132,6 +132,49 @@ fn an_approval_the_gate_or_you_answered_is_one_mark_at_the_right_of_its_step_in_
     assert!(!plain.contains("allow Bash: git status --short?") && !plain.contains("allow shell git status --short"), "{plain}");
 }
 
+/// An approval asked in the chat: its step says ⏸ until the operator's words answer it, then their yes or no, and the command is said once.
+#[test]
+fn an_approval_asked_in_the_chat_waits_on_its_step_until_your_words_answer_it() {
+    let asked = |answer: Option<&str>| asked_in_chat(answer, r#"{"command":"git push origin main"}"#);
+    for (answer, mark) in [(None, "⏸ needs your ok"), (Some("yes"), "✓ you"), (Some("no"), "✗ you")] {
+        for s in <[String; 2]>::from(asked(answer)) {
+            assert!(line(&s, "git push origin main").contains(mark), "{answer:?}: {s}");
+            assert_eq!(s.matches("git push origin main").count(), 1, "{answer:?}: the command once:\n{s}\n---");
+        }
+    }
+}
+
+/// A call the doer names in its own words (Claude Code's `description`) still carries the ⏸ of the line it asked about: a line refused in
+/// the chat makes no shell line that could carry a held mark.
+#[test]
+fn a_call_named_in_its_own_words_still_waits_on_its_step() {
+    for s in <[String; 2]>::from(asked_in_chat(None, "Push main to origin")) {
+        assert!(line(&s, "Push main to origin").contains("⏸ needs your ok"), "{s}");
+    }
+}
+
+/// The group view and the plain view of one chat whose doer was refused `git push origin main` in the chat, then answered by `answer`.
+fn asked_in_chat(answer: Option<&str>, input: &str) -> (String, String) {
+    {
+        let mut f = Feed::new();
+        ship(&mut f);
+        f.call("t1", "Bash", input);
+        let ask = json!({ "local": "q9", "question": "allow Bash: git push origin main?", "shape": "approval", "action": "shell: git push origin main", "risk": 60, "inband": true, "act": { "verb": "shell", "actor": "core", "target": "git push origin main" } });
+        f.ev("task.queued", Some("q9"), json!({ "spec": { "goal": "allow", "doer": "human", "parent": "t1", "place": "here", "input": { "ask": ask } } }));
+        f.by("task.settled", Some("q9"), Actor::Core, json!({ "ok": true, "answer": "no", "via": "chat" }));
+        f.by("ask.answered", Some("t1"), Actor::Core, json!({ "ask": "q9", "answer": "no", "via": "chat", "pending": true }));
+        f.ev("ask.pending", Some("t1"), json!({ "ask": "q9", "verb": "shell", "target": "git push origin main" }));
+        f.ev("run.tool_result", Some("t1"), json!({ "name": "Bash", "detail": "Needs the operator's OK: `git push origin main`", "error": true }));
+        // the doer says what it needs and ends its turn
+        f.ev("task.settled", Some("t1"), json!({ "ok": true }));
+        if let Some(a) = answer {
+            f.by("ask.said", Some("t1"), Actor::Operator, json!({ "ask": "q9", "answer": a, "verb": "shell", "target": "git push origin main" }));
+        }
+        let plain = screen(rows::fold(f.all.iter()).rows(), 120, 30);
+        (screen(group(&f), 120, 30), plain)
+    }
+}
+
 /// The board's moment: Main ended its work for the first line and the review of it on another doer still works when `ship it` is typed.
 fn moment() -> Feed {
     let mut f = Feed::new();

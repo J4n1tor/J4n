@@ -16,6 +16,9 @@
 //!   file inside the project allows the writes below its folder) and `Program` (a shell line of a program that was allowed in this
 //!   session, in this folder, allows the lines of that program here: [`program_of`] says which lines). Neither is ever read by
 //!   [`Covers`], so a rule that asks or blocks is not overridden; [`Grants::reaches`] answers only where no rule had a say.
+//! - `Said` is the operator's yes in words, typed in the chat after the doer was told it needs one: for exactly the action the Gate recorded
+//!   (same verb, same target) and for the one task that line starts. It answers what a rule asks, for any line a rule does not block,
+//!   because it is that line and no other; it is never offered on a card, and it ends with its task.
 //! - One grant widens a yes by *which lines* and answers what a rule asks: `Allow`, for this task only, offered on the approval of a shell line
 //!   that reaches another machine (`ssh`) or sets its variables from one command first (`eval "$(CMD)" && …`). It names that head, the hosts and
 //!   the programs of the line, and covers a later line of the task only when code reads it as the same kind of line ([`Allow::covers`]): never
@@ -54,6 +57,8 @@ pub enum Scope {
     Program,
     /// The lines of this task that are read as the one approved: its head, its hosts, its programs ([`Allow`]).
     Allow,
+    /// The operator's yes in the chat's words, for exactly this action in the task their line started.
+    Said,
 }
 
 impl Scope {
@@ -66,6 +71,7 @@ impl Scope {
             Scope::Folder => "folder",
             Scope::Program => "program",
             Scope::Allow => "allow",
+            Scope::Said => "said",
         }
     }
 }
@@ -97,7 +103,7 @@ pub struct Allow {
 }
 
 /// What a remote script must never do under an `Allow` grant, at either level: these are asked about every time.
-const FLOOR: [&str; 13] = ["delete", "wipe", "secret", "handed", "elevate", "discard", "push", "kill", "power", "disk", "prune", "install", "uninstall"];
+const FLOOR: [&str; 14] = ["delete", "wipe", "secret", "handed", "elevate", "discard", "force-push", "push", "kill", "power", "disk", "prune", "install", "uninstall"];
 
 impl Allow {
     /// The grant for `action` (as the Gate tells it): a shell line of a task, whose head (if any) [`eval_head`] reads, that reaches another machine
@@ -233,6 +239,9 @@ pub struct Grant {
     /// For an `Allow` grant: what it covers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow: Option<Allow>,
+    /// For a `Said` grant: the chat the operator said it in. With no `task` yet, the next task that chat starts takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 fn plain(t: &str) -> Result<(), String> {
@@ -363,6 +372,9 @@ impl Grants {
         if *by != Actor::Operator {
             return Err("only the operator gives a grant".into());
         }
+        if scope == Scope::Said {
+            return Err("a yes in words is made by `said`, for the task the line starts".into());
+        }
         // a program is judged by [`program_of`], which lets an interpreter through that [`grantable`] refuses; a task's lines by [`Allow::draft`]
         if !matches!(scope, Scope::Once | Scope::Program | Scope::Allow) {
             grantable(action)?;
@@ -393,6 +405,15 @@ impl Grants {
         Ok(n)
     }
 
+    /// The `grant` event for the operator's yes in words to `verb` on `target`, an effect the Gate recorded as waiting in `thread`: for `task`, the
+    /// chat's task that still works, or else the next one the chat starts (the operator's line starts it right after). Code made it from what the
+    /// Gate recorded; the reading of the line only said which recorded effect it was about. `n`: the operator's line it came from, for its id.
+    pub fn said(&self, (verb, target): (Verb, &str), thread: &str, task: Option<&str>, n: u64) -> New {
+        let id = format!("g{}", &digest(&format!("said|{}|{target}|{thread}|{n}|{}", verb.word(), self.session))[..10]);
+        let data = json!({ "id": id, "scope": Scope::Said, "verb": verb, "target": target, "task": task, "thread": thread, "session": self.session, "via": "words" });
+        New::of("grant", Actor::Operator, data).thread(thread)
+    }
+
     /// The event that says `id` was used (a `Once` grant is then spent).
     pub fn used(id: &str) -> New {
         New::of("grant.used", Actor::Core, json!({ "id": id }))
@@ -420,7 +441,7 @@ impl Grants {
                 Scope::Session => g.session == self.session,
                 Scope::Here => true,
                 // inside the project already: no more reach than the project has; a task's lines reach no folder
-                Scope::Folder | Scope::Program | Scope::Allow => false,
+                Scope::Folder | Scope::Program | Scope::Allow | Scope::Said => false,
             })
             .map(|g| g.target.clone())
             .collect()
@@ -432,6 +453,12 @@ impl Covers for Grants {
         // a task's lines: read by code, never by being the same text, so before the test of a plain line
         if let Some(id) = self.allowed(action) {
             return Some(id);
+        }
+        // the yes in words: exactly this line, in the task it was said for, whatever the line is (a rule that blocks is read before any grant)
+        if let Some(task) = action.task.as_ref()
+            && let Some(g) = self.lock().grants.values().find(|g| g.scope == Scope::Said && g.task.as_ref() == Some(task) && g.verb == action.verb && g.target == action.target)
+        {
+            return Some(g.id.clone());
         }
         if !matches!(action.verb, Verb::Shell | Verb::Net | Verb::Read | Verb::Spawn | Verb::Connect) || grantable(action).is_err() {
             return None;
@@ -447,7 +474,7 @@ impl Covers for Grants {
                         Scope::Once => true,
                         Scope::Task => g.task.is_some() && g.task == action.task,
                         Scope::Session => g.session == self.session,
-                        Scope::Here | Scope::Folder | Scope::Program | Scope::Allow => false,
+                        Scope::Here | Scope::Folder | Scope::Program | Scope::Allow | Scope::Said => false,
                     }
             })
             .map(|g| g.id.clone())
@@ -484,7 +511,7 @@ impl Grants {
                     Scope::Once => g.target == action.target,
                     Scope::Task => g.task.is_some() && g.task == action.task && below(&g.target, &action.target),
                     Scope::Session | Scope::Folder => g.session == self.session && below(&g.target, &action.target),
-                    Scope::Here | Scope::Program | Scope::Allow => false,
+                    Scope::Here | Scope::Program | Scope::Allow | Scope::Said => false,
                 })
                 .map(|g| g.id.clone()),
             Verb::Shell => {
@@ -510,7 +537,7 @@ impl Fold for Grants {
     }
 
     fn wants(&self, kind: &str) -> bool {
-        matches!(kind, "grant" | "grant.used" | "grant.revoked" | "task.settled" | "task.stopped")
+        matches!(kind, "grant" | "grant.used" | "grant.revoked" | "task.queued" | "task.settled" | "task.stopped")
     }
 
     fn apply(&mut self, ev: &Ev) {
@@ -525,7 +552,10 @@ impl Fold for Grants {
                 if scope == Scope::Allow && (allow.is_none() || text(ev, "task").is_none()) {
                     return;
                 }
-                let g = Grant { id: id.clone(), scope, verb, target, task: text(ev, "task"), session: text(ev, "session").unwrap_or_default(), at_ms: ev.at_ms, used: false, site: text(ev, "site"), allow };
+                if scope == Scope::Said && text(ev, "thread").is_none() {
+                    return;
+                }
+                let g = Grant { id: id.clone(), scope, verb, target, task: text(ev, "task"), session: text(ev, "session").unwrap_or_default(), at_ms: ev.at_ms, used: false, site: text(ev, "site"), allow, thread: text(ev, "thread") };
                 inner.grants.insert(id, g);
             }
             "grant.used" => {
@@ -538,9 +568,23 @@ impl Fold for Grants {
                     inner.grants.remove(&id);
                 }
             }
+            // a yes in words that waits for its chat's next task: the first top-level task the chat starts takes it
+            "task.queued" => {
+                let (Some(task), Some(thread)) = (ev.task.as_ref(), ev.thread.as_ref()) else { return };
+                let turn = ev.data.get("spec").and_then(|s| serde_json::from_value::<crate::task::TaskSpec>(s.clone()).ok()).is_some_and(|mut s| {
+                    s.thread.get_or_insert_with(|| thread.clone());
+                    s.chat_turn()
+                });
+                if !turn {
+                    return;
+                }
+                for g in inner.grants.values_mut().filter(|g| g.scope == Scope::Said && g.task.is_none() && g.thread.as_ref() == Some(thread)) {
+                    g.task = Some(task.clone());
+                }
+            }
             "task.settled" | "task.stopped" => {
                 if let Some(t) = &ev.task {
-                    inner.grants.retain(|_, g| !(matches!(g.scope, Scope::Task | Scope::Allow) && g.task.as_ref() == Some(t)));
+                    inner.grants.retain(|_, g| !(matches!(g.scope, Scope::Task | Scope::Allow | Scope::Said) && g.task.as_ref() == Some(t)));
                 }
             }
             _ => {}
@@ -609,6 +653,7 @@ pub fn says(scope: Scope) -> &'static str {
         Scope::Folder => "this folder, this session",
         Scope::Program => "this program here, this session",
         Scope::Allow => "this task",
+        Scope::Said => "said in the chat",
     }
 }
 

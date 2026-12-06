@@ -3,19 +3,19 @@
  ─────────────────────────────────────────────────────────━━━━━━━━━━━━─────────────────────────────────────────────────
  Features   Look   This Session   All   Keys   Loop   Gates   󰏖 Packs   Commands
 ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  switch             now                      by  what it does
-├   approval.inside  auto                     —
-│   The Gate says yes by itself to edits and tests that stay inside the project.
-│   default auto · the whole text: Settings › All
-├   check.mode       auto                     —   How the project is checked: auto, by deploying it, or not at all.
-├   cost.show        both                     —   The money shown for a request on a plan: its share of the plan, the l…
-├   lane.doer        —                        —   The agent a new chat starts with (empty: J4n picks one that works).
-├   lane.model       —                        —   The model of that agent (empty: the agent's own default).
-├   lanes            single                   —   How much J4n does by itself: single, auto, wide or orchestrate.
-├ 󰔡 tabs.all         on                       —   Show every tab and page, the ones that have nothing to show yet too.
-├   theme.marks      auto · icons: J4N_FONTS  —   What the marks are drawn with: icons, plain symbols, ASCII or words.
-╰   theme.palette    jjj                      —   The colours of the screen.
-
+  switch              now                      by  what it does
+├ 󰔢 approval.in_chat  off                      —
+│   Approvals are asked in the chat, and your words answer them.
+│   default on · the whole text: Settings › All
+├   approval.inside   off                      —   The Gate says yes by itself to edits and tests that stay inside the …
+├   check.mode        auto                     —   How the project is checked: auto, by deploying it, or not at all.
+├   cost.show         both                     —   The money shown for a request on a plan: its share of the plan, the …
+├   lane.doer         —                        —   The agent a new chat starts with (empty: J4n picks one that works).
+├   lane.model        —                        —   The model of that agent (empty: the agent's own default).
+├   lanes             single                   —   How much J4n does by itself: single, auto, wide or orchestrate.
+├ 󰔡 tabs.all          on                       —   Show every tab and page, the ones that have nothing to show yet too.
+├   theme.marks       auto · icons: J4N_FONTS  —   What the marks are drawn with: icons, plain symbols, ASCII or words.
+╰   theme.palette     jjj                      —   The colours of the screen.
 
 
 

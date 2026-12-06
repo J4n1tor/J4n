@@ -11,6 +11,7 @@ use j4n_core::answer::{Answerer, AskPoint, Fallback, Impact, Kind, Offer, Questi
 use j4n_core::ask::{Answer, AskSpec};
 use j4n_core::binder::{Bind, bind};
 use j4n_core::change::Actor;
+use j4n_core::task::TaskSpec;
 use j4n_core::doer::RunCtl;
 use j4n_core::fold::declared;
 use j4n_core::gate::check::Gates;
@@ -301,12 +302,12 @@ fn always_here_the_second_identical_approval_is_not_shown() {
 
 #[test]
 fn what_the_gate_blocks_is_refused_without_asking_anyone_and_cannot_be_granted() {
-    let doer = Scripted::new("script", vec![vec![Beat::Ask(act("git push origin main")), Beat::Hold, end("done")]]);
+    let doer = Scripted::new("script", vec![vec![Beat::Ask(act("git push --force origin main")), Beat::Hold, end("done")]]);
     let rig = gated(vec![doer.clone()]);
     let id = rig.spawn("push", "script");
     assert_eq!(rig.finished(&id).state, State::Done { ok: true });
     // the rule's reason goes to the doer first, so it can tell its model
-    assert_eq!(doer.ctls(), vec![RunCtl::Told { local: "q".into(), why: "pushing is yours".into() }, RunCtl::Answer { local: "q".into(), answer: Answer::No }]);
+    assert_eq!(doer.ctls(), vec![RunCtl::Told { local: "q".into(), why: "a forced or deleting push is yours to run".into() }, RunCtl::Answer { local: "q".into(), answer: Answer::No }]);
     let v = rig.of_kind("gate.verdict");
     assert_eq!((v.len(), v[0].data["verdict"].as_str()), (1, Some("block")), "{}", rig.dump());
     assert!(!here_dir(rig.home.path(), rig.project.path()).exists());
@@ -322,9 +323,9 @@ fn a_refused_line_and_the_first_red_test_are_not_failed_attempts_for_the_rule_st
     let evidence = || {
         vec![
             Beat::Session("s".into()),
-            Beat::Ask(act("git push origin main")),
+            Beat::Ask(act("git push --force origin main")),
             Beat::Hold,
-            shell("git push origin main", "this was not allowed"),
+            shell("git push --force origin main", "this was not allowed"),
             shell("python3 -I -c 'import app'", "ModuleNotFoundError: No module named 'app'"),
             shell("python3 -I -c 'import app.core'", "ModuleNotFoundError: No module named 'app'"),
             shell("cd /work && python3 -I -m pytest -q", "1 failed"),
@@ -865,4 +866,50 @@ fn copies_are_still_asked_under_an_allow_and_the_next_task_asks_again() {
     assert_eq!(operator_answers(&rig), 4, "one allow and three copies: {}", rig.dump());
     assert_eq!(by_gate(&rig), 2, "{}", rig.dump());
     assert!(rig.of_kind("ask.answered").iter().filter(|e| e.data["by"] == "rule:gate").all(|e| e.data["why"].as_str().is_some_and(|w| w.starts_with("allowed by grant:g"))), "{}", rig.dump());
+}
+
+/// A scripted task that asks for `line`, in the chat `thread`, under `approval.in_chat`.
+fn run_in(line: &str, thread: Option<&str>) -> (Rig, Arc<Scripted>) {
+    let doer = Scripted::new("script", vec![vec![Beat::Ask(act(line)), Beat::Hold, end("done")]]);
+    let (project, home) = (Scratch::new("proj"), Scratch::new("home"));
+    let (gate, pts) = gate_for(&project, &home, "s1");
+    let (log, clock) = crate::world::open_log(&project);
+    let rig = Rig::over(project, home, log, clock, vec![doer.clone()], move |c| {
+        c.asks = Some(Arc::new(Asks::new(pts, Registry::new(), Answerers::new()).with_gate(gate).with_in_chat(true)))
+    });
+    let mut spec = TaskSpec::new("push it", "script");
+    spec.thread = thread.map(String::from);
+    spec.role = Some("work".into());
+    let id = rig.tasks.spawn(spec, Actor::Operator).expect("spawns");
+    if thread.is_some() {
+        assert_eq!(rig.finished(&id).state, State::Done { ok: true }, "{}", rig.dump());
+    }
+    (rig, doer)
+}
+
+/// Under `approval.in_chat`, what the Gate would ask the operator about is no card: the doer is told no and what it needs (the exact line), the
+/// approval is answered `no` by way of the chat, and the effect is written as waiting for the operator's words. What a rule blocks is still the
+/// rule's no, with the rule's reason.
+#[test]
+fn asked_in_the_chat_the_doer_is_told_what_it_needs_and_the_effect_waits_for_the_operators_words() {
+    let run = |line: &str| run_in(line, Some("c1"));
+    let (rig, doer) = run("git push origin main");
+    let ctls = doer.ctls();
+    assert!(
+        matches!(&ctls[..], [RunCtl::Told { why, .. }, RunCtl::Answer { answer: Answer::No, .. }] if why.starts_with("Needs the operator's OK: `git push origin main`")),
+        "{ctls:?}"
+    );
+    let said = rig.of_kind("ask.answered");
+    assert_eq!((said[0].data["answer"].as_str(), said[0].data["via"].as_str(), said[0].data["pending"].as_bool()), (Some("no"), Some("chat"), Some(true)), "{}", rig.dump());
+    let pending = rig.of_kind("ask.pending");
+    assert_eq!((pending.len(), pending[0].data["target"].as_str(), pending[0].data["verb"].as_str()), (1, Some("git push origin main"), Some("shell")), "{}", rig.dump());
+    // a block is the rule's no, never a question in the chat
+    let (rig, doer) = run("git push --force origin main");
+    assert!(matches!(&doer.ctls()[..], [RunCtl::Told { why, .. }, _] if why == "a forced or deleting push is yours to run"), "{:?}", doer.ctls());
+    assert!(rig.of_kind("ask.pending").is_empty(), "{}", rig.dump());
+    // a task of no chat has nobody whose next line answers: it keeps the card, and waits on it
+    let (rig, _) = run_in("git push origin main", None);
+    let id = rig.of_kind("task.queued")[0].task.clone().unwrap();
+    rig.until(&id, "waiting on the card", |r| matches!(r.state, State::Waiting { .. }));
+    assert!(rig.of_kind("ask.pending").is_empty(), "{}", rig.dump());
 }

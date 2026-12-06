@@ -11,16 +11,16 @@
  [0;2m󰜘        commit       󰍁        read-only    [0m󰚥        [0;2mconnector    [0m
  󰇮        [0;2mmessage      [0;1m󰗑        [0;2mdecide       󰗑        decide-off   [0m
  󰑖        [0;2mround        [0m󰄬        [0;2myes          [0;1;4m󰅖        [0;2mno           [0m
- [0;2m▸        fold-closed  ▾        fold-open    [0;1m⇥        [0;2mhint         [0m
- [0;2m~        made         [0;1m󰯌        [0;2mpane         │        pipe-bar     [0m
- [0;2m├─       pipe-tee     ╰─       pipe-elbow   ╭─       pipe-top     [0m
- [0;2m└─       pipe-square  ·        airy-top     ›        airy-child   [0m
- [0;1m▌        [0;2myou-cap-l    [0;1m▐        [0;2myou-cap-r    ├        branch-tee   [0m
- [0;2m╰        branch-elbow └        branch-square┆        hang-bar     [0m
- [0;1m┃        [0;2mfocus        ╭        box-tl       ╮        box-tr       [0m
- [0;2m╰        box-bl       ╯        box-br       ┌        pop-tl       [0m
- [0;2m┐        pop-tr       └        pop-bl       ┘        pop-br       [0m
- [0;2m─        box-h        │        box-v        ╌        rule-dashed  [0m
- [0;1m▔        [0;2mrule-top     [0;1m━        [0;2mrule-heavy   ▕        fill-left    [0m
- [0;2m▏        fill-right   [0;1m█        [0;2mfill-full    [0;1m▌        [0;2mfill-half    [0m
- [0;2m░        fill-empty   [0;1m▁▃▅█     [0;2mspark        ⏎        key-enter    [0m
+ [0;4m⏸        [0;2mwait         ▸        fold-closed  ▾        fold-open    [0m
+ [0;1m⇥        [0;2mhint         ~        made         [0;1m󰯌        [0;2mpane         [0m
+ [0;2m│        pipe-bar     ├─       pipe-tee     ╰─       pipe-elbow   [0m
+ [0;2m╭─       pipe-top     └─       pipe-square  ·        airy-top     [0m
+ [0;2m›        airy-child   [0;1m▌        [0;2myou-cap-l    [0;1m▐        [0;2myou-cap-r    [0m
+ [0;2m├        branch-tee   ╰        branch-elbow └        branch-square[0m
+ [0;2m┆        hang-bar     [0;1m┃        [0;2mfocus        ╭        box-tl       [0m
+ [0;2m╮        box-tr       ╰        box-bl       ╯        box-br       [0m
+ [0;2m┌        pop-tl       ┐        pop-tr       └        pop-bl       [0m
+ [0;2m┘        pop-br       ─        box-h        │        box-v        [0m
+ [0;2m╌        rule-dashed  [0;1m▔        [0;2mrule-top     [0;1m━        [0;2mrule-heavy   [0m
+ [0;2m▕        fill-left    ▏        fill-right   [0;1m█        [0;2mfill-full    [0m
+ [0;1m▌        [0;2mfill-half    ░        fill-empty   [0;1m▁▃▅█     [0;2mspark        [0m

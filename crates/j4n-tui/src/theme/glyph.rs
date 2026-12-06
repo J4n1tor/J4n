@@ -24,11 +24,11 @@ impl Tier {
     }
 }
 
-/// The mark of a setting changed since the start that acts from the next one: `⟳`, or `~` and words where the tier has no such
+/// The mark of a setting changed since the start that acts from the next one: `↻`, or `~` and words where the tier has no such
 /// glyph. Not a slot, so the board of the slots (`sheet::glyphs`) does not list it.
 pub fn waits(tier: Tier) -> &'static str {
     match tier {
-        Tier::Icons | Tier::Unicode => "⟳ next start",
+        Tier::Icons | Tier::Unicode => "↻ next start",
         Tier::Ascii => "~ next start",
         Tier::Words => "next start",
     }
@@ -103,6 +103,7 @@ slots! {
     Round "round" => ("\u{F0456}", "↩", "'", "round", Route),
     Yes "yes" => ("\u{F012C}", "✓", "y", "yes", Ok),
     No "no" => ("\u{F0156}", "✗", "n", "no", Error),
+    Wait "wait" => ("⏸", "⏸", "=", "wait", Warn),
     FoldClosed "fold-closed" => ("▸", "▸", ">", "▸", Faint),
     FoldOpen "fold-open" => ("▾", "▾", "v", "▾", Faint),
     Hint "hint" => ("⇥", "⇥", "tab", "⇥", Accent),

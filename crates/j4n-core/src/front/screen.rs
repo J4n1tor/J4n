@@ -305,10 +305,10 @@ impl Screen {
         self.packs
             .iter()
             .map(|p| {
-                // what the files say now: a switch said while J4n runs acts from the next start, and the row says so (⟳)
+                // what the files say now: a switch said while J4n runs acts from the next start, and the row says so (↻)
                 let said = self.tables.raw("enable", &p.id).and_then(|m| m.fields.get("on")).and_then(toml::Value::as_bool).filter(|_| p.note.is_empty()).unwrap_or(p.on);
                 let (state, tone) = match (p.on, p.note.is_empty()) {
-                    _ if said != p.on => (if said { "on ⟳" } else { "off ⟳" }, Tone::Warn),
+                    _ if said != p.on => (if said { "on ↻" } else { "off ↻" }, Tone::Warn),
                     (true, _) => ("on", Tone::Good),
                     (false, true) => ("off", Tone::Dim),
                     (false, false) => ("left out", Tone::Bad),

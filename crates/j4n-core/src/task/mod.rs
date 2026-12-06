@@ -247,6 +247,12 @@ impl TaskSpec {
         }
     }
 
+    /// A turn of a chat: the task that the operator's next line in its chat follows (a line's own work, a sub chat's, a retry's), not a
+    /// part, a helper or a step of a plan. An approval of such a task may be asked in the chat (`approval.in_chat`).
+    pub fn chat_turn(&self) -> bool {
+        self.thread.is_some() && self.parent.is_none() && self.helper().is_none() && matches!(self.role.as_deref(), None | Some("work"))
+    }
+
     /// The question of an Ask task.
     pub fn ask(&self) -> Option<AskSpec> {
         serde_json::from_value(self.input.get("ask")?.clone()).ok()

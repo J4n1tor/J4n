@@ -266,11 +266,11 @@ pub fn packs_from_rows(rows: &[Row], old: &[Pack]) -> Vec<Pack> {
                 Intent::Run { command, args } => Some((command.clone(), args.clone())),
                 _ => None,
             });
-            // `on · 2 unmet`; `left out`, its reason last in the detail. `on ⟳` (acting once J4n starts again) says nothing: the
+            // `on · 2 unmet`; `left out`, its reason last in the detail. `on ↻` (acting once J4n starts again) says nothing: the
             // served J4n starts again by itself once no task works, so there is nothing for the operator to do or wait for.
             let note = if state.starts_with("left out") {
                 row.detail.get(1..).and_then(<[_]>::last).map(|c| c.text.clone()).unwrap_or_else(|| "left out".into())
-            } else if state.contains('⟳') {
+            } else if state.contains('↻') {
                 String::new()
             } else {
                 state.split_once(" · ").map(|(_, rest)| rest.to_string()).unwrap_or_default()
@@ -386,7 +386,7 @@ mod tests {
                 &["Several logins.", "experimental"],
                 vec![flip(&["on", "accounts", "yes"])],
             ),
-            row("code", &["code", "on ⟳", "0.1.0", "", "test after edits"], &["Flows for coding."], vec![flip(&["off", "code"])]),
+            row("code", &["code", "on ↻", "0.1.0", "", "test after edits"], &["Flows for coding."], vec![flip(&["off", "code"])]),
         ];
         let old = [Pack { name: "base".into(), parts: vec![PartRef { name: "main".into(), source: "packs/base/pages/main.toml".into() }], ..Pack::default() }];
         let packs = packs_from_rows(&rows, &old);

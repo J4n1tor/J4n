@@ -220,19 +220,20 @@ pub enum StepMark {
     Denied,
     /// `✗ you`
     YouRefused,
-    /// `⏸ needs your ok`: its question waits.
+    /// `‖ needs your ok`: its question waits.
     Waits,
 }
 
 impl StepMark {
-    /// The mark the core puts on a step's row (`rows.rs` `worded`): a cell `yes` with `allowed` or `you`, or `no` with `denied`
-    /// or `you`. A `no` cell with a number, or with nothing, is how the step ended, not a mark.
+    /// The mark the core puts on a step's row (`rows.rs` `worded`): a cell `yes` with `allowed` or `you`, `no` with `denied`
+    /// or `you`, or `wait` for an approval asked in the chat. A `no` cell with a number, or with nothing, is how the step ended, not a mark.
     fn of(cell: &j4n_proto::Cell) -> Option<StepMark> {
         match (cell.icon.as_str(), cell.text.trim()) {
             ("yes", "you") => Some(StepMark::You),
             ("yes", _) => Some(StepMark::Allowed),
             ("no", "you") => Some(StepMark::YouRefused),
             ("no", "denied") => Some(StepMark::Denied),
+            ("wait", _) => Some(StepMark::Waits),
             _ => None,
         }
     }
@@ -243,7 +244,7 @@ impl StepMark {
             StepMark::You => "✓ you",
             StepMark::Denied => "✗",
             StepMark::YouRefused => "✗ you",
-            StepMark::Waits => "⏸ needs your ok",
+            StepMark::Waits => "‖ needs your ok",
         }
     }
 
@@ -254,7 +255,7 @@ impl StepMark {
             StepMark::You => "you allowed it",
             StepMark::Denied => "a rule refused it",
             StepMark::YouRefused => "you refused it",
-            StepMark::Waits => "waits for your answer in Waiting on you",
+            StepMark::Waits => "waits for your OK: say it in the chat",
         }
     }
 }

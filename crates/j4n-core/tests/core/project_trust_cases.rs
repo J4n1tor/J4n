@@ -70,7 +70,7 @@ fn the_mark_alone_says_trusted_and_gives_the_sealed_box_and_the_inside_yes() {
     // a home file that says trusted, with no mark, is overridden
     let s = settings_with(None, "[[setting]]\nid = \"approval.project\"\nvalue = \"trusted\"\n");
     assert_eq!(s.word("approval.project", "?"), "ask");
-    assert!(!s.flag("approval.inside", false));
+    assert!(s.flag("approval.inside", false), "inside is on by default, trusted or not");
     assert_ne!(s.word("box.all", "off"), "sealed");
     // trust's box wins over a home that turned box.all off
     let s = settings_with(Some(&mark), "[[setting]]\nid = \"box.all\"\nvalue = \"off\"\n");

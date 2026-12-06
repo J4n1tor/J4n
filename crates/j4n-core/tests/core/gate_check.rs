@@ -313,10 +313,10 @@ fn a_grant_turns_an_ask_into_an_allow_and_is_never_asked_about_a_block() {
 #[test]
 fn explain_lists_every_rule_that_applied_with_what_it_said_and_the_grant_that_would_cover() {
     let g = gates(vec![rules(SHELL), base()]);
-    let hits = explain(&g, &Always::new("g1"), &mode(sh("rm -rf x"), ReadOnly::Inferred));
+    let hits = explain(&g, &Always::new("g1"), &mode(sh("rm -rf x"), ReadOnly::Explicit));
     let seen: Vec<(&str, Says, Option<&str>)> = hits.iter().map(|h| (h.rule.as_str(), h.says, h.grant.as_deref())).collect();
-    assert_eq!(seen, [("delete-asks", Says::Ask, Some("g1")), ("inferred-read-only-shell-writes", Says::Ask, Some("g1"))]);
-    assert_eq!((hits[0].risk, hits[1].risk), (70, 40));
+    assert_eq!(seen, [("delete-asks", Says::Ask, Some("g1")), ("plan-no-shell-writes", Says::Block, None)]);
+    assert_eq!(hits[0].risk, 70);
     assert_eq!(hits[0].why, "this deletes");
     let hits = explain(&g, &Always::new("g1"), &sh("ls -la"));
     assert_eq!(hits.len(), 1);
@@ -386,7 +386,7 @@ fn a_target_of_any_shape_is_checked_without_a_panic() {
     ];
     for target in odd {
         for verb in Verb::ALL {
-            for ro in [ReadOnly::No, ReadOnly::Explicit, ReadOnly::Inferred] {
+            for ro in [ReadOnly::No, ReadOnly::Explicit] {
                 let a = mode(act(verb, target), ro);
                 assert_eq!(run(&g, &a), run(&g, &a), "deterministic");
                 explain(&g, &NoGrants, &a);
@@ -644,7 +644,7 @@ fn the_base_gate_rows_load_clean_and_every_rule_sets_every_floor_itself() {
     assert!(problems.is_empty(), "{problems:?}");
     let (g, more) = Gates::load(&t);
     assert!(more.is_empty(), "{more:?}");
-    assert_eq!(g.len(), 19, "the 14th is `tell-across-quarantine`, the 15th and 16th are `other-projects-state` and `own-state-is-read`, and `j4n-keys`, `j4n-salt` and `proc-of-others` block J4n's own secrets");
+    assert_eq!(g.len(), 17, "`tell-across-quarantine`, `other-projects-state` and `own-state-is-read` are three of them, and `j4n-keys`, `j4n-salt` and `proc-of-others` block J4n's own secrets");
     for id in t.ids("gate") {
         let m = t.raw("gate", id).unwrap();
         let mut must = vec!["on", "when", "verdict", "why", "doc"];
@@ -689,27 +689,7 @@ fn a_matcher_that_says_nothing_makes_an_explicit_read_only_step_block_the_line()
     let (t, _) = Tables::load(vec![base()]);
     let g = Gates::load(&t).0.with_danger(|_| Value::Missing);
     assert!(is_block(&run(&g, &mode(sh("ls"), ReadOnly::Explicit)), "plan-no-shell-writes"));
-    assert_eq!(run(&g, &mode(sh("ls"), ReadOnly::Inferred)).by(), "inferred-read-only-shell-writes");
     assert_eq!(run(&g, &sh("ls")), allow_default());
-}
-
-#[test]
-fn an_inferred_read_only_task_asks_before_it_writes_and_a_grant_may_cover_the_ask() {
-    let g = gates(vec![base()]);
-    let inferred = |a: Action| mode(a, ReadOnly::Inferred);
-    for a in [
-        inferred(write_in("src/a.rs", true)),
-        inferred(act(Verb::Apply, "c1")),
-        inferred(sh("touch x")),
-        inferred(sh("cat a > b")),
-    ] {
-        let v = run(&g, &a);
-        assert!(matches!(v, Verdict::Ask { risk: 40, .. }), "{a:?}: {v:?}");
-        assert_eq!(check(&g, &Always::new("g1"), &a), Verdict::Allow { by: "grant:g1".into() });
-    }
-    for a in [inferred(sh("ls")), inferred(act(Verb::Read, "x")), inferred(act(Verb::Net, "h"))] {
-        assert_eq!(run(&g, &a), allow_default(), "{a:?}");
-    }
 }
 
 #[test]
@@ -957,7 +937,7 @@ fn nothing_loosens_a_block_the_loosen_a_block_matrix() {
     let (mut setups, mut checks) = (0, 0);
     for t in targets() {
         let modes: &[ReadOnly] =
-            if t.ignores_mode { &[ReadOnly::No, ReadOnly::Explicit, ReadOnly::Inferred] } else { &[ReadOnly::No] };
+            if t.ignores_mode { &[ReadOnly::No, ReadOnly::Explicit] } else { &[ReadOnly::No] };
         for (what, user_layer, project_layer) in &loosenings(t.id, t.verb) {
             let mut layers = (t.layers)();
             layers.extend(user_layer.clone());
@@ -989,7 +969,7 @@ fn nothing_loosens_a_block_the_loosen_a_block_matrix() {
         }
     }
     // each setup once: the trusted pass of a project is gone, it ran the same layers again
-    assert!(setups > 150 && checks > 10_000, "{setups} setups, {checks} checks");
+    assert!(setups > 150 && checks > 7_500, "{setups} setups, {checks} checks");
 }
 
 #[test]
@@ -1100,7 +1080,7 @@ fn a_huge_line_does_not_make_the_check_slow() {
     let wide = format!("ls {}", "a b ".repeat(50_000));
     crate::cpu::assert_within(std::time::Duration::from_millis(1_000), "a line of two hundred thousand bytes", || {
         crate::cpu::of(|| {
-            for ro in [ReadOnly::No, ReadOnly::Explicit, ReadOnly::Inferred] {
+            for ro in [ReadOnly::No, ReadOnly::Explicit] {
                 run(&g, &mode(sh(&wide), ro));
             }
         })

@@ -43,6 +43,9 @@ pub struct Asks {
     /// been proved (zero: it does not wait, and the answerer is skipped until they are).
     /// `probe.wait` in milliseconds, as the settings say now (an edit tunes it).
     probe_wait: std::sync::atomic::AtomicU64,
+    /// `approval.in_chat`, as the settings say now: an approval that would wait for the operator is a no the doer is told, and the operator's
+    /// next words in the chat answer it ([`Asks::in_chat`]).
+    in_chat: std::sync::atomic::AtomicBool,
     /// The last questions the chains were walked for, so a spot check can put one again after the live answer took effect.
     recent: std::sync::Mutex<std::collections::VecDeque<Question>>,
 }
@@ -54,7 +57,7 @@ impl Asks {
     pub fn new(points: Vec<AskPoint>, mut registry: Registry, state: Answerers) -> Asks {
         let points = points.into_iter().map(|p| (p.id.clone(), p)).collect();
         registry.register(std::sync::Arc::new(GateAnswerer(None)));
-        Asks { points, registry, state, gate: None, headless: false, full: false, charters: None, prober: None, says: Default::default(), probe_wait: Default::default(), recent: Default::default() }
+        Asks { points, registry, state, gate: None, headless: false, full: false, charters: None, prober: None, says: Default::default(), probe_wait: Default::default(), in_chat: Default::default(), recent: Default::default() }
     }
 
     /// Let the Gate answer approvals that carry the effect they ask about.
@@ -95,6 +98,17 @@ impl Asks {
         std::time::Duration::from_millis(self.probe_wait.load(std::sync::atomic::Ordering::SeqCst))
     }
 
+    /// `approval.in_chat` on or off, as the settings would set it.
+    pub fn with_in_chat(self, on: bool) -> Asks {
+        self.set_in_chat(on);
+        self
+    }
+
+    /// [`Asks::with_in_chat`] on a shared handle.
+    pub fn set_in_chat(&self, on: bool) {
+        self.in_chat.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn with_probe_wait(self, wait: std::time::Duration) -> Asks {
         self.probe_wait.store(wait.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
         self
@@ -109,6 +123,12 @@ impl Asks {
     pub fn headless(mut self, yes: bool) -> Asks {
         self.headless = yes;
         self
+    }
+
+    /// Whether an approval that would wait for the operator is asked in the chat instead (`approval.in_chat`): only where there is an operator
+    /// to answer in words.
+    pub fn in_chat(&self) -> bool {
+        self.in_chat.load(std::sync::atomic::Ordering::SeqCst) && !self.headless
     }
 
     /// Whether `approval.inside` is on for these settings: never in a run that denies every ask (no operator, no `--approval full`), which keeps to
@@ -181,6 +201,7 @@ impl crate::setting::Tune for Asks {
     fn tune(&self, settings: &crate::setting::Settings) {
         let wait = std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0));
         self.probe_wait.store(wait.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+        self.in_chat.store(settings.flag("approval.in_chat", true), std::sync::atomic::Ordering::SeqCst);
         if let Some(gate) = &self.gate {
             gate.set_inside(self.inside_allowed(settings));
             gate.set_trusted(settings.word("approval.project", "ask") == "trusted");

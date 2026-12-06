@@ -106,7 +106,7 @@ acts = [
   { key = "o", label = "turn the Decider on for every project, which widens what J4n may do", run = ":pack on jev yes all", risk = 60, when = "kind == 'decider' and not on" },
   { key = "enter", label = "turn the Decider off for every project", run = ":pack off jev yes all", when = "kind == 'none' and on" },
   { key = "enter", label = "turn the Decider on for this project, which widens what J4n may do", run = ":pack on jev yes", risk = 60, when = "kind == 'here'" },
-  # the Decider turned on or off while J4n runs acts from the next start: the step and its rows say ⟳, and `r` restarts now
+  # the Decider turned on or off while J4n runs acts from the next start: the step and its rows say ↻, and `r` restarts now
   { key = "r", label = "restart now", run = ":restart", when = "restart" },
   # the proof call: one short call to each part that is set; a part that failed is drawn as the row that mends it
   { key = "enter", label = "run the test", run = ":setup test", when = "kind == 'test' and not running" },

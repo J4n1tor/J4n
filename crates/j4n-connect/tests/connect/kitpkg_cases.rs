@@ -379,9 +379,10 @@ fn in_a_box_the_kernel_reads_the_packages_after_they_are_added_and_cannot_write_
 
 #[test]
 fn a_cell_that_itself_asks_is_one_question_with_its_packages_and_the_yes_covers_both() {
-    let r = Rig::plain();
-    // a task that only looks read-only asks before a cell that may write: the question names the package too
-    let asked = r.gated(GOOD, ReadOnly::Inferred).expect("asks");
+    // a Gate that asks before a cell: the question names the package too
+    let cells = "api = 1\n[[gate]]\nid = \"cells-ask\"\non = [\"shell\"]\nwhen = \"action.target matches '*'\"\nverdict = \"ask\"\nwhy = \"a cell\"\nrisk = 40\n";
+    let r = Rig::new(None, &[], gate(cells, &Grants::new("s1")));
+    let asked = r.gated(GOOD, ReadOnly::No).expect("asks");
     assert_eq!(asked.0, Verb::Shell, "the cell's own action is the one asked");
     assert!(asked.3.contains("`fakepkg`") && asked.3.contains("run a Python cell"), "{}", asked.3);
     // after the yes, the cell installs it in the same run
@@ -390,7 +391,7 @@ fn a_cell_that_itself_asks_is_one_question_with_its_packages_and_the_yes_covers_
     // a Block of the package ends it, whatever the cell's own question
     let block = "api = 1\n[[gate]]\nid = \"no-pypi\"\non = [\"net\"]\nwhen = \"action.target matches 'pypi:*'\"\nverdict = \"block\"\nwhy = \"no\"\n";
     let b = Rig::new(None, &[], gate(block, &Grants::new("s1")));
-    assert_eq!(b.gated(GOOD, ReadOnly::Inferred).map(|x| x.2), Some(100));
+    assert_eq!(b.gated(GOOD, ReadOnly::No).map(|x| x.2), Some(100));
 }
 
 #[test]

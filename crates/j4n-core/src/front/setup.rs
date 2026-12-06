@@ -63,8 +63,8 @@ impl DeciderNow {
         match (self.said, self.loaded) {
             (true, true) if !self.answers.is_empty() => format!("on · {} answers", self.answers),
             (true, true) => "on · its key is not typed yet".to_string(),
-            (true, false) => "on from the next start · ⟳".to_string(),
-            (false, true) => "off from the next start · ⟳".to_string(),
+            (true, false) => "on from the next start · ↻".to_string(),
+            (false, true) => "off from the next start · ↻".to_string(),
             (false, false) => "off · answers the small questions so you are asked less".to_string(),
         }
     }
@@ -75,8 +75,8 @@ impl DeciderNow {
         match (self.said, self.loaded) {
             (true, true) if !who.is_empty() => format!("Decider on · {who}"),
             (true, true) => "Decider on · no key".to_string(),
-            (true, false) => "Decider on from the next start ⟳".to_string(),
-            (false, true) => "Decider off from the next start ⟳".to_string(),
+            (true, false) => "Decider on from the next start ↻".to_string(),
+            (false, true) => "Decider off from the next start ↻".to_string(),
             (false, false) => "Decider off".to_string(),
         }
     }
@@ -236,7 +236,7 @@ impl Front {
             // its pack turned on while J4n runs: it is made at the next start, and the row says so in place of the key that turns it on
             let waits = !declared && pack_said(&screen, crate::doctor::pack_of(id)) == Some(true);
             let (now, note) = match r.what.as_str() {
-                "not declared" if waits => ("its pack is on from the next start · ⟳".to_string(), String::new()),
+                "not declared" if waits => ("its pack is on from the next start · ↻".to_string(), String::new()),
                 "not declared" => ("its pack is off".to_string(), "⏎ turns it on".to_string()),
                 "not found" => ("not on this machine".into(), "r looks again".into()),
                 "no key" => ("no key".into(), if using { "its key is typed below".into() } else { "⏎ uses it, then its key is typed".into() }),
@@ -303,7 +303,7 @@ impl Front {
                     let others: Vec<&str> = keys.split_whitespace().filter(|k| *k != id).collect();
                     let to = if bound { others.join(" ") } else { others.iter().copied().chain([id]).collect::<Vec<_>>().join(" ") };
                     let waits = keys_start.split_whitespace().any(|k| k == id) != bound;
-                    let now = format!("{}{}", if bound { "it is given the API key" } else { "it uses its own sign-in" }, if waits { " · ⟳ next start" } else { "" });
+                    let now = format!("{}{}", if bound { "it is given the API key" } else { "it uses its own sign-in" }, if waits { " · ↻ next start" } else { "" });
                     let note = if bound { "⏎ takes the key back, for its sign-in" } else { "⏎ gives it the API key, from the next start" };
                     let mut b = row(&format!("{id} · give the key"), "bind", id, if bound { "tick-on" } else { "tick-off" }, ["give it the key", &now, note]);
                     b.insert("keys".into(), text(to));
@@ -356,7 +356,7 @@ impl Front {
                 None => format!("kept in this J4n home{plan}"),
             };
             let note = match (needs_pack, waits, using) {
-                (true, true, _) => "its pack is on from the next start · ⟳".to_string(),
+                (true, true, _) => "its pack is on from the next start · ↻".to_string(),
                 (true, false, _) => "its pack, accounts, is off · ⏎ turns it on".to_string(),
                 (false, _, true) if own => "in use".to_string(),
                 (false, _, true) => "in use · tasks here run as it".to_string(),

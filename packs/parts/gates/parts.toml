@@ -1,7 +1,7 @@
 api = 1
 
 # The commit of a part is allowed by this row and by nothing a model says (law 6). Only the doer `parts`, only
-# `git add -- <paths>` and `git commit -m … -- <paths>`, never a compound line. Block beats Allow: `push-is-yours` and
+# `git add -- <paths>` and `git commit -m … -- <paths>`, never a compound line. Block beats Allow: `force-push-is-yours`, `push-asks` and
 # `git-internals-are-git-s` still block whatever this row says.
 [[gate]]
 id = "parts-commits-its-part"

@@ -213,7 +213,7 @@ fn what_a_grant_for_the_task_never_covers() {
     other.task = Some("t2".into());
     assert_eq!(said(&g, &other), "ask");
     let mut reads = line(&first);
-    reads.read_only = ReadOnly::Inferred;
+    reads.read_only = ReadOnly::Explicit;
     assert_ne!(said(&g, &reads), "allow");
     assert_eq!(said(&g, &line(&first)), "allow");
     // the task is over: the grant is gone

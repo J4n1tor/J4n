@@ -475,3 +475,49 @@ fn a_session_or_task_grant_for_a_file_covers_that_file_inside_the_project_and_a_
     assert!(t.reaches(&write_in("/work/proj/chess.py")).is_some());
     assert_eq!(t.reaches(&Action::new(Verb::Write, Actor::Doer("claude".into()), "/work/proj/chess.py").task("t2")), None, "another task");
 }
+
+// ---- a yes in the chat's words ----
+
+/// An event of a task of `thread`, as the engine writes it.
+fn in_thread(n: u64, kind: &str, task: &str, thread: &str, data: serde_json::Value) -> Ev {
+    Ev { seq: n, at_ms: 1_000 + n, kind: kind.into(), task: Some(task.into()), thread: Some(thread.into()), by: Actor::Core, cause: None, class: Default::default(), data }
+}
+
+#[test]
+fn a_yes_in_words_lets_exactly_that_line_run_in_the_chats_next_task_and_never_loosens_a_block() {
+    use j4n_core::gate::Gate;
+    let (t, _) = j4n_core::table::Tables::load(vec![layer(LayerKind::Pack, "gates", &[("gates/shell.toml", include_str!("../../../../packs/base/gates/shell.toml"))])]);
+    let grants = Grants::new("s1");
+    let gate = Gate::new(Gates::load(&t).0, grants.clone());
+    let push = |task: &str, line: &str| Action::shell(Actor::Doer("claude".into()), line).task(task);
+    assert!(matches!(gate.check(&push("t1", "git push origin main")), Verdict::Ask { .. }), "an ordinary push asks");
+    assert!(matches!(gate.check(&push("t1", "git push --force origin main")), Verdict::Block { .. }), "a forced one is blocked");
+    // the grant waits for the chat's next task: a helper's task or another chat's is not it
+    let said = grants.said((Verb::Shell, "git push origin main"), "c1", None, 7);
+    assert_eq!(said.thread.as_deref(), Some("c1"));
+    grants.clone().apply(&ev(1, &said));
+    assert!(matches!(gate.check(&push("t1", "git push origin main")), Verdict::Ask { .. }), "no task took it yet");
+    grants.clone().apply(&in_thread(2, "task.queued", "t2", "c1", json!({ "spec": { "goal": "allow", "parent": "t1", "doer": "human" } })));
+    grants.clone().apply(&in_thread(3, "task.queued", "t3", "c1", json!({ "spec": { "goal": "read", "doer": "claude", "role": "plan" } })));
+    grants.clone().apply(&in_thread(4, "task.queued", "t4", "c2", json!({ "spec": { "goal": "x", "doer": "claude", "role": "work" } })));
+    grants.clone().apply(&in_thread(5, "task.queued", "t5", "c1", json!({ "spec": { "goal": "push it", "doer": "claude", "role": "work" } })));
+    for other in ["t2", "t3", "t4"] {
+        assert!(matches!(gate.check(&push(other, "git push origin main")), Verdict::Ask { .. }), "{other}");
+    }
+    // in that task: that line and no other, and a block stays a block
+    assert!(matches!(gate.check(&push("t5", "git push origin main")), Verdict::Allow { .. }), "{:?}", gate.check(&push("t5", "git push origin main")));
+    for other in ["git push origin dev", "git push origin main --tags", "git push origin main && rm -rf build", "git push --force origin main"] {
+        assert!(!matches!(gate.check(&push("t5", other)), Verdict::Allow { .. }), "{other}");
+    }
+    // it ends with its task
+    grants.clone().apply(&in_thread(6, "task.settled", "t5", "c1", json!({ "ok": true })));
+    assert!(matches!(gate.check(&push("t5", "git push origin main")), Verdict::Ask { .. }));
+    assert!(grants.list().is_empty(), "{:?}", grants.list());
+    // a yes in words is never made through a card's grant, nor written by anyone but the operator
+    assert!(grants.event(&Actor::Operator, Scope::Said, &push("t1", "git push origin main")).is_err());
+    let mut forged = said.clone();
+    forged.by = Actor::Doer("claude".into());
+    grants.clone().apply(&ev(8, &forged));
+    grants.clone().apply(&in_thread(9, "task.queued", "t9", "c1", json!({ "spec": { "goal": "x", "doer": "claude", "role": "work" } })));
+    assert!(matches!(gate.check(&push("t9", "git push origin main")), Verdict::Ask { .. }), "a doer's grant event is not read");
+}

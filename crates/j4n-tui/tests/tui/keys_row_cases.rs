@@ -288,7 +288,7 @@ fn row_with(key: &str, text: &str, acts: Vec<Act>) -> Row {
 #[test]
 fn the_newest_notes_act_is_the_first_hint_marked_as_temporary_and_a_later_row_hides_it() {
     let mut a = on();
-    rows(&mut a, "chat:main", vec![row_with("n1", "chats.on is true (⟳ ⏎ restarts now)", vec![act("enter", "restart now")])]);
+    rows(&mut a, "chat:main", vec![row_with("n1", "chats.on is true (↻ ⏎ restarts now)", vec![act("enter", "restart now")])]);
     let h = a.hints();
     assert_eq!((h[0].keys.as_str(), h[0].word.as_str(), h[0].temp), ("⏎", "restart now", true), "{h:?}");
     assert!(h.iter().skip(1).all(|h| !h.temp && h.keys != "⏎"), "the chat's own `⏎ send` gives way: a bare ⏎ does the act {h:?}");

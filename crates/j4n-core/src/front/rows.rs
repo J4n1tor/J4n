@@ -116,6 +116,20 @@ struct Mail {
     at_ms: u64,
 }
 
+/// The mark an answered approval leaves at the end of its step: a yes, a no, or a no that waits for the operator's words in the chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Yes,
+    No,
+    Wait,
+}
+
+impl Mark {
+    fn of(yes: bool) -> Mark {
+        if yes { Mark::Yes } else { Mark::No }
+    }
+}
+
 /// The fold of one thread.
 #[derive(Default)]
 pub struct Rows {
@@ -176,7 +190,9 @@ pub struct Rows {
     /// The rows of the plans' cards.
     cards: Vec<usize>,
     /// An approval's word that waits, by its lane, for the command it is about: a doer that names its call by a description reports the command apart.
-    held: HashMap<String, (String, &'static str, bool, usize)>,
+    held: HashMap<String, (String, &'static str, Mark, usize)>,
+    /// The step of each approval asked in the chat whose ⏸ still waits for the operator's words.
+    waits: HashMap<String, (usize, String)>,
     /// The group view: the lanes that still worked when a newer line was typed, by key, and the line they now hang from.
     moved: HashMap<String, String>,
 }
@@ -768,7 +784,9 @@ impl Rows {
             "run.changed" => self.changed(ev),
             "guard.alert" => self.alert(ev),
             // the answer stands on the row of the question
-            "ask.answered" | "ask.note" => {}
+            "ask.answered" | "ask.note" | "ask.passed" => {}
+            "ask.pending" => self.pending(ev),
+            "ask.said" => self.said(ev),
             // the Gate's yes is the mark on the step it let run
             "gate.verdict" if s(d, "verdict") == "allow" => {}
             // a view the screen draws and keeps up to date (`/usage`): the row says which, the server puts the value in it
@@ -1185,30 +1203,64 @@ impl Rows {
         let answer = s(&ev.data, "answer").to_ascii_lowercase();
         let yes = answer == "yes";
         let Some((lane, target)) = self.approvals.get(ask).filter(|_| yes || answer == "no") else { return };
-        let word = match &ev.by {
-            crate::change::Actor::Operator => "you",
-            _ if s(&ev.data, "via") == "human" => "you",
-            crate::change::Actor::Rule(_) if yes => "allowed",
-            crate::change::Actor::Rule(_) => "denied",
+        // a no asked in the chat waits for the operator's words (`ask.said` answers it)
+        let pending = !yes && s(&ev.data, "via") == "chat";
+        let (word, mark) = match &ev.by {
+            _ if pending => ("needs your ok", Mark::Wait),
+            crate::change::Actor::Operator => ("you", Mark::of(yes)),
+            _ if s(&ev.data, "via") == "human" => ("you", Mark::Yes),
+            crate::change::Actor::Rule(_) if yes => ("allowed", Mark::Yes),
+            crate::change::Actor::Rule(_) => ("denied", Mark::No),
             _ => return,
         };
         // only on the call the approval is about: its words and the approval's target agree; a doer that names its call otherwise keeps the row
         let about = |r: &Row| r.cells.first().is_some_and(|c| !target.is_empty() && !c.text.is_empty() && (c.text.contains(target.as_str()) || target.contains(c.text.as_str())));
-        let Some(step) = self.calls.get(lane).and_then(|c| c.last()).map(|(_, r)| *r).filter(|r| about(&self.rows[*r])) else {
-            let held = (target.clone(), word, yes, at);
+        // a line asked in the chat is refused at once and makes no shell line to carry a held mark: it is the lane's last call, as the
+        // doer asks about the call it just made, even when it names that call in words of its own
+        let Some(step) = self.calls.get(lane).and_then(|c| c.last()).map(|(_, r)| *r).filter(|r| mark == Mark::Wait || about(&self.rows[*r])) else {
+            let held = (target.clone(), word, mark, at);
             self.held.insert(lane.clone(), held);
             return;
         };
-        self.worded(step, word, yes, at);
+        if mark == Mark::Wait {
+            self.waits.insert(ask.to_string(), (step, String::new()));
+        }
+        self.worded(step, word, mark, at);
+    }
+
+    /// `ask.said`: the operator's words answered an approval that was asked in the chat, so the ⏸ on its step is their yes or no now.
+    /// `ask.pending`: the effect the step of `ask` waits for, so that the operator's answer to the same effect, asked again later, marks every
+    /// step that waited for it.
+    fn pending(&mut self, ev: &Ev) {
+        if let Some(w) = self.waits.get_mut(s(&ev.data, "ask")) {
+            w.1 = format!("{} {}", s(&ev.data, "verb"), s(&ev.data, "target"));
+        }
+    }
+
+    /// `ask.said`: the operator's words answered the effect, so each step that waited for it shows their yes or no.
+    fn said(&mut self, ev: &Ev) {
+        let (ask, effect) = (s(&ev.data, "ask").to_string(), format!("{} {}", s(&ev.data, "verb"), s(&ev.data, "target")));
+        let steps: Vec<usize> = self.waits.iter().filter(|(a, (_, e))| **a == ask || *e == effect).map(|(_, (step, _))| *step).collect();
+        self.waits.retain(|a, (_, e)| *a != ask && *e != effect);
+        let yes = s(&ev.data, "answer") == "yes";
+        for step in steps {
+            let r = &mut self.rows[step];
+            r.cells.retain(|c| c.icon != "wait");
+            r.cells.push(if yes { Cell::with_icon("yes", "you", Tone::Good) } else { Cell::with_icon("no", "you", Tone::Bad) });
+        }
     }
 
     /// The word of an answered approval on its step, `at` the question's row, which the group view leaves out from now on. A step with a word of
     /// its own is not merged with its neighbours, which would show their names and a count in place of it; a bare tick of the step gives way to it.
-    fn worded(&mut self, step: usize, word: &'static str, yes: bool, at: usize) {
+    fn worded(&mut self, step: usize, word: &'static str, mark: Mark, at: usize) {
         let r = &mut self.rows[step];
         r.merge = false;
         r.cells.retain(|c| !(c.icon == "done" && c.text.is_empty()));
-        r.cells.push(if yes { Cell::with_icon("yes", word, Tone::Good) } else { Cell::with_icon("no", word, Tone::Bad) });
+        r.cells.push(match mark {
+            Mark::Yes => Cell::with_icon("yes", word, Tone::Good),
+            Mark::No => Cell::with_icon("no", word, Tone::Bad),
+            Mark::Wait => Cell::with_icon("wait", word, Tone::Warn),
+        });
         let key = self.rows[at].key.clone();
         self.dropped.insert(key);
     }

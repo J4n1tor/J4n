@@ -711,7 +711,7 @@ impl Serve {
             let Some(rows) = bind.strip_prefix("view:").and_then(|id| self.view_rows(id)) else { continue };
             out.extend(self.send_rows(&bind, rows, false));
         }
-        // Settings › Packs reads the packs, whose rows say a switch that waits for the next start (⟳)
+        // Settings › Packs reads the packs, whose rows say a switch that waits for the next start (↻)
         if self.watched.contains(page::PACKS) {
             out.extend(self.rows_now(page::PACKS, false));
         }

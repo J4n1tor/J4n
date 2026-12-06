@@ -69,15 +69,15 @@ impl Verb {
     }
 }
 
-/// Whether the task that asks only reads, and whether it was told to (`/plan`, a review or validate step) or it was only
-/// guessed from its words: the first blocks a write, the second asks.
+/// Whether the task that asks was told it only reads (`/plan`, a review or validate step): such a step may not write. (A read-only
+/// guessed from a task's words was never made and is gone; the word `inferred` of an old Log reads as `no`.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReadOnly {
     #[default]
+    #[serde(alias = "inferred")]
     No,
     Explicit,
-    Inferred,
 }
 
 impl ReadOnly {
@@ -85,7 +85,6 @@ impl ReadOnly {
         match self {
             ReadOnly::No => "no",
             ReadOnly::Explicit => "explicit",
-            ReadOnly::Inferred => "inferred",
         }
     }
 }

@@ -8,17 +8,17 @@
  compact  compact      note     notice       wt       worktree     commit   commit
  ro       read-only    link     connector    msg      message      decider  decide
  decider  decide-off   round    round        yes      yes          no       no
- ▸        fold-closed  ▾        fold-open    ⇥        hint         ~        made
- pane     pane         │        pipe-bar     ├─       pipe-tee     ╰─       pipe-elbow
- ╭─       pipe-top     └─       pipe-square  ·        airy-top     ›        airy-child
- ▌        you-cap-l    ▐        you-cap-r    ├        branch-tee   ╰        branch-elbow
- └        branch-square┆        hang-bar     ┃        focus        ╭        box-tl
- ╮        box-tr       ╰        box-bl       ╯        box-br       ┌        pop-tl
- ┐        pop-tr       └        pop-bl       ┘        pop-br       ─        box-h
- │        box-v        ╌        rule-dashed  ▔        rule-top     ━        rule-heavy
- ▕        fill-left    ▏        fill-right   █        fill-full    ▌        fill-half
- ░        fill-empty   ▁▃▅█     spark        ⏎        key-enter    ⇥        key-tab
- ⇧        key-shift    ⌃        key-ctrl     ⌥        key-alt      ↑↓←→     key-arrows
- on       bool-on      off      bool-off     (x)      radio-on     ( )      radio-off
- [x]      tick-on      [ ]      tick-off     dir      folder       add      add
- del      remove       ‹        step-left    ›        step-right   ›        chevron
+ wait     wait         ▸        fold-closed  ▾        fold-open    ⇥        hint
+ ~        made         pane     pane         │        pipe-bar     ├─       pipe-tee
+ ╰─       pipe-elbow   ╭─       pipe-top     └─       pipe-square  ·        airy-top
+ ›        airy-child   ▌        you-cap-l    ▐        you-cap-r    ├        branch-tee
+ ╰        branch-elbow └        branch-square┆        hang-bar     ┃        focus
+ ╭        box-tl       ╮        box-tr       ╰        box-bl       ╯        box-br
+ ┌        pop-tl       ┐        pop-tr       └        pop-bl       ┘        pop-br
+ ─        box-h        │        box-v        ╌        rule-dashed  ▔        rule-top
+ ━        rule-heavy   ▕        fill-left    ▏        fill-right   █        fill-full
+ ▌        fill-half    ░        fill-empty   ▁▃▅█     spark        ⏎        key-enter
+ ⇥        key-tab      ⇧        key-shift    ⌃        key-ctrl     ⌥        key-alt
+ ↑↓←→     key-arrows   on       bool-on      off      bool-off     (x)      radio-on
+ ( )      radio-off    [x]      tick-on      [ ]      tick-off     dir      folder
+ add      add          del      remove       ‹        step-left    ›        step-right

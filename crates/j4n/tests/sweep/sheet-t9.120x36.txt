@@ -3,19 +3,19 @@
  ───────────────────────────────────────────────────────────━━━━━━━━━━━━───────────────────────────────────────────────
  Features   Look   This Session   All   Keys   Loop   Gates   󰏖 Packs   Commands
 ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  switch             now    ╭─ keys · Features ────────────────────────────────────────────╮
-├   approval.inside  auto   │                                                              │
-│   The Gate says yes by its│ ⏎        change    Change the row: a switch flips, words     │
-│   default auto · the whole│                    open their picker.                        │
-├   check.mode       auto   │ space    flip      Flip the switch, or take the next of its  │t all.
-├   cost.show        both   │                    words; at once, as your edit.             │lan, the list price, or bot…
-├   lane.doer        —      │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │ works).
-├   lane.model       —      │                    Option as Meta or Alt.                    │
-├   lanes            single │ ↑↓       move      The row above or below.                   │ate.
-├ 󰔡 tabs.all         on     │ u        undo      Take back your last change of the row     │ yet too.
-├   theme.marks      icons  │                    (:undo eN).                               │or words.
-╰   theme.palette    jjj    │ /        find      Find in the rows, as you type; ⏎ keeps    │
-                            │                    it, esc clears it.                        │
+  switch              now   ╭─ keys · Features ────────────────────────────────────────────╮
+├ 󰔢 approval.in_chat  off   │                                                              │
+│   Approvals are asked in t│ ⏎        change    Change the row: a switch flips, words     │
+│   default on · the whole t│                    open their picker.                        │
+├   approval.inside   off   │ space    flip      Flip the switch, or take the next of its  │nside the project.
+├   check.mode        auto  │                    words; at once, as your edit.             │at all.
+├   cost.show         both  │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │plan, the list price, or bo…
+├   lane.doer         —     │                    Option as Meta or Alt.                    │t works).
+├   lane.model        —     │ ↑↓       move      The row above or below.                   │
+├   lanes             single│ u        undo      Take back your last change of the row     │rate.
+├ 󰔡 tabs.all          on    │                    (:undo eN).                               │w yet too.
+├   theme.marks       icons │ /        find      Find in the rows, as you type; ⏎ keeps    │ or words.
+╰   theme.palette     jjj   │                    it, esc clears it.                        │
                             │ ?        keys      All the keys of this page.                │
                             │ ⌃g       state     Turn the bottom row over: the keys, or    │
                             │                    what the whole screen is doing (tasks,    │

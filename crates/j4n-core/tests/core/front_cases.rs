@@ -312,8 +312,9 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     // what the completion reads of the Log, a fold as the wiring adds it
     let heard = j4n_core::front::complete::Heard::new();
     let turns = j4n_core::front::turns::Turns::new();
+    let consent = j4n_core::front::consent::Consent::new();
     let rig = Rig::over(project, home, log, clock, doers.clone(), {
-        let (binds, asks, keeper, lanes, charters, heard, turns) = (binds.clone(), asks.clone(), keeper.clone(), lanes.clone(), charters.clone(), heard.clone(), turns.clone());
+        let (binds, asks, keeper, lanes, charters, heard, turns, consent) = (binds.clone(), asks.clone(), keeper.clone(), lanes.clone(), charters.clone(), heard.clone(), turns.clone(), consent.clone());
         move |c| {
             c.asks = Some(asks);
             let problems = c.folds.add(Box::new(charters), c.log.head());
@@ -330,6 +331,8 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
             assert!(problems.is_empty(), "{problems:?}");
             let problems = c.folds.add(Box::new(turns), c.log.head());
             assert!(problems.is_empty(), "{problems:?}");
+            let problems = c.folds.add(Box::new(consent), c.log.head());
+            assert!(problems.is_empty(), "{problems:?}");
             // the windows the bottom bar reads, as the wiring adds them
             let problems = c.folds.add(Box::<j4n_core::cost::PlanRate>::default(), c.log.head());
             assert!(problems.is_empty(), "{problems:?}");
@@ -344,7 +347,7 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     charters.set_on(c.crew.on);
     // the doer `check` runs the project's checks, as its manifest says: it is nobody's pick for another role
     let who = Arc::new(j4n_core::front::who::Who::new(asks.clone(), &all, [("check".to_string(), vec!["check".to_string()])].into(), c.hosts.clone(), rig.log.clone()));
-    let front = Front::new(c, rig.tasks.clone(), rig.log.clone(), binds, asks, phrases, all).with_who(who).with_keeper(keeper.clone()).with_lanes(lanes.clone()).with_heard(heard).with_turns(turns);
+    let front = Front::new(c, rig.tasks.clone(), rig.log.clone(), binds, asks, phrases, all).with_who(who).with_keeper(keeper.clone()).with_lanes(lanes.clone()).with_heard(heard).with_consent(consent).with_turns(turns);
     let front = match screen {
         Some(s) => front.with_screen(Arc::new(s)),
         None => front,
@@ -745,8 +748,8 @@ fn an_approval_that_would_wait_for_an_operator_is_a_yes_under_full_and_the_block
     let (pts, _) = points(&tables);
     let (gates, _) = Gates::load(&tables);
     let push = {
-        let mut spec = approval("p", "git push origin main");
-        spec.act = Some(Box::new(j4n_core::gate::Action::shell(Actor::Doer("alpha".into()), "git push origin main")));
+        let mut spec = approval("p", "git push --force origin main");
+        spec.act = Some(Box::new(j4n_core::gate::Action::shell(Actor::Doer("alpha".into()), "git push --force origin main")));
         spec
     };
     let doer = Scripted::new("alpha", vec![vec![Beat::Ask(approval("a", "make build")), Beat::Hold, Beat::Ask(push), Beat::Hold, end("done")]]);
@@ -1042,8 +1045,8 @@ fn an_operators_yes_to_what_the_gate_blocks_is_refused_even_before_the_chain_has
     }
     let mut registry = Registry::new();
     registry.register(Arc::new(Slow));
-    let mut push = approval("p", "git push origin main");
-    push.act = Some(Box::new(j4n_core::gate::Action::shell(Actor::Doer("alpha".into()), "git push origin main")));
+    let mut push = approval("p", "git push --force origin main");
+    push.act = Some(Box::new(j4n_core::gate::Action::shell(Actor::Doer("alpha".into()), "git push --force origin main")));
     let doer = Scripted::new("alpha", vec![vec![Beat::Ask(push), Beat::Hold, end("done")]]);
     let rig = Rig::tuned(vec![doer], |c| {
         c.asks = Some(Arc::new(Asks::new(pts, registry, Answerers::new()).with_gate(Gate::new(gates, Grants::new("s1")))));
@@ -1305,4 +1308,53 @@ fn grant_all_makes_nothing_and_points_to_the_cards_allow() {
     let Said::Refused(why) = f.say(":grant all") else { panic!("{}", f.rig.dump()) };
     assert!(why.contains("approval card") && why.contains("allow"), "{why}");
     assert!(f.rig.of_kind("grant").is_empty());
+}
+
+// ---- an approval asked in the chat ----
+
+/// An approval the doer needs, the effect as the Gate gets it.
+fn needs(cmd: &str) -> j4n_core::ask::AskSpec {
+    j4n_core::ask::AskSpec { act: Some(Box::new(j4n_core::gate::Action::shell(Actor::Doer("alpha".into()), cmd))), ..approval("q", cmd) }
+}
+
+/// Under `approval.in_chat`: the doer is told no and what it needs, and ends its turn; the operator's next line is read once for the effect.
+/// A yes there is a grant for that line in the turn the line starts, so the doer's retry runs with no card; a no grants nothing; a line about
+/// something else grants nothing and the effect waits no more, so the line after it costs no read.
+#[test]
+fn a_yes_in_the_chat_lets_the_retry_run_and_a_no_or_another_line_grants_nothing() {
+    let reply = |answer: &str| end(&format!("{{\"1\": \"{answer}\"}}"));
+    let run = |read: &str, retry: bool| {
+        let first = vec![Beat::Session("s".into()), Beat::Ask(needs("npm install left-pad")), Beat::Hold, end("I need your OK to run `npm install left-pad`.")];
+        let again = if retry { vec![Beat::Ask(needs("npm install left-pad")), Beat::Hold, end("installed")] } else { vec![end("ok")] };
+        let doer = Scripted::new("alpha", vec![first, vec![reply(read)], again]);
+        let f = fx(vec![doer.clone()], |_| {});
+        f.front.asks().set_in_chat(true);
+        let Said::Started { task } = f.say("add left-pad") else { panic!("{}", f.rig.dump()) };
+        assert_eq!(f.rig.finished(&task).state, State::Done { ok: true }, "{}", f.rig.dump());
+        let told = doer.ctls();
+        assert!(told.iter().any(|c| matches!(c, j4n_core::doer::RunCtl::Told { why, .. } if why.starts_with("Needs the operator's OK: `npm install left-pad`"))), "{told:?}");
+        assert_eq!(f.rig.of_kind("ask.pending").len(), 1, "{}", f.rig.dump());
+        (f, doer)
+    };
+    // yes: a grant for exactly that line, and the retry is allowed by it
+    let (f, doer) = run("yes", true);
+    let Said::Started { task } = f.say("ok, install it") else { panic!("{}", f.rig.dump()) };
+    assert_eq!(f.rig.finished(&task).state, State::Done { ok: true }, "{}", f.rig.dump());
+    let said = f.rig.of_kind("ask.said");
+    assert_eq!((said.len(), said[0].data["answer"].as_str()), (1, Some("yes")), "{}", f.rig.dump());
+    let grant = f.rig.of_kind("grant");
+    assert_eq!((grant.len(), grant[0].data["scope"].as_str(), grant[0].data["target"].as_str()), (1, Some("said"), Some("npm install left-pad")), "{}", f.rig.dump());
+    let last = doer.ctls().into_iter().rev().find(|c| matches!(c, j4n_core::doer::RunCtl::Answer { .. }));
+    assert!(matches!(last, Some(j4n_core::doer::RunCtl::Answer { answer: j4n_core::ask::Answer::Yes, .. })), "{:?}", doer.ctls());
+    assert!(f.rig.of_kind("ask.answered").last().is_some_and(|e| e.data["why"].as_str().is_some_and(|w| w.contains("grant"))), "{}", f.rig.dump());
+    // no: nothing granted, the step says the operator's no
+    let (f, _) = run("no", false);
+    let Said::Started { .. } = f.say("no, don't install anything") else { panic!("{}", f.rig.dump()) };
+    f.rig.until_event("the no", |e| e.kind == "ask.said");
+    assert!(f.rig.of_kind("grant").is_empty() && f.rig.of_kind("ask.said")[0].data["answer"] == "no", "{}", f.rig.dump());
+    // a line about something else: nothing granted, and the effect waits no more
+    let (f, _) = run("none", false);
+    let Said::Started { .. } = f.say("what does the README say about tests?") else { panic!("{}", f.rig.dump()) };
+    f.rig.until_event("the pass", |e| e.kind == "ask.passed");
+    assert!(f.rig.of_kind("grant").is_empty() && f.rig.of_kind("ask.said").is_empty(), "{}", f.rig.dump());
 }

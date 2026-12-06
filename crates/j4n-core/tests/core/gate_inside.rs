@@ -270,12 +270,20 @@ fn what_stays_inside_is_taken_and_a_build_folder_may_be_removed() {
         "git add src/a.py && git stash && git stash pop",
         "mkdir -p tests/data && cp a.json tests/data/b.json",
         "sed -i 's/a/b/' src/a.py",
+        "touch src/new.py && mv src/old.py src/older.py",
+        "git add -A && git commit -m 'the fix'",
+        "git switch -c feature",
+        "git checkout -b feature",
         "./scripts/check.sh",
         "python3 -c \"p='src/a.py'; s=open(p).read(); open(p,'w').write(s.replace('a','b'))\"",
         "python3 - <<'EOF'\nimport json\nwith open('data/x.json') as f:\n    d=json.load(f)\nwith open('data/x.json','w') as f:\n    json.dump(d,f,indent=2)\nEOF",
         "python3 - <<'EOF'\np='/home/user/project/src/a.py'\nl=open(p).read().split('\\n')\nl.remove('x')\nopen(p,'w').write('\\n'.join(l))\nEOF",
     ] {
         assert_eq!(g.inside(&shell(line)).unwrap().word(), "inside", "`{line}` -> {:?}", g.inside(&shell(line)));
+    }
+    // a switch that would throw away what is changed, a branch reset, a checkout of files: asked
+    for line in ["git switch -f main", "git switch --discard-changes main", "git switch -C main", "git checkout -- src/a.py", "git checkout main"] {
+        assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "`{line}`");
     }
     // `sed -i` edits the files it is given and no other: a script that runs each line as a command or writes another file, or one from a file, is not inside
     for line in ["sed -i 's/.*/&/e' src/a.py", "sed -i 's/a/b/w /home/user/out' src/a.py", "sed -i -e p -e 'w out' src/a.py", "sed -i -f x.sed src/a.py"] {

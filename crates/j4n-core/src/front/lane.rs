@@ -54,7 +54,7 @@ impl Front {
         self.set_switch(to);
         self.write(thread, "lanes.set", Actor::Operator, json!({ "from": from.word(), "to": to.word() }));
         // the Decider's chat point and the doers' tool `tell` are wired when J4n starts
-        let wired = if to == Switch::Orchestrate && self.0.cfg().chats.screen && !self.0.cfg().chats.wired { " · ⟳ the tools `tell`, `chat` and the envoy's, and the chat point of the Decider, wait for the next start" } else { "" };
+        let wired = if to == Switch::Orchestrate && self.0.cfg().chats.screen && !self.0.cfg().chats.wired { " · ↻ the tools `tell`, `chat` and the envoy's, and the chat point of the Decider, wait for the next start" } else { "" };
         self.said_edit(thread, &format!("{words}{wired}"), "dim");
         if to != Switch::Single && !self.0.cfg().branches.allows(Class::Scout, to) {
             self.note(thread, "the pack `lanes` is off: the plan is kept, but no scout, reviewer or piece starts · Settings › Packs › lanes: ⏎ turns it on, from the next start", "warn");

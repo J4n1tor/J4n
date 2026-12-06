@@ -22,7 +22,7 @@ What a line can start with, per pack. A command of a pack that is off leads to t
 | `:status` | Say which doer and model the thread is bound to, and what it is doing. |
 | `:help` `:?` | List every command of the packs that are on, with what it does; `:help <words>` lists those that hold the words. |
 | `:quit` `:q` `:exit` | Leave J4n. |
-| `:restart` | Restart: J4n is the build on disk now, with the chat where it was; if that build does not come up, the one before it comes back. A row that says `⟳ next start` has `r` for it, and the note of such an edit `⏎`. |
+| `:restart` | Restart: J4n is the build on disk now, with the chat where it was; if that build does not come up, the one before it comes back. A row that says `↻ next start` has `r` for it, and the note of such an edit `⏎`. |
 | `:probe` | Put the probe cases to the deciders and models that answer for the ask points, and say how each did: `:probe` or `:probe decider:jev`. One that has not passed does not answer a question. |
 | `:accept` | Say yes to a proposal: `:accept p3`, or `:accept` when only one is open. What it changes is written, and `:undo` takes it back. A proposal that widens what J4n may do asks twice. |
 | `:decline` | Say no to a proposal: `:decline p3`. It comes back only if its evidence has doubled. |

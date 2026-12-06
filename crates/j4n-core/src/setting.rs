@@ -32,7 +32,7 @@ pub struct SettingRow {
     pub max: Option<f64>,
     /// For `str`: the words it may hold, so an editor can offer them and an edit is checked against them; none: any words.
     pub words: Option<Vec<String>>,
-    /// False: it decides what is wired at the start, so an edit waits for the next start (`⟳ next start`); left out, it is live.
+    /// False: it decides what is wired at the start, so an edit waits for the next start (`↻ next start`); left out, it is live.
     pub live: Option<bool>,
     /// True for a switch an operator changes (Settings › Features); the rest are under All.
     pub basic: Option<bool>,

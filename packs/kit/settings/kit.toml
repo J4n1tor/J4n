@@ -46,7 +46,7 @@ live = false
 
 [[setting]]
 id = "kit.off"
-doc = "The parts of the kit that are turned off, as names with spaces between: library functions (`dedup heads`) and recipes as `recipe:<name>` (`recipe:each`). A cell that calls one is refused, and it is left out of `help(j4n)`, `j4n.recipes()` and the offer line; nothing is deleted, and taking the name out turns it on again. It acts from the next start (its row says `⟳`). J4n proposes a part for this list when no cell has used it over the last 100 cells in at least 5 tasks (`kit_use`); the operator's yes writes it. Empty by default: every part is on."
+doc = "The parts of the kit that are turned off, as names with spaces between: library functions (`dedup heads`) and recipes as `recipe:<name>` (`recipe:each`). A cell that calls one is refused, and it is left out of `help(j4n)`, `j4n.recipes()` and the offer line; nothing is deleted, and taking the name out turns it on again. It acts from the next start (its row says `↻`). J4n proposes a part for this list when no cell has used it over the last 100 cells in at least 5 tasks (`kit_use`); the operator's yes writes it. Empty by default: every part is on."
 ty = "str"
 default = ""
 live = false

@@ -131,12 +131,20 @@ auto = "lanes=orchestrate"
 [[setting]]
 basic = true
 id = "approval.inside"
-doc = "`auto` (the default): on while `lanes` is `orchestrate`, off else; `on` and `off` that you set win. On: an approval no rule has a say about (or that only the rule for an unreadable line asks, for invisible characters inside the text a here-document gives Python) is said yes to by the Gate when its effect stays inside the project, a chat's worktree or the task's own temporary folder: an edit, a test run (`cargo test`, `uv run pytest`, `npm test`), a linter, a script of the project named for a check (`scripts/verify.sh`), a remove of build folders, Python on the line that opens only files it names inside the project. A line that is inside but for the paths of some Python, built while it runs, is put to a Decider (the point `inside`), which may say `inside` or `ask`; no Decider, or an unsure one, asks you. You are still asked for anything outside the project, the network, credentials, a delete that is not of build folders, `git push`, a deploy and a remote line, and for what a rule of yours asks. The Log says who said yes: `rule:gate` (\"inside the project: …\") or `decider:<id>` (\"inside, harmless: …\"). A run that denies every ask keeps it off."
+doc = "`on` (the default) and `off`; `auto` is on while `lanes` is `orchestrate`, off else. On: an approval no rule has a say about (or that only the rule for an unreadable line asks, for invisible characters inside the text a here-document gives Python) is said yes to by the Gate when its effect stays inside the project, a chat's worktree or the task's own temporary folder: an edit, a test run (`cargo test`, `uv run pytest`, `npm test`), a linter, a script of the project named for a check (`scripts/verify.sh`), `git add`/`commit`/`switch` that keeps changes/`checkout -b`, a remove of build folders, Python on the line that opens only files it names inside the project. A line that is inside but for the paths of some Python, built while it runs, is put to a Decider (the point `inside`), which may say `inside` or `ask`; no Decider, or an unsure one, asks you. You are still asked for anything outside the project, the network, credentials, a delete that is not of build folders, a push, a deploy and a remote line, and for what a rule of yours asks (in the chat, under `approval.in_chat`). The Log says who said yes: `rule:gate` (\"inside the project: …\") or `decider:<id>` (\"inside, harmless: …\"). A run that denies every ask keeps it off."
 brief = "The Gate says yes by itself to edits and tests that stay inside the project."
 ty = "str"
-default = "auto"
+default = "on"
 words = ["auto", "on", "off"]
 auto = "lanes=orchestrate"
+
+[[setting]]
+basic = true
+id = "approval.in_chat"
+doc = "On (the default): what the Gate would ask you about (outside the project, the network, an install, a push) is not a card. The doer is told it needs your OK for that exact line, says what it needs in its own words and ends its turn, and its step shows ⏸ needs your ok. Your next line in that chat is read once for it by a quick model: a yes lets exactly that line run in the turn your line starts (or the one still running); a no, or a line about something else, lets nothing through, and the doer asks again when it tries again. What a rule blocks (a forced push, secrets, a wipe) stays blocked whatever you say. Off: each such approval is a card in Waiting on you, as before. Only for a chat's own turn on a doer that takes an answer while it runs (claude); a plan's part, a helper or another doer gets the card."
+brief = "Approvals are asked in the chat, and your words answer them."
+ty = "bool"
+default = true
 
 # Project trust (DEMO-GAME DG2b): read from the operator's mark for the folder, never from a file.
 [[setting]]

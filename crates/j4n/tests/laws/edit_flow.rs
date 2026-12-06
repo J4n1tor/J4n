@@ -83,7 +83,7 @@ fn a_setting_wired_at_the_start_says_it_waits_for_the_next_start() {
     serve.up(Up::Hello { api: j4n_proto::API });
     set(&mut serve, "setting", "chats.on", "value", json!(true));
     assert_eq!(world.front.settings_waiting(), vec!["chats.on".to_string()], "the restart card names it");
-    assert!(notes(&world).iter().any(|n| n.contains("⟳") && n.contains("applies when the running tasks finish") && !n.contains("⏎")), "{:?}", notes(&world));
+    assert!(notes(&world).iter().any(|n| n.contains("↻") && n.contains("applies when the running tasks finish") && !n.contains("⏎")), "{:?}", notes(&world));
     let row = world.front.screen().setting_rows().into_iter().find(|r| r.pointer("/id") == Value::text("chats.on")).unwrap();
     assert_eq!(row.pointer("/waits"), Value::Bool(true));
     world.close();

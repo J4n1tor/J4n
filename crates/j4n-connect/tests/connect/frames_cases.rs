@@ -49,6 +49,16 @@ fn one(line: serde_json::Value) -> Vec<RunEv> {
 
 // ---- recorded turns ----
 
+/// A Bash call J4n refused never ran: its result is J4n's answer, not output, so it makes no shell line, and the call keeps its mark.
+#[test]
+fn a_bash_call_j4n_refused_is_no_shell_line() {
+    let call = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "git push origin main"}}]}});
+    let result = |text: &str| json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu1", "is_error": true, "content": text}]}});
+    let shells = |text: &str| replay_lines(&[call.to_string(), result(text).to_string()], &BTreeMap::new()).evs.into_iter().filter(|e| matches!(e, RunEv::Shell { .. })).count();
+    assert_eq!(shells("this was not allowed: J4n's gate refused it. Needs the operator's OK: `git push origin main`"), 0);
+    assert_eq!(shells("Exit code 1\nfatal: no remote"), 1, "a line that ran and failed is still a shell line");
+}
+
 #[test]
 fn a_failed_command_is_a_shell_event_with_its_real_exit_code() {
     let r = replay("bash-exit-3-2.1.309.jsonl");

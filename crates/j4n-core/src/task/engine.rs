@@ -1561,8 +1561,10 @@ impl Engine {
         } else if ask.inband {
             self.put(parent, "task.resumed", Actor::Core, json!({ "ask": id }));
             if let Some(run) = self.live.get_mut(parent).and_then(|l| l.run.as_mut()) {
-                // a no that the Gate's rule gave carries the rule's reason to the doer, which tells its model
-                if *answer == Answer::No
+                // a no that the Gate's rule gave carries the rule's reason to the doer, which tells its model; one asked in the chat says what it needs
+                if let Some(why) = extra.get("told").and_then(Json::as_str).filter(|_| *answer == Answer::No) {
+                    let _ = tell(run.as_mut(), RunCtl::Told { local: ask.local.clone(), why: why.to_string() });
+                } else if *answer == Answer::No
                     && let (Some(act), Some(gate)) = (ask.act.as_deref(), self.asks.as_ref().and_then(|a| a.gate.as_ref()))
                     && let Verdict::Block { why, .. } = gate.check(act)
                 {
@@ -2935,7 +2937,11 @@ impl Engine {
             text: spec.question.clone(),
             shape: spec.shape.clone(),
             goal,
-            act: spec.act.as_deref().cloned(),
+            // the action is the asking task's, so a grant for that task reads it as such
+            act: spec.act.as_deref().cloned().map(|mut a| {
+                a.task.get_or_insert_with(|| parent.to_string());
+                a
+            }),
         };
         if let Some(open) = self.live.get_mut(parent).and_then(|l| l.ask.as_mut()) {
             open.walked = Some((point.clone(), q.clone()));
@@ -3018,6 +3024,10 @@ impl Engine {
                     let o = Outcome { answer: Answer::Yes, by: GATE.into(), kind: Kind::Rule, conf: Some(1.0), why: format!("allowed by grant:{grant}"), pair: Vec::new() };
                     return self.settle_machine(ask, &parent, o, "chain", spent);
                 }
+                // asked in the chat: the doer is told no and what it needs, the effect waits on the task, and the operator's next words answer it
+                if self.in_chat(&parent, ask) {
+                    return;
+                }
                 let point = self.live.get(&parent).and_then(|l| l.ask.as_ref()).and_then(|a| a.walked.as_ref()).map(|(p, _)| p.id.clone());
                 self.put(&parent, "ask.note", Actor::Core, json!({ "ask": ask, "point": point, "why": why, "pair": pair_json(&pair) }));
                 if let Some(ms) = after_ms {
@@ -3032,6 +3042,34 @@ impl Engine {
                 self.stop(&parent, Why::Failed { message: format!("nobody could answer its question: {why}") }, Actor::Core);
             }
         }
+    }
+
+    /// Under `approval.in_chat`, the approval `ask` of `parent` that was left to the operator is a no the doer is told with what it needs (so it
+    /// says it in its own words and ends its turn, as `claude -p` does), and its effect waits on the task as `pending`: the operator's next line in
+    /// the chat is read for it, and a yes there is a grant of exactly this effect for the task that line starts (`Grants::said`). Only for a
+    /// doer that takes an answer in its run (the call is refused, the run goes on) and an approval that names its effect.
+    fn in_chat(&mut self, parent: &str, ask: &str) -> bool {
+        if !self.asks.as_ref().is_some_and(|a| a.in_chat()) {
+            return false;
+        }
+        let Some(spec) = self.live.get(parent).and_then(|l| l.ask.as_ref()).filter(|a| a.id == ask).map(|a| a.spec.clone()) else { return false };
+        let Some(act) = spec.act.as_ref().filter(|_| spec.inband && matches!(spec.shape, AskShape::Approval { .. })) else { return false };
+        // only the chat's own task: the operator's next line there is its next turn, which the yes is for. A part, a helper or a task of no
+        // chat keeps the card.
+        let chat_task = self.book.get(parent).is_some_and(|r| r.spec.chat_turn());
+        if !chat_task {
+            return false;
+        }
+        let what = if act.verb == crate::gate::Verb::Shell { act.target.clone() } else { format!("{} {}", act.verb.word(), act.target) };
+        let told = format!(
+            "Needs the operator's OK: `{what}`. Do not try another way around it. Say in a sentence or two what you need it for, then end your turn: the operator answers in the chat, and a yes lets exactly this run when you try it again."
+        );
+        let pending = json!({ "ask": ask, "verb": act.verb, "target": act.target });
+        if let Err(p) = self.settle_ask(ask, parent, &spec, &Answer::No, Actor::Core, "chat", json!({ "pending": true, "told": told })) {
+            self.stop(parent, Why::Failed { message: p.msg }, Actor::Core);
+        }
+        self.put(parent, "ask.pending", Actor::Core, pending);
+        true
     }
 
     /// Under `approval.inside`, the question for the Decider of the point `inside` about the approval `ask` of `parent`: only for a line code read as

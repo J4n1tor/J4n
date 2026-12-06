@@ -180,15 +180,12 @@ fn a_cell_pyread_reads_passes_a_read_only_mode_and_one_that_writes_is_asked_for(
     let t = PyTools::new().with_gate(gate());
     let read = "import math\nvalues = [math.sqrt(n) for n in range(10)]\nsum(values)";
     let write = "open('out.txt', 'w').write('x')";
-    // read: nothing is asked in a read-only task, explicit or only guessed from its words
+    // read: nothing is asked in a read-only task
     assert_eq!(gated(&t, read, ReadOnly::Explicit), None);
-    assert_eq!(gated(&t, read, ReadOnly::Inferred), None);
-    // exec: an explicit read-only step blocks it, a guessed one asks, a task that may write is not asked
+    // exec: a read-only step blocks it, a task that may write is not asked
     let blocked = gated(&t, write, ReadOnly::Explicit).expect("blocked");
     assert_eq!(blocked.0, 100);
     assert!(blocked.1.contains("open('out.txt'") && !blocked.1.contains("only reads"), "{}", blocked.1);
-    let asked = gated(&t, write, ReadOnly::Inferred).expect("asked");
-    assert!((1..100).contains(&asked.0), "{asked:?}");
     assert_eq!(gated(&t, write, ReadOnly::No), None);
     // the Gate reads the cell as the line it is: a cell that names a credentials file is refused whoever asks
     let secret = gated(&t, "open('/home/me/.ssh/id_rsa').read()", ReadOnly::No).expect("a secret is not read by a cell");

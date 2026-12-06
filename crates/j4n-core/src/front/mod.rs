@@ -19,6 +19,7 @@ pub mod acct;
 pub mod accounts;
 pub mod archive;
 pub mod chat;
+pub mod consent;
 pub mod chats;
 pub mod checkmode;
 pub mod messages;
@@ -526,6 +527,8 @@ struct Core {
     restart: std::sync::atomic::AtomicBool,
     /// An edit that acts only in a new process was made: `j4n serve` starts itself again once nothing works.
     owed: std::sync::atomic::AtomicBool,
+    /// The effects a doer was told need the operator's OK, waiting for their words in the chat (`consent`).
+    consent: consent::Consent,
     /// The pack `shape`'s desk: the switch, the card and the notes kept; none, and a line is what was typed.
     desk: Option<Arc<dyn Desk>>,
     /// The Log as rows for a screen that shows it; read from the files when a screen first watches it, and kept as events are written.
@@ -663,7 +666,7 @@ impl Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { consent: Default::default(), envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -810,10 +813,10 @@ impl Front {
         Said::Refused(why)
     }
 
-    /// What an edit says. One that acts only in a new process (`⟳`) makes a fresh start owed: J4n starts itself again once nothing
+    /// What an edit says. One that acts only in a new process (`↻`) makes a fresh start owed: J4n starts itself again once nothing
     /// works, and a screen attached to it comes back by itself, so nobody is asked to restart.
     pub(super) fn said_edit(&self, thread: &str, words: &str, tone: &str) {
-        if words.contains('⟳') {
+        if words.contains('↻') {
             self.0.owed.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         self.note(thread, words, tone);
@@ -929,6 +932,8 @@ impl Front {
             return Said::Refused("the Log does not take events".into());
         }
         self.0.who.said();
+        // what a doer was told needs the operator's OK is answered by these words before they go on
+        self.consent(thread, text);
         // a feature the line would use that lacks what it needs says so before it acts
         self.need_check(thread);
         self.plan_collect(thread);
@@ -1967,7 +1972,7 @@ impl Front {
             }
             Ok(crate::proposal::Edited::Done { id: made, .. }) => {
                 let all = if to == crate::change::Where::Home { " for every project" } else { "" };
-                self.said_edit(thread, &format!("{id} is {}{all} · ⟳ {AFTER} (`:undo {made}` takes it back)", if on { "on" } else { "off" }), "dim");
+                self.said_edit(thread, &format!("{id} is {}{all} · ↻ {AFTER} (`:undo {made}` takes it back)", if on { "on" } else { "off" }), "dim");
                 if !ready.is_empty() {
                     let ids: Vec<&str> = ready.iter().map(|s| s.id.as_str()).collect();
                     self.note(thread, &format!("ready to go {}: {}", if on { "writes" } else { "takes back" }, ids.join(", ")), "dim");

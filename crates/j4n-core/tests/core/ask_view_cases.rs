@@ -124,7 +124,7 @@ fn the_facts_are_what_the_effect_carries_and_nothing_else() {
     let mut act = shell();
     act.site = Some("/home/me/work/proj/".into());
     act.inside = Some(false);
-    act.read_only = ReadOnly::Inferred;
+    act.read_only = ReadOnly::Explicit;
     act.usd = 0.5;
     let (_f, mut s, _) = asked(Some(act));
     let facts = open_one(&mut s).facts;

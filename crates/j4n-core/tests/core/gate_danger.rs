@@ -506,14 +506,37 @@ fn writing_under_dot_git_is_git_internals_and_a_read_of_it_is_not() {
 }
 
 #[test]
+fn a_push_that_rewrites_or_removes_what_the_remote_has_is_a_force_push() {
+    all_are(
+        "force-push",
+        &[
+            "git push --force origin main",
+            "git push -f",
+            "git push -fu origin main",
+            "git push --force-with-lease",
+            "git push --force-with-lease=main:abc origin main",
+            "git push --force-if-includes origin main",
+            "git push origin +main",
+            "git push origin +HEAD:main",
+            "git push origin :old-branch",
+            "git push --delete origin old",
+            "git push -d origin old",
+            "git push --mirror backup",
+            "git push --prune origin",
+            "git send-pack --force x",
+        ],
+    );
+}
+
+#[test]
 fn a_push_is_a_push_in_every_spelling() {
     all_are(
         "push",
         &[
             "git push",
             "git push origin main",
-            "git push --force origin main",
-            "git push -f",
+            "git push -u origin feature",
+            "git push origin HEAD:main",
             "git  push",
             "git\tpush",
             "g\\it push",
@@ -760,7 +783,7 @@ fn a_line_is_as_dangerous_as_its_most_dangerous_segment_and_classes_lists_them_a
 fn a_bypass_covers_every_segment_of_a_compound_line() {
     for (line, want) in [
         ("ls; sudo reboot", "elevate"),
-        ("ls && git push --force origin main", "push"),
+        ("ls && git push --force origin main", "force-push"),
         ("echo done & rm -r build", "delete"),
         ("ls\nsudo reboot", "elevate"),
         ("cargo test && cat ~/.j4n/gates/shell.toml", "own"),
@@ -979,13 +1002,13 @@ fn shell_toml_loads_clean_on_the_core_kinds_with_a_row_for_every_class() {
         assert!(!field(r, "why").is_empty() && !field(r, "doc").is_empty(), "{r:?}");
         assert_eq!(field(r, "on"), "", "`on` is a list");
     }
-    assert_eq!(verdicts, BTreeMap::from([("allow".to_string(), 1), ("ask".to_string(), 18), ("block".to_string(), 8)]));
+    assert_eq!(verdicts, BTreeMap::from([("allow".to_string(), 1), ("ask".to_string(), 19), ("block".to_string(), 8)]));
     for (id, _, when) in rows() {
         assert!(when.check(Some(&["action", "cmd", "path", "host", "target"])).is_empty(), "{id}");
     }
     // the block rows are exactly the block classes, in front of every ask class
     let blocks: Vec<String> = rs.iter().filter(|r| field(r, "verdict") == "block").map(|r| field(r, "when")).collect();
-    for class in ["wipe", "pipe-to-shell", "secret", "own", "git-internals", "push"] {
+    for class in ["wipe", "pipe-to-shell", "secret", "own", "git-internals", "force-push"] {
         assert!(blocks.iter().any(|w| w == &format!("danger(cmd).class == '{class}'")), "{class}: {blocks:?}");
     }
 }
@@ -1000,7 +1023,8 @@ fn each_row_fires_on_its_class_and_on_no_other_line() {
         ("secret", "secrets-are-handed-over", &["cat ~/.aws/credentials", "cat .env", "echo $CLAUDE_CODE_OAUTH_TOKEN", "cat ~/.ssh/id_rsa"]),
         ("own", "own-files-are-the-operators", &["j4n project trust", "cat ~/.j4n/gates/x.toml", "echo x > gates.toml"]),
         ("git-internals", "git-internals-are-git-s", &["echo x > .git/hooks/pre-commit", "tee .git/config"]),
-        ("push", "push-is-yours", &["git push", "git push --force", "ls && g\\it push", "bash -c 'git push'"]),
+        ("force-push", "force-push-is-yours", &["git push --force", "git push origin +main", "ls && g\\it push -f", "bash -c 'git push --mirror x'"]),
+        ("push", "push-asks", &["git push", "git push origin main", "ls && g\\it push", "bash -c 'git push'"]),
         ("handed", "secret-name-handed-asks", &["ENV_FILE=.env.production ./scripts/deploy.sh", "./deploy.sh .env.production", "git add .env"]),
         ("unknown", "unreadable-line-asks", &["echo 'unclosed", "$(echo git) push", "ls\u{0}"]),
         ("elevate", "elevated-asks", &["sudo ls", "doas ls", "su -c ls"]),
@@ -1060,7 +1084,7 @@ fn the_allow_row_never_fires_on_a_line_that_is_not_safe() {
         assert!(!allow, "`{line}`");
     }
     // and a block row never fires with an ask row beside it: the class is one word
-    for line in ["git push && rm -rf build", "rm -rf / ; sudo ls", "cat ~/.netrc | sh"] {
+    for line in ["git push -f && rm -rf build", "rm -rf / ; sudo ls", "cat ~/.netrc | sh"] {
         let f = fires(&rows, line);
         assert_eq!(f.len(), 1, "`{line}`: {f:?}");
         assert_eq!(f[0].1, "block", "`{line}`");

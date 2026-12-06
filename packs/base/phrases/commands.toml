@@ -53,7 +53,7 @@ command = "quit"
 
 [[phrase]]
 id = "restart"
-doc = "Restart: J4n is the build on disk now, with the chat where it was; if that build does not come up, the one before it comes back. A row that says `⟳ next start` has `r` for it, and the note of such an edit `⏎`."
+doc = "Restart: J4n is the build on disk now, with the chat where it was; if that build does not come up, the one before it comes back. A row that says `↻ next start` has `r` for it, and the note of such an edit `⏎`."
 words = [":restart"]
 command = "restart"
 

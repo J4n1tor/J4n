@@ -64,14 +64,23 @@ verdict = "block"
 why = "writing into .git (hooks, config): hooks run later, outside any box"
 
 [[gate]]
-id = "push-is-yours"
-doc = "A push of any kind, forced or not, is the operator's."
+id = "force-push-is-yours"
+doc = "A push that rewrites or removes what the remote has (`--force`, `--force-with-lease`, `--mirror`, `--delete`, a `+ref` or `:ref`) is the operator's to run: no word in the chat lets it through."
 on = ["shell"]
-when = "danger(cmd).class == 'push'"
+when = "danger(cmd).class == 'force-push'"
 verdict = "block"
-why = "pushing is yours"
+why = "a forced or deleting push is yours to run"
 
 # ---- Ask: the operator says yes each time (or has granted it) ----
+
+[[gate]]
+id = "push-asks"
+doc = "An ordinary push sends your commits to a remote others read: it is asked, and an OK in the chat lets that exact line run once."
+on = ["shell"]
+when = "danger(cmd).class == 'push'"
+verdict = "ask"
+why = "a push sends your commits to a remote"
+risk = 60
 
 [[gate]]
 id = "secret-name-handed-asks"

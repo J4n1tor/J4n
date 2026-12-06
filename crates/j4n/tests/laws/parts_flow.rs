@@ -361,10 +361,14 @@ fn verdict(g: &Gates, actor: &str, line: &str) -> Verdict {
 }
 
 #[test]
-fn push_is_refused_whoever_asks_and_the_pack_allows_only_its_own_add_and_commit() {
+fn push_is_never_the_parts_own_and_the_pack_allows_only_its_own_add_and_commit() {
     let g = gates();
-    for push in ["git push", "git push origin trunk", "git push --force origin trunk", "git -C . push", "git add -- a.txt && git push"] {
-        assert!(matches!(verdict(&g, "parts", push), Verdict::Block { ref by, .. } if by == "push-is-yours"), "{push}: {:?}", verdict(&g, "parts", push));
+    // an ordinary push is the operator's to say yes to, a forced one is refused, whoever asks
+    for push in ["git push", "git push origin trunk", "git -C . push", "git add -- a.txt && git push"] {
+        assert!(matches!(verdict(&g, "parts", push), Verdict::Ask { ref by, .. } if by == "push-asks"), "{push}: {:?}", verdict(&g, "parts", push));
+    }
+    for push in ["git push --force origin trunk", "git push origin +trunk", "git add -- a.txt && git push -f"] {
+        assert!(matches!(verdict(&g, "parts", push), Verdict::Block { ref by, .. } if by == "force-push-is-yours"), "{push}: {:?}", verdict(&g, "parts", push));
     }
     let row = |v: Verdict| matches!(v, Verdict::Allow { ref by } if by == "parts-commits-its-part");
     let commit = j4n_parts::git::line(&["git", "commit", "-m", "J4n part a1: write a.txt alpha", "-m", "gate: `test -f a.txt` — green", "-m", "> it's done", "--", "a.txt"].map(String::from));

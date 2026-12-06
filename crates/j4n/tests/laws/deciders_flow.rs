@@ -163,7 +163,7 @@ fn a_key_typed_for_the_decider_makes_it_answer_the_next_point_in_the_same_run_af
     assert!(passed < answered, "it answered after its probes passed");
     // its Providers row says the key is kept, and waits for no start
     let row = row_text(&world, "typesafe");
-    assert!(row.contains("set · J4n file") && !row.contains('⟳') && !row.contains("next start"), "{row}");
+    assert!(row.contains("set · J4n file") && !row.contains('↻') && !row.contains("next start"), "{row}");
     // nothing of either key: the Log (the probe's misses, the notes), and every frame drawn
     frames.push(op.look());
     let log = log_text(&world);
@@ -209,7 +209,7 @@ fn a_key_typed_for_a_connector_that_is_not_on_says_what_turns_it_on() {
     assert!(std::fs::read_to_string(d.j4n_home().join("keys/mine")).is_ok_and(|k| k == RIGHT), "the key is kept all the same");
     // its row waits for its switch, not for a start
     let row = row_text(&world, "mine");
-    assert!(row.contains("set · J4n file") && !row.contains('⟳'), "{row}");
+    assert!(row.contains("set · J4n file") && !row.contains('↻'), "{row}");
     let log = log_text(&world);
     assert!(!log.contains(&RIGHT[..12]), "{log}");
     assert!(frames.iter().all(|f| !f.contains(&RIGHT[..12])));

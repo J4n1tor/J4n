@@ -6,7 +6,7 @@
 //!
 //! What it holds to: (1) the test writes no file into HOME, the project or the J4n folder: only J4n does (the stand-in `claude` the test puts
 //! on the PATH lives outside HOME, and its login is the program's own answer, not a file); (2) Grow holds no row for any operator edit, only
-//! the one J4n drafted; (3) nothing waited for a restart unless its row said `⟳`, and the restart card's key restarted it; (4) every refusal
+//! the one J4n drafted; (3) nothing waited for a restart unless its row said `↻`, and the restart card's key restarted it; (4) every refusal
 //! met on the way carried the key that leads on. What the walk does not drive is named in the `walk` rows' note.
 //!
 //! And law 11's own check: every `[[command]]` of every pack resolves to a row of the palette.
@@ -129,7 +129,7 @@ fn edited(project: &Path, what: &str, w: &mut Walk) {
 /// The walk: the screen, and what it met on the way.
 struct Walk {
     t: Tty,
-    /// The restart cards that came up, and the rows that said `⟳` before them.
+    /// The restart cards that came up, and the rows that said `↻` before them.
     cards: usize,
 }
 
@@ -184,7 +184,7 @@ impl Walk {
     fn no_card(&mut self, after: &str) {
         thread::sleep(Duration::from_millis(300));
         let s = self.t.screen();
-        assert!(!s.contains(CARD), "{after} asked for a restart, and its row did not say ⟳:\n{s}");
+        assert!(!s.contains(CARD), "{after} asked for a restart, and its row did not say ↻:\n{s}");
     }
 }
 
@@ -234,7 +234,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.tab("Chat");
 
     // `:chats` while they are off is refused with the key that turns them on; ⏎ on the empty composer does it, and the note
-    // that answers says it waits for the next start, with ⏎ to restart (`⟳`). It is not pressed: the pack below asks for the same.
+    // that answers says it waits for the next start, with ⏎ to restart (`↻`). It is not pressed: the pack below asks for the same.
     w.keys(b":chats\r");
     w.see("the refusal that leads", |s| flat(s).contains("the chats are off") && flat(s).contains("⏎ turns them on"));
     w.keys(ENTER);
@@ -251,6 +251,14 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.see("tabs.all changed", |s| s.lines().any(|l| l.contains("tabs.all") && l != before));
     w.no_card("tabs.all");
     assert!(!w.line("tabs.all").contains("next start"), "tabs.all is live: {}", w.line("tabs.all"));
+    w.keys(ESC);
+    // approvals as cards (asking in the chat off), live too: the walk answers a card further on
+    w.sub("Features");
+    w.find("approval.in_chat");
+    let before = w.line("approval.in_chat");
+    w.keys(b" ");
+    w.see("approval.in_chat changed", |s| s.lines().any(|l| l.contains("approval.in_chat") && l != before));
+    w.no_card("approval.in_chat");
     w.keys(ESC);
 
     // Settings › Look, the palette's next word with `n`: live (`Down::Theme`), a Change and no Grow row
@@ -309,7 +317,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.keys(b" ");
     w.see("the card that names what accounts widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes · n no"));
     w.keys(b"y");
-    w.see("the row says ⟳ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("accounts") && l.contains("on ⟳")));
+    w.see("the row says ↻ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("accounts") && l.contains("on ↻")));
     w.keys(ESC);
     // a second esc clears the find that is still on the list
     w.keys(ESC);
@@ -318,8 +326,8 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     // agent (the own agent: connectors on a gateway key) widens what J4n may do: the card names it, and `y` is the whole of it, with no Grow row
     w.see("the card that names what agent widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes · n no"));
     w.keys(b"y");
-    let s = w.see("the row says ⟳ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("agent") && l.contains("on ⟳")));
-    assert!(s.contains("agent · ⟳ next start"), "the card names the row that waits: {s}");
+    let s = w.see("the row says ↻ and the restart card is up", |s| s.contains(CARD) && s.lines().any(|l| l.contains("agent") && l.contains("on ↻")));
+    assert!(s.contains("agent · ↻ next start"), "the card names the row that waits: {s}");
     w.cards += 1;
     w.keys(ENTER);
     // the second J4n: the chats are on (the list is pinned, which only a start does), and on Settings › Packs the pack agent is on and
@@ -328,7 +336,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.tab("Settings");
     w.sub("Packs");
     w.find("agent");
-    w.see("the pack agent on", |s| s.lines().any(|l| l.contains("agent") && l.contains(" on ") && !l.contains("⟳")));
+    w.see("the pack agent on", |s| s.lines().any(|l| l.contains("agent") && l.contains(" on ") && !l.contains("↻")));
     w.keys(ESC);
 
     // the pack accounts is on: Agents › Add account and what follows
@@ -444,7 +452,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     // the pack that widens was said yes to on the card, and the edit keeps what it widened
     assert!(edits.iter().any(|e| e["data"]["what"][0] == "enable agent" && e["data"]["widens"].is_array()), "{edits:?}");
     assert_eq!(kind(&evs, "proposal.accepted").len(), 1, "the proposal J4n drafted was accepted");
-    // (3) the one restart came from the card's key, after a row said ⟳; the second J4n started
+    // (3) the one restart came from the card's key, after a row said ↻; the second J4n started
     assert_eq!(w.cards, 1);
     // (4) every refusal met carried its key: a note of warning said while the walk went on has an act; the notices of the start are no refusal
     let refusals: Vec<&Json> = kind(&evs, "chat.note").into_iter().filter(|e| e["data"]["tone"] == "warn" && !e["data"]["text"].as_str().unwrap_or_default().starts_with("j4n: ")).collect();
@@ -567,7 +575,7 @@ fn setup_from_an_empty_home_to_a_proven_chat_is_keys_only_and_no_frame_shows_a_s
     keys(&mut op, vec![press(KeyCode::Char('o'))]);
     op.until("the card that names what the Decider widens", |s| flat(s).contains("widens what J4n may do") && s.contains("y yes"));
     keys(&mut op, vec![press(KeyCode::Char('y'))]);
-    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ⟳"));
+    op.until("the step says it waits for the next start", |s| s.contains("on from the next start · ↻"));
     // the row that waits has the key that restarts now, on the page itself
     op.until("the key that restarts", |s| s.lines().next_back().is_some_and(|l| l.contains("r restart now")));
     keys(&mut op, vec![press(KeyCode::Char('r'))]);

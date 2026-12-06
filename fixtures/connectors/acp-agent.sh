@@ -42,7 +42,7 @@ while IFS= read -r line; do
         *'"text":"ask'*|*'"text":"push'*)
           update '{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking it over"}}'
           chunk "Let me run it. "
-          cmd="make build"; [ -n "${line##*\"text\":\"ask*}" ] && cmd="git push origin main"
+          cmd="make build"; [ -n "${line##*\"text\":\"ask*}" ] && cmd="git push --force origin main"
           update "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"c1\",\"title\":\"Run $cmd\",\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"$cmd\"}}"
           say "{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"sess-1\",\"toolCall\":{\"toolCallId\":\"c1\",\"title\":\"Run $cmd\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"$cmd\"}},\"options\":[{\"optionId\":\"allow\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},{\"optionId\":\"deny\",\"name\":\"Reject\",\"kind\":\"reject_once\"}]}}"
           IFS= read -r resp

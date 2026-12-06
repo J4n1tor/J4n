@@ -210,6 +210,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     // what the completion reads of the Log: a fold, so the first key after a start reads none of it
     let heard = j4n_core::front::complete::Heard::new();
     notices.extend(folds.add(Box::new(heard.clone()), log.head()).iter().map(ToString::to_string));
+    // what waits for the operator's words in a chat: a fold, so a restart finds it
+    let consent = j4n_core::front::consent::Consent::new();
+    notices.extend(folds.add(Box::new(consent.clone()), log.head()).iter().map(ToString::to_string));
     // where each turn of a chat begins: a screen that comes reads its last turns, not the Log
     let turns = j4n_core::front::turns::Turns::new();
     notices.extend(folds.add(Box::new(turns.clone()), log.head()).iter().map(ToString::to_string));
@@ -378,7 +381,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let asks = Asks::new(pts, registry, state.clone()).with_gate(gate.clone());
     let says = j4n_core::answer::point::says(&tables);
     let prober = Prober::new(log.clone(), asks.registry.clone(), probes, points, state).with_says(says.clone()).with_record(j4n_core::answer::record::Record::at(&home));
-    let asks = asks.with_prober(prober).with_says(says).with_probe_wait(std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0))).headless(policy == Approval::Deny).full(policy == Approval::Full);
+    let asks = asks.with_prober(prober).with_says(says).with_probe_wait(std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0))).with_in_chat(settings.flag("approval.in_chat", true)).headless(policy == Approval::Deny).full(policy == Approval::Full);
     // a charter answers only where the operator is there to be asked about the rest: a screen, or a piped run that asks, never a run that denies or says yes to all
     let asks = if interactive || policy == Approval::Ask { asks.with_charters(charters.clone()) } else { asks };
     // the Gate's switches (`approval.inside`, `approval.allow`) start by the same tune a settings edit runs, so start and edit cannot drift
@@ -848,7 +851,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
         j4n_core::front::fonts::warm(); // what the marks' `auto` comes to is looked for while the rest starts
     }
     // each builder makes the core anew, so what holds the front weakly (the shelf, the mailbox, the hooks below) is given it after all of them
-    let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_heard(heard).with_turns(turns).with_live(live, live_plans, reload);
+    let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_heard(heard).with_consent(consent).with_turns(turns).with_live(live, live_plans, reload);
     let front = if let Some((desk, _, _)) = shape { front.with_desk(desk) } else { front };
     let front = front.with_librarian(&shelf).with_post(&mailbox);
     // the rule that answers for a signed charter asks this program for the Gate, the clock, the tree of a task and what a tree has spent

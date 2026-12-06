@@ -394,7 +394,7 @@ impl Front {
 
     /// The doer and model of the intake read: the ones `intake.read_doer` and `intake.read_model` name, else the first of [`INTAKE_AUTO`] that is ready.
     /// `None`: no doer can read, or the read's doer is claude and the thread already has its doer (claude is too slow to hold every line).
-    fn intake_pin(&self, thread: &str) -> Option<super::Pin> {
+    pub(super) fn intake_pin(&self, thread: &str) -> Option<super::Pin> {
         let (cfg, ready) = (self.0.cfg(), self.0.who.ready_known("scout", &[]));
         let named = |w: &str| Some(w.to_string()).filter(|w| !w.is_empty());
         let pin = match named(&cfg.intake.doer) {

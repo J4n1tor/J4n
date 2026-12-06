@@ -173,7 +173,7 @@ fn a_setting_that_is_not_one_of_the_words_is_refused_and_the_words_are_named() {
 
 #[test]
 fn every_slot_has_a_glyph_in_every_tier() {
-    assert_eq!(Slot::ALL.len(), 130);
+    assert_eq!(Slot::ALL.len(), 131);
     let names: std::collections::BTreeSet<_> = Slot::ALL.iter().map(|s| s.name()).collect();
     assert_eq!(names.len(), Slot::ALL.len(), "a slot name is used once");
     for slot in Slot::ALL {

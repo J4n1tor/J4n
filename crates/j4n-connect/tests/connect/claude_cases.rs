@@ -714,9 +714,9 @@ fn what_the_gate_blocks_claude_is_told_no_and_nobody_is_asked() {
     let id = rig.spawn("push it");
     done(&rig, &id);
     // the model is told the rule's own words, not only that it was refused
-    assert_eq!(responses(&rig), vec![json!({ "behavior": "deny", "message": "this was not allowed: J4n's gate refused it. pushing is yours" })]);
+    assert_eq!(responses(&rig), vec![json!({ "behavior": "deny", "message": "this was not allowed: J4n's gate refused it. a forced or deleting push is yours to run" })]);
     let verdicts = events(&rig, &id, "gate.verdict");
-    assert!(matches!(&verdicts[..], [v] if v["verdict"] == "block" && v["verb"] == "shell" && v["target"] == "git push origin main"), "{verdicts:?}");
+    assert!(matches!(&verdicts[..], [v] if v["verdict"] == "block" && v["verb"] == "shell" && v["target"] == "git push --force origin main"), "{verdicts:?}");
 }
 
 #[test]

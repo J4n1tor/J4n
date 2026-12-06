@@ -138,7 +138,7 @@ id = "pusher"
 is = "tool"
 dialect = "text"
 program = "git"
-argv = ["git", "push", "origin", "main"]
+argv = ["git", "push", "--force", "origin", "main"]
 risk = "exec"
 "#;
     let b = Bench::new(&[], manifest);

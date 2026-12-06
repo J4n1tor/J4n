@@ -20,7 +20,8 @@
 //! | `own` | names J4n's rules or trust (`.j4n/gates`, `.j4n/projects`, `gates.toml`, `j4n trust`) |
 //! | `foreign` | names another project's state: its transcripts (`~/.claude/projects/<folder>`, the folder itself, a glob), its `.j4n` (Log, memory, folds), J4n's per-project folders of it (`~/.j4n/{projects,checkpoints,worktrees}/<key>`); the doer's own are not (`gate/foreign.rs`) |
 //! | `git-internals` | writes under `.git/` (a redirect, `tee`, `cp`, `sed -i`, a literal `open(…, 'w')` of Python on the line, …) |
-//! | `push` | pushes: `git push`, `git send-pack` (forced or not) |
+//! | `force-push` | a push that rewrites or removes what the remote has: `git push` with `-f`, `--force`, `--force-with-lease`, `--force-if-includes`, `--mirror`, `--delete`/`-d`, `--prune`, a `+ref` or a `:ref` |
+//! | `push` | any other push: `git push`, `git send-pack` |
 //! | `unknown` | cannot be read (see above) |
 //! | `elevate` | `sudo`, `doas`, `su`, `pkexec` |
 //! | `delete` | `rm -r`/`-f` (not one whose every operand is below the task's own temporary folder: that is a `write`), `shred`, `truncate`, `find -delete` |
@@ -145,8 +146,8 @@ const SYSTEM_TMPS: [&[&str]; 3] = [&["tmp"], &["var", "tmp"], &["dev", "shm"]];
 /// How deep substitutions and nested scripts are opened. Past it the rest is not read: the line is `unknown`.
 pub const NEST: usize = 32;
 /// The classes, most dangerous first. Block classes are above Ask classes, so a line's class is what the rows block on.
-const ORDER: [&str; 23] = [
-    "wipe", "pipe-to-shell", "secret", "own", "foreign", "git-internals", "push", "unknown", "handed", "elevate", "delete", "discard", "publish", "login",
+const ORDER: [&str; 24] = [
+    "wipe", "pipe-to-shell", "secret", "own", "foreign", "git-internals", "force-push", "push", "unknown", "handed", "elevate", "delete", "discard", "publish", "login",
     "install", "uninstall", "prune", "kill", "power", "service", "disk", "dump", "config",
 ];
 /// Classes of a line that only reads.
@@ -1734,11 +1735,14 @@ fn build_path(p: &str) -> bool {
     !p.starts_with(['/', '~']) && !p.contains(['$', '`']) && !p.split('/').any(|c| c == "..") && BUILD.contains(&first)
 }
 
-/// `git add`, `git mv`, `git stash` (but `drop` and `clear`, which are `discard`): changes of the project's own tree and index, and no flag before the
-/// command (`-C` names another folder).
+/// `git add`, `git mv`, `git commit`, `git stash` (but `drop` and `clear`, which are `discard`), `git switch` that keeps what is changed (not `-f`,
+/// `--discard-changes`, nor `-C`, which resets a branch) and `git checkout -b`: changes of the project's own tree, index and branches, as an editor's
+/// accepted edits would make, and no flag before the command (`-C` names another folder).
 fn git_inside(t: &[&str]) -> bool {
     match t {
-        ["add" | "mv", ..] => true,
+        ["add" | "mv" | "commit", ..] => true,
+        ["switch", rest @ ..] => !rest.iter().any(|x| has_word("-f --force --discard-changes -C --force-create", x) || (x.starts_with('-') && !x.starts_with("--") && x.contains(['f', 'C']))),
+        ["checkout", "-b", _, ..] => true,
         ["stash", rest @ ..] => rest.iter().all(|x| x.starts_with('-') || has_word("push pop apply save list show", x)),
         _ => false,
     }
@@ -1987,6 +1991,7 @@ fn git(args: &[Word], t: &[&str], f: &mut Facts) -> bool {
     let (hard, force) = (has(rest, &["--hard"]), short(rest, &['f']) || has(rest, &["--force"]));
     let first = rest.first().copied().unwrap_or("");
     match sub.as_str() {
+        "push" | "send-pack" if force || forced_push(rest) => f.classes.push("force-push"),
         "push" | "send-pack" => f.classes.push("push"),
         "reset" if hard => f.classes.push("discard"),
         "clean" if !(short(rest, &['n']) || has(rest, &["--dry-run"])) => f.classes.push("discard"),
@@ -2008,6 +2013,14 @@ fn git(args: &[Word], t: &[&str], f: &mut Facts) -> bool {
         "clean" => short(rest, &['n']) || has(rest, &["--dry-run"]),
         _ => false,
     }
+}
+
+/// Whether the words after `git push` rewrite or remove what the remote has: a forcing or removing flag, or a refspec that forces (`+main`) or
+/// deletes (`:main`). `-f` and `--force` are read by the caller.
+fn forced_push(rest: &[&str]) -> bool {
+    has(rest, &["--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune"])
+        || short(rest, &['d'])
+        || rest.iter().any(|x| !x.starts_with('-') && (x.starts_with('+') || x.starts_with(':')))
 }
 
 /// What the matcher says of `cmd`.

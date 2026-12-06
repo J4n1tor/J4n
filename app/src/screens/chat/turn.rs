@@ -647,7 +647,8 @@ pub(super) fn step_el(t: &Tokens, step: &Step, project: &str, open: bool) -> Div
     })
 }
 
-/// The answer to the approval a step needed, at its line's end: `✓`, `✓ you`, `✗`, `⏸ needs your ok`; who said it on hover.
+/// The answer to the approval a step needed, at its line's end: `✓`, `✓ you`, `✗`, `‖ needs your ok`; who said it on hover. In the mono face, which
+/// has every one of these glyphs (the text face has none of them).
 fn mark_el(t: &Tokens, key: &str, m: StepMark) -> AnyElement {
     let colour = match m {
         StepMark::Allowed | StepMark::You => t.ok,
@@ -657,6 +658,7 @@ fn mark_el(t: &Tokens, key: &str, m: StepMark) -> AnyElement {
     div()
         .id(eid(key, "mark"))
         .flex_none()
+        .font_family(MONO_FONT)
         .text_color(colour)
         .child(m.words())
         .tooltip(move |_, cx| cx.new(|_| crate::shell::Tip(m.why().into())).into())

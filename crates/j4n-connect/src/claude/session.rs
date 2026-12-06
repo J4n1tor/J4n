@@ -315,8 +315,8 @@ impl Session {
                 (Answer::Yes, false) => json!({ "behavior": "allow", "updatedInput": head.allowed_input() }),
                 (Answer::No, false) => {
                     let message = match lock(&self.inner.told).remove(local) {
-                        Some(why) => format!("this was not allowed: J4n's gate refused it. {why}"),
-                        None => "this was not allowed".to_string(),
+                        Some(why) => format!("{}: J4n's gate refused it. {why}", super::frames::REFUSED),
+                        None => super::frames::REFUSED.to_string(),
                     };
                     json!({ "behavior": "deny", "message": message })
                 }

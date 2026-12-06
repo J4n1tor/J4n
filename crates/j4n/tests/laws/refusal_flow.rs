@@ -101,7 +101,7 @@ fn a_command_of_a_pack_that_is_off_leads_to_turning_it_on() {
     op.type_line(":skills");
     op.until("the refusal", |s| flat(s).contains("the pack skills is not on") && flat(s).contains("⏎ turns it on"));
     op.press(vec![press(KeyCode::Enter)]);
-    op.until("the pack on once the running tasks finish", |s| flat(s).contains("skills is on · ⟳ applies when the running tasks finish"));
+    op.until("the pack on once the running tasks finish", |s| flat(s).contains("skills is on · ↻ applies when the running tasks finish"));
     assert!(world.front.proposer().unwrap().proposals().rows().is_empty(), "the operator's edit, no Grow row");
     // Settings › Packs has the same key on the row
     let packs = world.front.screen().pack_rows();

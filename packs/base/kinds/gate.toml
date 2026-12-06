@@ -11,7 +11,7 @@ id = "gate"
 doc = "A rule of the Gate: for which effects it applies, when, and what it says. Block beats Ask beats Allow."
 untrusted = "tighten"
 examples = [
-  { id = "push-is-yours", doc = "Pushing is the operator's.", on = ["shell"], when = "danger(cmd).class == 'push'", verdict = "block", why = "pushing is yours" },
+  { id = "force-push-is-yours", doc = "A forced push is the operator's.", on = ["shell"], when = "danger(cmd).class == 'force-push'", verdict = "block", why = "a forced push is yours to run" },
   { id = "writes-outside-ask", doc = "A write outside the project asks.", on = ["write"], when = "not (action.inside == true)", verdict = "ask", why = "this is outside the project", risk = 40 },
 ]
 

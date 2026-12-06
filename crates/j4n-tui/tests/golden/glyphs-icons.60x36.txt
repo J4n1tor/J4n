@@ -17,20 +17,20 @@
  󰇮        message      󰗑        decide
  󰗑        decide-off   󰑖        round
  󰄬        yes          󰅖        no
- ▸        fold-closed  ▾        fold-open
- ⇥        hint         ~        made
- 󰯌        pane         │        pipe-bar
- ├─       pipe-tee     ╰─       pipe-elbow
- ╭─       pipe-top     └─       pipe-square
- ·        airy-top     ›        airy-child
- ▌        you-cap-l    ▐        you-cap-r
- ├        branch-tee   ╰        branch-elbow
- └        branch-square┆        hang-bar
- ┃        focus        ╭        box-tl
- ╮        box-tr       ╰        box-bl
- ╯        box-br       ┌        pop-tl
- ┐        pop-tr       └        pop-bl
- ┘        pop-br       ─        box-h
- │        box-v        ╌        rule-dashed
- ▔        rule-top     ━        rule-heavy
- ▕        fill-left    ▏        fill-right
+ ⏸        wait         ▸        fold-closed
+ ▾        fold-open    ⇥        hint
+ ~        made         󰯌        pane
+ │        pipe-bar     ├─       pipe-tee
+ ╰─       pipe-elbow   ╭─       pipe-top
+ └─       pipe-square  ·        airy-top
+ ›        airy-child   ▌        you-cap-l
+ ▐        you-cap-r    ├        branch-tee
+ ╰        branch-elbow └        branch-square
+ ┆        hang-bar     ┃        focus
+ ╭        box-tl       ╮        box-tr
+ ╰        box-bl       ╯        box-br
+ ┌        pop-tl       ┐        pop-tr
+ └        pop-bl       ┘        pop-br
+ ─        box-h        │        box-v
+ ╌        rule-dashed  ▔        rule-top
+ ━        rule-heavy   ▕        fill-left

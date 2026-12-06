@@ -364,6 +364,17 @@ impl Kept {
 
 impl Front {
     /// The same front, its completion reading the Log from `heard`, a fold the host keeps.
+    /// The fold of the effects that wait for the operator's words, as the host keeps it.
+    pub fn with_consent(self, consent: super::consent::Consent) -> Front {
+        match Arc::try_unwrap(self.0) {
+            Ok(mut core) => {
+                core.consent = consent;
+                Front(Arc::new(core))
+            }
+            Err(shared) => Front(shared),
+        }
+    }
+
     pub fn with_heard(self, heard: Heard) -> Front {
         match Arc::try_unwrap(self.0) {
             Ok(mut core) => {

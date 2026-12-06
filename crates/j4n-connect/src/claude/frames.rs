@@ -142,6 +142,10 @@ pub struct HookCall {
 /// The callback id J4n registers its Stop hook under, in the `initialize` it sends first.
 pub const STOP_HOOK: &str = "j4n-stop";
 
+/// How J4n's answer to a permission question it refused begins (`Session::answer`). A Bash result that begins so is that answer, not
+/// output: the line never ran, so it is no shell line, and its call keeps the mark the Gate gave it (`⏸ needs your ok`, `✗`).
+pub const REFUSED: &str = "this was not allowed";
+
 /// The `initialize` a child is sent before its first words: J4n's Stop hook, with how long the child waits for its answer (seconds, at least
 /// one). Only `Stop`: a sub-agent's stop would be judged by the parent's list.
 pub fn initialize(wait: std::time::Duration) -> Value {
@@ -656,6 +660,9 @@ impl Translator {
                 .and_then(|id| self.tools.remove(id))
                 .unwrap_or_else(|| ("tool".into(), String::new()));
             self.boundary();
+            if name == "Bash" && is_error && output.starts_with(REFUSED) {
+                continue;
+            }
             if name == "Bash" {
                 let (exit, shown) = bash_exit(&output, is_error);
                 out.evs.push(RunEv::Shell { cmd: about, out: shown.to_string(), exit });
