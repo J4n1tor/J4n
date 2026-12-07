@@ -4,7 +4,7 @@ api = 1
 [ceiling]
 j4n-proto = 800
 j4n-wire = 497
-j4n-core = 62040
+j4n-core = 62127
 j4n-connect = 22237
 j4n-reach = 1258
 j4n-memory = 858

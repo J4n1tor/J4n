@@ -54,9 +54,10 @@ impl Inside {
     }
 }
 
-/// What `approval.inside` makes of `told` (the action as the Gate tells it), given the rules that applied to it (`check::explain`) and whether the
-/// folder is trusted (DG2b).
-pub fn read(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
+/// What `approval.inside` makes of `told` (the action as the Gate tells it), given the rules that applied to it (`check::explain`), whether the
+/// folder is trusted (DG2b), and whether the task works the operator's own order (`approval.order`: a script of the project is then taken when
+/// [`pyedit::script`] reads nothing in it that reaches beyond the project).
+pub fn read(told: &Action, hits: &[Hit], trusted: bool, ordered: bool) -> Inside {
     let no = |why: String| Inside::No(why);
     if let Some(h) = hits.iter().find(|h| h.says == Says::Block) {
         return no(format!("the rule `{}` blocks it", h.rule));
@@ -79,16 +80,19 @@ pub fn read(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
             }
             Inside::Yes(format!("an edit of {t}"))
         }
-        Verb::Shell => shell(told, hits, trusted),
+        Verb::Shell => shell(told, hits, trusted, ordered),
         v => no(format!("a `{}` is asked about", v.word())),
     }
 }
+
+/// How big a script of the project may be and still be read whole before it runs.
+const SCRIPT_MAX: u64 = 512 * 1024;
 
 fn quoted(t: &str) -> String {
     format!("'{}'", t.replace('\'', ""))
 }
 
-fn shell(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
+fn shell(told: &Action, hits: &[Hit], trusted: bool, ordered: bool) -> Inside {
     let no = |why: String| Inside::No(why);
     let Some(site) = told.site.as_deref() else { return no("the line has no project folder".into()) };
     let scope = Scope { site: Some(site.to_string()), tmp: told.tmp.clone(), access: told.access.clone(), own: told.own.clone(), state: told.state.clone() };
@@ -113,13 +117,23 @@ fn shell(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
     if !d.reach.loose.is_empty() {
         return no(format!("J4n does not read `{}` as staying inside", d.reach.loose.join("`, `")));
     }
-    // the project's own script runs boxed only in a trusted folder, and only when its real path is inside the project (no link out)
+    // the project's own script runs boxed in a trusted folder; under the operator's order it runs when J4n read all of it and found nothing that
+    // reaches beyond the project; either way only when its real path is inside the project (no link out)
     for file in &d.reach.runs {
-        if !trusted {
+        let path = format!("{}/{file}", site.trim_end_matches('/'));
+        if !super::real_under(site, &path) {
+            return no(format!("`{file}` is not inside the project"));
+        }
+        if trusted {
+            continue;
+        }
+        if !ordered {
             return no(format!("`{file}` is the project's own code, taken only in a trusted folder"));
         }
-        if !super::real_under(site, &format!("{}/{file}", site.trim_end_matches('/'))) {
-            return no(format!("`{file}` is not inside the project"));
+        let code = std::fs::metadata(&path).ok().filter(|m| m.is_file() && m.len() <= SCRIPT_MAX).and_then(|_| std::fs::read_to_string(&path).ok());
+        let Some(code) = code else { return no(format!("`{file}` cannot be read whole")) };
+        if let Err(why) = super::pyedit::script(&code, Some(site)) {
+            return no(format!("`{file}`: {why}"));
         }
     }
     let mut unsure = None;
@@ -134,7 +148,8 @@ fn shell(told: &Action, hits: &[Hit], trusted: bool) -> Inside {
     }
     match unsure {
         Some(why) => Inside::Unsure(why),
-        None if d.reach.code.is_empty() && !d.reach.runs.is_empty() => Inside::Yes("the project's own code, run boxed in a trusted folder".into()),
+        None if d.reach.code.is_empty() && !d.reach.runs.is_empty() && trusted => Inside::Yes("the project's own code, run boxed in a trusted folder".into()),
+        None if d.reach.code.is_empty() && !d.reach.runs.is_empty() => Inside::Yes("the project's own code, read whole: nothing in it reaches beyond the project".into()),
         None if d.reach.code.is_empty() => Inside::Yes("readers, test runs and edits inside the project".into()),
         None => Inside::Yes("Python that edits files inside the project by their names, and readers".into()),
     }

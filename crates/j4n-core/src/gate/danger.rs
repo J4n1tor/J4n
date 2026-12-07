@@ -1929,7 +1929,7 @@ fn inline_python(p: &str, t: &[&str], args: &[Word], cmd: &Cmd, f: &mut Facts) -
     true
 }
 
-/// `pytest`, `python -m pytest|unittest`, `npm|pnpm|yarn test` (or `run test`), `make test|check`, `node --test` and `go test`: the
+/// `pytest`, `python -m pytest|unittest`, `python -m py_compile FILES` (relative, inside), `npm|pnpm|yarn test` (or `run test`), `make test|check`, `node --test` and `go test`: the
 /// project's test runners, which `cargo test` is one of. `t` are the arguments. A flag that runs another program (`go test -exec`) or
 /// another script (`node --test -e`) is not one, and neither is `make test` with a word beside the targets (`-f x.mk`, `CC=x`, `install`).
 fn test_runner(p: &str, t: &[&str]) -> bool {
@@ -1942,7 +1942,12 @@ fn test_runner(p: &str, t: &[&str]) -> bool {
         "node" => t.first() == Some(&"--test") && !has(t, &["-e", "--eval", "-p", "--print"]),
         _ if interpreter(p) && p.starts_with("python") => {
             let k = t.iter().take_while(|x| has_word("-u -B -E -I -s -S -O -OO -q", x)).count();
-            t.get(k) == Some(&"-m") && t.get(k + 1).is_some_and(|m| has_word("pytest unittest", m))
+            match (t.get(k), t.get(k + 1)) {
+                (Some(&"-m"), Some(m)) if has_word("pytest unittest", m) => true,
+                // a syntax check of named files of the project: it writes only their `__pycache__`
+                (Some(&"-m"), Some(&"py_compile")) => t.len() > k + 2 && t[k + 2..].iter().all(|a| !a.starts_with(['/', '~', '-', '$']) && !a.split('/').any(|c| c == "..")),
+                _ => false,
+            }
         }
         _ => false,
     }

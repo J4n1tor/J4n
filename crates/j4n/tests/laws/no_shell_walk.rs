@@ -252,14 +252,7 @@ fn the_operators_walk_is_keys_only_in_a_fresh_home_and_nothing_of_it_is_a_file_b
     w.no_card("tabs.all");
     assert!(!w.line("tabs.all").contains("next start"), "tabs.all is live: {}", w.line("tabs.all"));
     w.keys(ESC);
-    // approvals as cards (asking in the chat off), live too: the walk answers a card further on
-    w.sub("Features");
-    w.find("approval.in_chat");
-    let before = w.line("approval.in_chat");
-    w.keys(b" ");
-    w.see("approval.in_chat changed", |s| s.lines().any(|l| l.contains("approval.in_chat") && l != before));
-    w.no_card("approval.in_chat");
-    w.keys(ESC);
+    // approvals are cards as shipped (asking in the chat is off): the walk answers a card further on
 
     // Settings › Look, the palette's next word with `n`: live (`Down::Theme`), a Change and no Grow row
     w.sub("Look");

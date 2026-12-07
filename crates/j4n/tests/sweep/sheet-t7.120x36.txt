@@ -5,18 +5,18 @@
 ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
   switch              now   ╭─ keys · Features ────────────────────────────────────────────╮
 ├ 󰔢 approval.in_chat  off   │                                                              │
-│   Approvals are asked in t│ ⏎        change    Change the row: a switch flips, words     │
-│   default on · the whole t│                    open their picker.                        │
+│   Approvals are asked in t│ ⏎        change    Change the row: a switch flips, words     │.
+│   default off · the whole │                    open their picker.                        │
 ├   approval.inside   off   │ space    flip      Flip the switch, or take the next of its  │nside the project.
-├   check.mode        auto  │                    words; at once, as your edit.             │at all.
-├   cost.show         both  │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │plan, the list price, or bo…
-├   lane.doer         —     │                    Option as Meta or Alt.                    │t works).
-├   lane.model        —     │ ↑↓       move      The row above or below.                   │t has it).
-├   lanes             single│ u        undo      Take back your last change of the row     │rate.
-├ 󰔡 tabs.all          on    │                    (:undo eN).                               │w yet too.
-├   theme.marks       icons │ /        find      Find in the rows, as you type; ⏎ keeps    │ or words.
-╰   theme.palette     jjj   │                    it, esc clears it.                        │
-                            │ ?        keys      All the keys of this page.                │
+├ 󰔢 approval.order    off   │                    words; at once, as your edit.             │ject needs no card.
+├   check.mode        auto  │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │at all.
+├   cost.show         both  │                    Option as Meta or Alt.                    │plan, the list price, or bo…
+├   lane.doer         —     │ ↑↓       move      The row above or below.                   │t works).
+├   lane.model        —     │ u        undo      Take back your last change of the row     │t has it).
+├   lanes             single│                    (:undo eN).                               │rate.
+├ 󰔡 tabs.all          on    │ /        find      Find in the rows, as you type; ⏎ keeps    │w yet too.
+├   theme.marks       icons │                    it, esc clears it.                        │ or words.
+╰   theme.palette     jjj   │ ?        keys      All the keys of this page.                │
                             │ ⌃g       state     Turn the bottom row over: the keys, or    │
                             │                    what the whole screen is doing (tasks,    │
                             │                    what waits for you, today's spend, a      │

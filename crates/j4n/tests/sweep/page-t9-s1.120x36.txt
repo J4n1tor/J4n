@@ -5,9 +5,10 @@
 ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────────────────────────────────────────
   switch              now     by  what it does
 ├ 󰔢 approval.in_chat  off     —
-│   Approvals are asked in the chat, and your words answer them.
-│   default on · the whole text: Settings › All
+│   Approvals are asked in the chat and your words answer them, instead of a card in Waiting.
+│   default off · the whole text: Settings › All
 ├   approval.inside   off     —   The Gate says yes by itself to edits and tests that stay inside the project.
+├ 󰔢 approval.order    off     —   Your line is your order: what its turn does inside the project needs no card.
 ├   check.mode        auto    —   How the project is checked: auto, by deploying it, or not at all.
 ├   cost.show         both    —   The money shown for a request on a plan: its share of the plan, the list price, or bo…
 ├   lane.doer         —       —   The agent a new chat starts with (empty: J4n picks one that works).
@@ -16,7 +17,6 @@
 ├ 󰔡 tabs.all          on      —   Show every tab and page, the ones that have nothing to show yet too.
 ├   theme.marks       icons   —   What the marks are drawn with: icons, plain symbols, ASCII or words.
 ╰   theme.palette     jjj     —   The colours of the screen.
-
 
 
 

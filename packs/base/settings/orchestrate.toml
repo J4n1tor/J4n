@@ -141,8 +141,17 @@ auto = "lanes=orchestrate"
 [[setting]]
 basic = true
 id = "approval.in_chat"
-doc = "On (the default): what the Gate would ask you about (outside the project, the network, an install, a push) is not a card. The doer is told it needs your OK for that exact line, says what it needs in its own words and ends its turn, and its step shows ⏸ needs your ok. Your next line in that chat is read once for it by a quick model: a yes lets exactly that line run in the turn your line starts (or the one still running); a no, or a line about something else, lets nothing through, and the doer asks again when it tries again. What a rule blocks (a forced push, secrets, a wipe) stays blocked whatever you say. Off: each such approval is a card in Waiting on you, as before. Only for a chat's own turn on a doer that takes an answer while it runs (claude); a plan's part, a helper or another doer gets the card."
-brief = "Approvals are asked in the chat, and your words answer them."
+doc = "Off (the default): what the Gate would ask you about (outside the project, the network, an install, a push) is a card in Waiting on you, and the doer waits for it while it runs; a line you type in that chat while the card is open is read once for it by a quick model of a program you are signed in to, and a yes answers the card. On: it is not a card; the doer is told it needs your OK for that exact line, says what it needs in its own words and ends its turn, and its step shows ⏸ needs your ok; your next line is read once for it: a yes lets exactly that line run in the turn your line starts (or the one still running); a no lets nothing through. A command (`:login check`) is never read as an answer. What a rule blocks (a forced push, secrets, a wipe) stays blocked whatever you say. Only for a chat's own turn on a doer that takes an answer while it runs (claude); a plan's part, a helper or another doer gets the card."
+brief = "Approvals are asked in the chat and your words answer them, instead of a card in Waiting."
+ty = "bool"
+default = false
+
+# Your line is your order: what the turn it starts does inside the project needs no card.
+[[setting]]
+basic = true
+id = "approval.order"
+doc = "On (the default): the turn your own line starts in a chat (your first line, or a later one) is your order, so what it does inside the project is said yes to by the Gate as `approval.inside` says yes, whatever that switch is: an edit or a new file inside the project, a test run, a syntax check, readers, and a run of a script of the project that J4n read whole and found nothing in that reaches beyond the project (another program, the network, a delete or a rename, a path outside). You are still asked, on a card, for anything outside the project, the network, credentials, a delete that is not of build folders, a push, a deploy, a remote line, a script J4n cannot read or that reaches beyond the project, and what a rule of yours asks. A command line (`:…`), a plan's part and a helper are not your order. The Log says `inside the project: …, as your line ordered`. Off: only `approval.inside` and your cards say yes."
+brief = "Your line is your order: what its turn does inside the project needs no card."
 ty = "bool"
 default = true
 

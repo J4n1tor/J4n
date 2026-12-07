@@ -29,7 +29,7 @@ fn opts() -> Opts {
 /// A hermetic project and home with the look `palette`/`tier` and the packs that wait for a switch turned on, so their pages are there.
 fn home(palette: &str, tier: &str, tag: &str) -> Dirs {
     let d = Dirs::new(tag);
-    let ids = [("theme.palette", format!("\"{palette}\"")), ("theme.marks", format!("\"{tier}\"")), ("inbox.mode", "\"on\"".into()), ("habits.mode", "\"on\"".into()), ("ledger.mode", "\"on\"".into()), ("kit.mode", "\"on\"".into())];
+    let ids = [("theme.palette", format!("\"{palette}\"")), ("theme.marks", format!("\"{tier}\"")), ("inbox.mode", "\"on\"".into()), ("habits.mode", "\"on\"".into()), ("ledger.mode", "\"on\"".into()), ("kit.mode", "\"on\"".into()), ("approval.order", "false".into())];
     let rows: String = ids.iter().map(|(id, v)| format!("[[setting]]\nid = \"{id}\"\nvalue = {v}\n")).collect();
     fs::write(d.j4n_home().join("settings/sweep.toml"), format!("api = 1\n{rows}")).unwrap();
     d

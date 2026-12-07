@@ -277,7 +277,7 @@ const BASIC_OFF: [(&str, &str); 13] = [
 
 /// What is off when the operator has said nothing, and why: `(what, the reason it is off, how to
 /// turn it on)`. A test keeps this list the same as the packs that are not in `ON` and the settings whose default is off.
-const OFF: [(&str, &str, &str); 32] = [
+const OFF: [(&str, &str, &str); 33] = [
     ("pack qc", "marks on code, `qc.on`; not measured yet", "Settings › Packs › qc: ⏎"),
     ("pack shape", "notes under your line, `shape.on`; it has not been shown that they help", "Settings › Packs › shape: ⏎"),
     ("pack bench", "runs cases that spend money; yours to start", "Settings › Packs › bench: ⏎"),
@@ -309,6 +309,7 @@ const OFF: [(&str, &str, &str); 32] = [
     ("chats.on", "every prompt can be a chat of its own; off until it has been used on a real project", "Settings › All › chats.on"),
     ("qc.jev", "sends the code of a change to Jev; yours to allow", "Settings › All › qc.jev"),
     ("qc.provenance", "changes what Jev is sent; off until measured", "Settings › All › qc.provenance"),
+    ("approval.in_chat", "what still needs your yes is a card in Waiting, and the doer waits for it while it runs; on, it is asked in the chat and ends the turn", "Settings › Features › approval.in_chat"),
     ("tabs.all", "five tabs out of the box; the other pages are for a look now and then, and come back with it", "Settings › Features › tabs.all"),
 ];
 

@@ -338,6 +338,10 @@ pub fn offered(action: &Action, verdict: &Verdict) -> Vec<Scope> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Inner {
     grants: BTreeMap<String, Grant>,
+    /// The chat turns the operator's own line started, while they work: what each does inside the project is what the operator ordered
+    /// (`approval.order`, read by the Gate's `inside`).
+    #[serde(default)]
+    ordered: std::collections::BTreeSet<String>,
 }
 
 /// The fold `grants`. A clone is a second handle on the same state: add one to the fold host and give the other to the Gate.
@@ -359,6 +363,11 @@ impl Grants {
 
     pub fn session(&self) -> &str {
         &self.session
+    }
+
+    /// Whether `task` is a chat turn the operator's own line started and that still works: its effects inside the project are the operator's order.
+    pub fn ordered(&self, task: &str) -> bool {
+        self.lock().ordered.contains(task)
     }
 
     /// The grants that are still worth showing: not used up, not revoked.
@@ -578,6 +587,9 @@ impl Fold for Grants {
                 if !turn {
                     return;
                 }
+                if ev.by == Actor::Operator {
+                    inner.ordered.insert(task.clone());
+                }
                 for g in inner.grants.values_mut().filter(|g| g.scope == Scope::Said && g.task.is_none() && g.thread.as_ref() == Some(thread)) {
                     g.task = Some(task.clone());
                 }
@@ -585,6 +597,7 @@ impl Fold for Grants {
             "task.settled" | "task.stopped" => {
                 if let Some(t) = &ev.task {
                     inner.grants.retain(|_, g| !(matches!(g.scope, Scope::Task | Scope::Allow | Scope::Said) && g.task.as_ref() == Some(t)));
+                    inner.ordered.remove(t);
                 }
             }
             _ => {}
@@ -617,6 +630,7 @@ impl Fold for Grants {
     }
 
     fn reset(&mut self) {
+        self.lock().ordered.clear();
         self.lock().grants.clear();
     }
 }

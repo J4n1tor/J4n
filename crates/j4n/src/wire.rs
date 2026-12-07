@@ -376,7 +376,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let asks = Asks::new(pts, registry, state.clone()).with_gate(gate.clone());
     let says = j4n_core::answer::point::says(&tables);
     let prober = Prober::new(log.clone(), asks.registry.clone(), probes, points, state).with_says(says.clone()).with_record(j4n_core::answer::record::Record::at(&home));
-    let asks = asks.with_prober(prober).with_says(says).with_probe_wait(std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0))).with_in_chat(settings.flag("approval.in_chat", true)).headless(policy == Approval::Deny).full(policy == Approval::Full);
+    let asks = asks.with_prober(prober).with_says(says).with_probe_wait(std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0))).with_in_chat(settings.flag("approval.in_chat", false)).headless(policy == Approval::Deny).full(policy == Approval::Full);
     // a charter answers only where the operator is there to be asked about the rest: a screen, or a piped run that asks, never a run that denies or says yes to all
     let asks = if interactive || policy == Approval::Ask { asks.with_charters(charters.clone()) } else { asks };
     // the Gate's switches (`approval.inside`, `approval.allow`) start by the same tune a settings edit runs, so start and edit cannot drift

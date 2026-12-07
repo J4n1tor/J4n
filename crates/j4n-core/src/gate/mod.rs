@@ -220,11 +220,14 @@ pub struct Gate {
     trusted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `approval.allow`: the approval of a line that reaches another machine offers `allow`, the lines of the task read as the same kind.
     allow: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// `approval.order`: what a chat turn the operator's own line started does inside the project is taken as `approval.inside` would take it,
+    /// whatever that switch says (the operator's line is their order).
+    order: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Gate {
     pub fn new(gates: check::Gates, grants: grant::Grants) -> Gate {
-        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default(), trusted: Default::default(), allow: Default::default() }
+        Gate { gates: std::sync::Arc::new(std::sync::RwLock::new(gates)), grants, taints: Default::default(), held: Default::default(), holds: Default::default(), tmps: Default::default(), owns: Default::default(), state: foreign::Own::default(), said: Default::default(), inside: Default::default(), trusted: Default::default(), allow: Default::default(), order: Default::default() }
     }
 
     /// Tell the Gate where the doers work, so that a read of another project's state is told from a read of their own.
@@ -426,6 +429,15 @@ impl Gate {
         self.inside.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Turn `approval.order` on or off (the settings say; a run that denies every ask keeps it off).
+    pub fn set_order(&self, on: bool) {
+        self.order.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn order_on(&self) -> bool {
+        self.order.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The folder is trusted (`approval.project = trusted`, the settings say).
     pub fn set_trusted(&self, on: bool) {
         self.trusted.store(on, std::sync::atomic::Ordering::SeqCst);
@@ -444,14 +456,19 @@ impl Gate {
         self.allow.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// What `approval.inside` makes of `action` ([`inside::read`], with every rule that applied to it): `None` while the switch is off.
+    /// What `approval.inside` makes of `action` ([`inside::read`], with every rule that applied to it): `None` while the switch is off and the
+    /// action's task is not one the operator's own line ordered (`approval.order`).
     pub fn inside(&self, action: &Action) -> Option<inside::Inside> {
-        if !self.inside_on() {
+        let ordered = self.order_on() && action.task.as_deref().is_some_and(|t| self.grants.ordered(t));
+        if !self.inside_on() && !ordered {
             return None;
         }
         let told = self.told(action);
         let hits = check::explain(&self.gates.read().unwrap_or_else(|e| e.into_inner()), &self.grants, &told);
-        Some(inside::read(&told, &hits, self.trusted_on()))
+        Some(match inside::read(&told, &hits, self.trusted_on(), ordered) {
+            inside::Inside::Yes(what) if !self.inside_on() => inside::Inside::Yes(format!("{what}, as your line ordered")),
+            read => read,
+        })
     }
 
     /// Put new rules in place (after the operator's file or a layer changed).

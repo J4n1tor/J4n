@@ -1389,4 +1389,12 @@ fn a_yes_in_the_chat_lets_the_retry_run_and_a_no_or_another_line_grants_nothing(
     let Said::Started { .. } = f.say("what does the README say about tests?") else { panic!("{}", f.rig.dump()) };
     f.rig.until_event("the pass", |e| e.kind == "ask.passed");
     assert!(f.rig.of_kind("grant").is_empty() && f.rig.of_kind("ask.said").is_empty(), "{}", f.rig.dump());
+    // a command (the app sends `:login check` for a button) is never an answer: nothing reads it, and the effect waits for the next plain line
+    let (f, _) = run("yes", true);
+    f.say(":history");
+    assert!(f.rig.of_kind("ask.passed").is_empty() && f.rig.of_kind("ask.said").is_empty(), "{}", f.rig.dump());
+    assert!(!f.tasks().iter().any(|r| r.spec.role.as_deref() == Some("look")), "{}", f.rig.dump());
+    let Said::Started { task } = f.say("ok, install it") else { panic!("{}", f.rig.dump()) };
+    assert_eq!(f.rig.finished(&task).state, State::Done { ok: true }, "{}", f.rig.dump());
+    assert_eq!(f.rig.of_kind("ask.said")[0].data["answer"].as_str(), Some("yes"), "{}", f.rig.dump());
 }

@@ -52,7 +52,7 @@ fn the_basic_switches_are_the_features_rows_and_every_switch_is_flipped_in_all_f
     // Features lists the settings marked `basic` and no other: the switches an operator changes, each with its one plain line
     let features = rows(&mut serve, "settings-features");
     let keys: Vec<&str> = features.iter().map(|r| r.key.as_str()).collect();
-    assert_eq!(keys, ["approval.in_chat", "approval.inside", "check.mode", "cost.show", "lane.doer", "lane.model", "lanes", "tabs.all", "theme.marks", "theme.palette"]);
+    assert_eq!(keys, ["approval.in_chat", "approval.inside", "approval.order", "check.mode", "cost.show", "lane.doer", "lane.model", "lanes", "tabs.all", "theme.marks", "theme.palette"]);
     for r in &features {
         let brief = &r.cells[3].text;
         assert!(!brief.is_empty() && brief.chars().count() <= 100 && !brief.contains('`'), "{}: one plain line: {brief:?}", r.key);

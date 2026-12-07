@@ -486,3 +486,74 @@ fn the_projects_own_script_is_taken_only_in_a_trusted_folder() {
         assert_ne!(g.inside(&shell(line)).map(|v| v.word()), Some("inside"), "trusted: `{line}`");
     }
 }
+
+/// The operator's line is their order (`approval.order`): with `approval.inside` off, the chat turn the operator's own line started may write a new
+/// file of the project, check it (`python3 -m py_compile FILE && echo ok`) and run a script of the project that J4n read whole and found nothing in
+/// that reaches beyond it; a script that runs another program, reaches the network, deletes, or names a path outside is asked, and so is all of it in
+/// a turn the operator's line did not start (a helper, a part, J4n's own read), or once the turn ended.
+#[test]
+fn the_operators_line_is_the_order_for_what_its_turn_does_inside_the_project() {
+    use crate::world::Scratch;
+    use j4n_core::fold::Fold;
+    use j4n_core::log::Ev;
+    let dir = Scratch::new("order");
+    let site = dir.path().canonicalize().unwrap().to_string_lossy().to_string();
+    std::fs::write(
+        format!("{site}/snake.py"),
+        "import curses, os, random\nHI = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.hi')\nos.environ.setdefault('ESCDELAY', '25')\n\
+         def main(s):\n    open(HI, 'w').write('0')\ncurses.wrapper(main)\n",
+    )
+    .unwrap();
+    std::fs::write(format!("{site}/fetch.py"), "import urllib.request\nurllib.request.urlopen('x')\n").unwrap();
+    std::fs::write(format!("{site}/wipe.py"), "import os\nos.remove('a')\n").unwrap();
+    std::fs::write(format!("{site}/out.py"), "open('/home/user/.bashrc', 'a').write('x')\n").unwrap();
+    let g = Gate::new(base_gates(), Grants::new("s1"));
+    g.set_order(true);
+    let queued = |n: u64, task: &str, by: Actor, spec: serde_json::Value| Ev {
+        seq: n,
+        at_ms: 1_000 + n,
+        kind: "task.queued".into(),
+        task: Some(task.into()),
+        thread: Some("main".into()),
+        by,
+        cause: None,
+        class: Default::default(),
+        data: serde_json::json!({ "spec": spec }),
+    };
+    let at = |a: Action, task: &str| {
+        let mut a = a.task(task);
+        a.site = Some(site.clone());
+        a
+    };
+    let line = |l: &str, task: &str| at(Action::shell(Actor::Doer("claude".into()), l), task);
+    let write = |task: &str| {
+        let mut a = at(Action::new(Verb::Write, Actor::Doer("claude".into()), &format!("{site}/snake2.py")), task);
+        a.inside = Some(true);
+        a
+    };
+    let word = |a: &Action| g.inside(a).map(|r| r.word());
+    // nothing ordered yet: the switch `approval.inside` is off, so nothing is read
+    assert_eq!(word(&write("t47")), None);
+    g.grants().clone().apply(&queued(1, "t47", Actor::Operator, serde_json::json!({ "goal": "write a snake game and run it", "doer": "claude", "thread": "main" })));
+    g.grants().clone().apply(&queued(2, "t50", Actor::Core, serde_json::json!({ "goal": "read the reply", "doer": "claude", "thread": "main" })));
+    g.grants().clone().apply(&queued(3, "t52", Actor::Operator, serde_json::json!({ "goal": "a part", "doer": "claude", "thread": "main", "parent": "t47" })));
+    for a in [write("t47"), line("python3 -m py_compile snake.py && echo ok", "t47"), line("python3 snake.py", "t47"), line(&format!("cd {site} && python3 snake.py"), "t47")] {
+        let read = g.inside(&a).unwrap();
+        assert_eq!(read.word(), "inside", "`{}` -> {read:?}", a.target);
+        assert!(read.why().ends_with("as your line ordered"), "{read:?}");
+    }
+    for l in ["python3 fetch.py", "python3 wipe.py", "python3 out.py", "python3 gone.py", "python3 -m http.server", "rm -rf src", "python3 -m py_compile /etc/x.py"] {
+        assert_ne!(word(&line(l, "t47")), Some("inside"), "`{l}`");
+    }
+    // J4n's own read and a part of a plan are not the operator's order
+    assert_eq!(word(&write("t50")), None);
+    assert_eq!(word(&write("t52")), None);
+    // off, or once the turn ended, nothing is read as ordered
+    g.set_order(false);
+    assert_eq!(word(&write("t47")), None);
+    g.set_order(true);
+    let mut done = queued(4, "t47", Actor::Core, serde_json::json!({}));
+    done.kind = "task.settled".into();
+    g.grants().clone().apply(&done);
+    assert_eq!(word(&write("t47")), None);
+}

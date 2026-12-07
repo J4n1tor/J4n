@@ -954,8 +954,11 @@ impl Front {
             return Said::Refused("the Log does not take events".into());
         }
         self.0.who.said();
-        // what a doer was told needs the operator's OK is answered by these words before they go on
-        self.consent(thread, text);
+        // what a doer was told needs the operator's OK is answered by these words before they go on; a command (`:login check`, which the app
+        // sends for a button too) is never an answer to it
+        if !text.starts_with(':') {
+            self.consent(thread, text);
+        }
         // a feature the line would use that lacks what it needs says so before it acts
         self.need_check(thread);
         self.plan_collect(thread);

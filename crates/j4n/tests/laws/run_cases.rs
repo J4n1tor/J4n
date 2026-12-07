@@ -38,9 +38,9 @@ impl Dirs {
         // every tab and page (`tabs.all`), as an operator who turned it on has it: a screen test that is not about the five tabs of J4n
         // basic finds the page it drives where it was. A test of the five tabs uses `bare` (and `nine_tabs` reads the tree).
         fs::write(dir.join("home/.j4n/settings/tabs-all.toml"), "api = 1\n[[setting]]\nid = \"tabs.all\"\nvalue = true\n").unwrap();
-        // an approval is a card, as before the switches: a test that is not about what stays inside or about asking in the chat drives the card it
+        // an approval is a card, as before the switches: a test that is not about what stays inside, the operator's order or asking in the chat drives the card it
         // asks about. A test of those defaults calls `defaults_as_shipped`.
-        fs::write(dir.join("home/.j4n/settings/cards.toml"), "api = 1\n[[setting]]\nid = \"approval.inside\"\nvalue = \"off\"\n[[setting]]\nid = \"approval.in_chat\"\nvalue = false\n").unwrap();
+        fs::write(dir.join("home/.j4n/settings/cards.toml"), "api = 1\n[[setting]]\nid = \"approval.inside\"\nvalue = \"off\"\n[[setting]]\nid = \"approval.in_chat\"\nvalue = false\n[[setting]]\nid = \"approval.order\"\nvalue = false\n").unwrap();
         Dirs { dir }
     }
 

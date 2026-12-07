@@ -201,9 +201,10 @@ impl crate::setting::Tune for Asks {
     fn tune(&self, settings: &crate::setting::Settings) {
         let wait = std::time::Duration::from_secs_f64(settings.num("probe.wait", 30.0).max(0.0));
         self.probe_wait.store(wait.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
-        self.in_chat.store(settings.flag("approval.in_chat", true), std::sync::atomic::Ordering::SeqCst);
+        self.in_chat.store(settings.flag("approval.in_chat", false), std::sync::atomic::Ordering::SeqCst);
         if let Some(gate) = &self.gate {
             gate.set_inside(self.inside_allowed(settings));
+            gate.set_order(settings.flag("approval.order", true) && !(self.headless && !self.full));
             gate.set_trusted(settings.word("approval.project", "ask") == "trusted");
             gate.set_allow(settings.flag("approval.allow", true));
         }

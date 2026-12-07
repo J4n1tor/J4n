@@ -254,6 +254,43 @@ fn literal(a: &[T]) -> Option<String> {
     a.iter().map(|t| if let T::Str(s) = t { Some(s.as_str()) } else { None }).collect()
 }
 
+/// What a script of the project may not name to be run under the operator's order ([`script`]): what runs another program, reaches the
+/// network, deletes or renames, changes modes, or reaches code by a string.
+pub const SCRIPT_ASKS: &str = "subprocess socket ssl urllib urllib3 http requests httpx aiohttp websockets websocket paramiko fabric ftplib smtplib \
+    telnetlib poplib imaplib xmlrpc webbrowser ctypes cffi pty pexpect multiprocessing shutil pickle marshal shelve dill boto3 botocore docker \
+    kubernetes eval exec importlib builtins getattr setattr delattr popen Popen fork forkpty kill killpg unlink rmdir removedirs rmtree rename \
+    renames chmod chown lchown symlink symlink_to hardlink_to chroot mkfifo mknod startfile urlopen urlretrieve __import__ __builtins__ __class__ \
+    __subclasses__ __globals__ __code__ __dict__ __getattribute__ __bases__ __mro__ __loader__ __spec__";
+/// What `os.` may not be followed by in such a script, beside [`SCRIPT_ASKS`] (`os.path`, `os.environ`, `os.get_terminal_size` stay).
+const SCRIPT_OS: &str = "system remove replace link truncate";
+
+/// What a whole script of the project does, read before it runs under the operator's order (the game or the tool a doer wrote, run in the
+/// project): `Err(why)` when it names what runs another program, reaches the network, deletes, renames, or reaches code by a string, or holds a
+/// path that leaves the project; else it may build its own paths, import other modules and read its environment, and runs as the operator said.
+pub fn script(code: &str, site: Option<&str>) -> Result<(), String> {
+    let mut toks = Vec::new();
+    if scan(code, &mut toks).is_none() {
+        return Err("its code cannot be read (a string that does not close, a web address, a character that is not ASCII outside a string)".into());
+    }
+    for (k, t) in toks.iter().enumerate() {
+        let after_dot = k > 0 && toks[k - 1] == T::Punct('.');
+        match t {
+            T::Word(w) if has_word(SCRIPT_ASKS, w) => return Err(format!("its code names `{w}`")),
+            T::Word(w) if has_word(BARE, w) && !after_dot => return Err(format!("its code names `{w}`")),
+            T::Word(w) if w == "os" => {
+                if let (Some(T::Punct('.')), Some(T::Word(m))) = (toks.get(k + 1), toks.get(k + 2))
+                    && (has_word(SCRIPT_OS, m) || m.starts_with("exec") || m.starts_with("spawn"))
+                {
+                    return Err(format!("its code calls `os.{m}`"));
+                }
+            }
+            T::Str(s) if s.contains('/') && leaves(s, site) => return Err(format!("it names `{s}`, outside the project")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The folders at the root of a system: a string that starts with one of them names a place outside the project, unless the project is below it.
 const SYSTEM: &str = "etc home root usr var tmp opt proc sys dev bin sbin boot lib lib64 mnt media srv run Users";
 
