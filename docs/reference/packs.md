@@ -8,7 +8,7 @@ Everything J4n does beyond its core is a pack: TOML rows for settings, rules, ga
 
 | Pack | On | Stability | Needs | What it adds | Sets when turned on | What it is |
 |---|---|---|---|---|---|---|
-| `accounts` |  | experimental | base | commands, connectors, events, failures, flows, folds, kinds, pages, views |  | several logins of one harness kept apart: each account has a folder, a browser window and, if it needs one, a proxy of its own |
+| `accounts` |  | experimental | base | commands, connectors, events, failures, flows, folds, pages, views |  | several logins of one harness kept apart: each account has a folder, a browser window and, if it needs one, a proxy of its own |
 | `agent` |  | experimental | base | connectors, flows |  | the own agent: react and work flows, builtin tool connectors |
 | `base` | yes | experimental |  | asks, boxes, checks, claims, commands, connectors, failures, flows, folds, gates, hosts, keys, kinds, look, needs, pages, phrases, plans, probes, providers, rank, rules, settings, sources, templates, tests, views |  | kind schemas, core ask points, loop rules, default gates, views, pages, commands, phrase tables |
 | `bench` |  | experimental | base | cases, commands, events, flows, folds, kinds, pages, views |  | the case kind, the runner flow, results views |

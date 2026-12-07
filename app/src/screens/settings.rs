@@ -57,7 +57,7 @@ pub fn own(key: &str) -> bool {
 
 /// Sends a setting's new value. The app's own are applied at once; J4n's go as `set` and the settings topic's put brings the
 /// new value back (nothing is changed before J4n says so); in a fixture the row changes in place.
-fn set(store: &Entity<Store>, key: &str, value: Json, cx: &mut App) {
+pub(crate) fn set(store: &Entity<Store>, key: &str, value: Json, cx: &mut App) {
     if own(key) {
         set_app(key, &value, cx);
     } else if cx.global::<Outbox>().is_live() {

@@ -75,6 +75,10 @@ pub struct Manifest {
     /// What the pack can switch on for itself when the operator enables it (`[ready]`).
     #[serde(default)]
     pub ready: Option<Ready>,
+    /// Kinds of base whose rows in the operator's folders keep this pack on, as a kind of its own would: the rows load without it, and
+    /// what makes and changes them is this pack's.
+    #[serde(default)]
+    pub kept_by: Vec<String>,
 }
 
 /// A value a `[ready]` row sets: what a setting of a kind `bool`, `int` or `str` holds.
@@ -384,7 +388,7 @@ impl Catalog {
         let mut kept = BTreeMap::new();
         for p in builtin().filter(|p| !basic.contains(&p.manifest.id.as_str())) {
             let (mine, own) = (entries(&p.layer), kinds(p));
-            if let Some((k, id, _)) = said.iter().find(|(k, id, _)| mine.iter().any(|(mk, mid, _)| mk == k && mid == id) || (own.contains(k) && !base.contains(k))) {
+            if let Some((k, id, _)) = said.iter().find(|(k, id, _)| mine.iter().any(|(mk, mid, _)| mk == k && mid == id) || (own.contains(k) && !base.contains(k)) || p.manifest.kept_by.contains(k)) {
                 kept.insert(p.manifest.id.clone(), format!("your folder has {} {id}", k.replace('_', " ")));
             }
         }

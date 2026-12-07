@@ -347,6 +347,7 @@ impl Doer for Claude {
         let mut kept = self.argv(&cx.spec, None, which);
         kept.extend(skills::mark(&cx.spec));
         kept.extend(Some(&cx.site.wall).filter(|w| !w.is_empty()).map(|w| format!("wall:{w}")));
+        kept.extend(cx.spec.input.get(crate::kitsock::TOOLS_VIA).and_then(Value::as_str).map(|t| format!("tools:{t}")));
         let env = self.env(which);
         let want = signature(&kept, &dir, &env);
         let turn = Turn { task: cx.task.clone(), dir: dir.clone(), read_only: if cx.spec.tune.mode == Mode::Read { ReadOnly::Explicit } else { ReadOnly::No }, compacting: cx.compacting };

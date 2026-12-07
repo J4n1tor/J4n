@@ -27,8 +27,8 @@ impl Dirs {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         // the watch switch is off by default: a test does not ask the internet whether a tool has a new release; the project check after a change (on by default) is pinned off: a test that is not about it does not run the project's tests after
-        // each write; nor is a plain line read by a quick model first (`intake.read`). A test of the default calls `defaults_as_shipped`.
-        fs::write(dir.join("home/.j4n/settings/no-watch.toml"), "api = 1\n[[setting]]\nid = \"check.after\"\nvalue = false\n[[setting]]\nid = \"intake.read\"\nvalue = false\n").unwrap();
+        // each write. A test of the default calls `defaults_as_shipped`.
+        fs::write(dir.join("home/.j4n/settings/no-watch.toml"), "api = 1\n[[setting]]\nid = \"check.after\"\nvalue = false\n").unwrap();
         // J4n basic loads four packs; a test that is not about J4n basic runs with the other packs turned on, as an operator who turned them on has it.
         // A test of J4n basic calls `bare`.
         fs::write(dir.join("home/.j4n/legacy-packs.toml"), LEGACY_PACKS.iter().fold("api = 1\n".to_string(), |t, p| t + &format!("[[enable]]\nid = \"{p}\"\n"))).unwrap();
@@ -514,7 +514,8 @@ fn with_no_doer_named_the_ready_ones_are_ranked_and_one_is_chosen() {
     // of the process, and a loaded machine can take seconds to start it, so the wall is long enough to get past the election; the
     // bound on the time only says that the wall ended the run, which a hang would not
     let o = j4n(&d, &["run", "say ok", "--wall", "15s"], None, &[("J4N_CLAUDE", program.to_str().unwrap()), ("FAKE_FIXTURE", "/dev/null")]);
-    assert!(o.err.contains("bound to claude (elected)"), "{}", o.err);
+    // nothing names a model, so the chat starts on J4n's pick for it, claude's opus
+    assert!(o.err.contains("bound to claude · opus (elected)"), "{}", o.err);
     assert!(o.secs < 60.0, "{}", o.secs);
 }
 
@@ -1505,23 +1506,6 @@ fn a_planning_turn_that_gives_no_plan_is_a_failed_run_that_says_the_goal_was_nev
     assert_eq!(o.rc, 1, "{}{}", o.out, o.err);
     assert!(o.err.contains("the goal was never worked on"), "{}", o.err);
     assert!(!d.project().join("done.txt").exists());
-}
-
-#[test]
-fn look_prints_one_json_object_and_exits_1_with_an_error_object_when_the_look_cannot_be_made() {
-    // no cheap tier is named in a bare folder; a doer J4n has that cannot read is no look either; a doer it has not is said so
-    let d = Dirs::new("look-cli");
-    for (args, said) in [(vec!["look", "fix", "the", "typo"], "no cheap tier"), (vec!["look", "--doer", "test", "fix the typo"], "not ready for a read"), (vec!["look", "--doer", "nobody", "fix the typo"], "not one J4n has")] {
-        let out = j4n(&d, &args, None, &[]);
-        assert_eq!(out.rc, 1, "{args:?}: {}{}", out.out, out.err);
-        let v: serde_json::Value = serde_json::from_str(out.out.trim()).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", out.out));
-        assert!(v["error"].as_str().is_some_and(|e| e.contains(said)), "{args:?}: {v}");
-        assert_eq!(v.as_object().map(|o| o.len()), Some(1), "only the error");
-    }
-    // nothing was sent to a chat and no task was made for a look that was never asked
-    assert!(!log_events(&d).iter().any(|e| e["kind"] == "chat.say" || e["kind"] == "task.queued"), "{:?}", log_events(&d).iter().map(|e| e["kind"].clone()).collect::<Vec<_>>());
-    assert_eq!(j4n(&d, &["look"], None, &[]).rc, 2);
-    assert!(j4n(&d, &["look", "--help"], None, &[]).out.contains("The read of the orchestrate mode"));
 }
 
 // ---- `box.all`: every task of the folder boxed (BOX-FIXES U6) ----

@@ -49,7 +49,6 @@ pub mod watch;
 mod links;
 pub mod look;
 pub mod fonts;
-pub mod read;
 pub mod clamp;
 pub mod digest;
 pub mod duty;
@@ -58,10 +57,10 @@ pub mod scout;
 pub mod second;
 pub mod split;
 pub mod steps;
-pub mod way;
 pub mod lookfile;
 pub mod page;
 pub mod turns;
+mod toolbox;
 pub mod phrase;
 pub mod askview;
 pub mod branches;
@@ -96,7 +95,6 @@ pub mod reflexes;
 mod wait;
 pub mod usage;
 pub mod thread;
-pub mod weigh;
 pub mod who;
 
 use crate::ask::{Answer, Opt};
@@ -127,6 +125,9 @@ const WINDOW: usize = 128_000;
 /// When an edit that needs a new process acts: J4n starts itself again then.
 pub const AFTER: &str = "applies when the running tasks finish";
 
+/// The roles of a thread's side tasks, none of them a turn of its lines: a look (and, in an older Log, a weighed line's answer or light turn).
+const SIDE_ROLES: [&str; 3] = ["answer", "light", "look"];
+
 /// The answers the ask point `intake` takes. The point's own `options` (`packs/base/asks/points.toml`) say the same.
 pub const INTAKE: [&str; 5] = ["answer", "command", "setting", "task", "flow"];
 
@@ -138,6 +139,8 @@ pub type OpenShell = Arc<dyn Fn(&[String]) -> Result<String, String> + Send + Sy
 pub struct Cfg {
     pub name: String,
     pub version: String,
+    /// The build, number commit and date, as the wire's hello says it so an app can tell a J4n left running from an older build; empty: the version.
+    pub build: String,
     /// The project as the operator is shown it (its folder's name).
     pub project: String,
     /// The one thread of this front.
@@ -195,6 +198,8 @@ pub struct Cfg {
     pub grow: u32,
     /// The doer and model the planning turn (`plan.doer`, `plan.model`) and a review branch (`plan.review_doer`, `plan.review_model`) are pinned to; empty: the thread's own.
     pub planner: Pin,
+    /// The effort of the planning turn (`plan.effort`).
+    pub plan_effort: String,
     pub reviewer: Pin,
     /// The same for the cheap branches, scout and piece (`plan.cheap_doer`, `plan.cheap_model`).
     pub cheap: Pin,
@@ -215,6 +220,8 @@ pub struct Cfg {
     pub reads: Option<ReadsOf>,
     /// What an earlier report of the same task claimed: the first turn's Brief carries it as the section `remembered`.
     pub recall: Option<Arc<dyn Remembered>>,
+    /// What the tool `history_search` asks: the memory of the Log; none: it is not searched.
+    pub search: Option<Arc<dyn crate::toolbox::Search>>,
     /// Where the look's pass keeps what it made (`~/.j4n/cache/look.generated.toml`); none: no pass runs.
     pub look_made: Option<std::path::PathBuf>,
     /// The doers that are a key on a gateway, `(doer, gateway)` (`own`, `openrouter`): `/usage` says what each gateway was spent today.
@@ -235,14 +242,12 @@ pub struct Cfg {
     pub charters: crate::charter::Charters,
     /// The doer and the model the operator picked for the main lane (`lane.doer`, `lane.model`, `:setup doer`); the election falls to them when they are ready.
     pub main: Pin,
+    /// How hard a chat's doer thinks on a work turn nothing else sets the effort of (`lane.effort`; empty: the doer's own).
+    pub main_effort: String,
     /// The skills there are: a task is given the few that fit; none: nothing is picked and `:skill` says the pack is not on.
     pub skills: Option<Arc<crate::skill::Library>>,
-    /// Where a line goes by its weight (`weigh.on`): off by default.
-    pub weigh: weigh::Weigh,
     /// The quick look of `lanes = orchestrate` and the catalogue it is shown (`orchestrate.*`): off by default.
     pub orchestrate: look::Orchestrate,
-    /// The intake read of every plain line (`intake.*`): off in a front with no settings.
-    pub intake: look::Intake,
     /// Who writes a summary a later model reads (`summary.*`): none in a front with no settings, and the session's own model writes it.
     pub summary: crate::compact::Summary,
     /// The librarian (`librarian.on`): a task's context made for the task and the doer; off by default.
@@ -355,6 +360,7 @@ impl Cfg {
         Cfg {
             name: "j4n".into(),
             version: env!("CARGO_PKG_VERSION").into(),
+            build: String::new(),
             project: project.into(),
             thread: "main".into(),
             doer: None,
@@ -386,6 +392,7 @@ impl Cfg {
             revisions: crate::branch::REVISIONS,
             grow: crate::branch::GROW,
             planner: Pin::default(),
+            plan_effort: "high".into(),
             reviewer: Pin::default(),
             cheap: Pin::default(),
             prices: tiers::parse(tiers::PRICES),
@@ -398,6 +405,7 @@ impl Cfg {
             card: None,
             reads: None,
             recall: None,
+            search: None,
             look_made: None,
             gateways: Vec::new(),
             credits: None,
@@ -408,10 +416,9 @@ impl Cfg {
             crew: Default::default(),
             charters: Default::default(),
             main: Pin::default(),
+            main_effort: String::new(),
             skills: None,
-            weigh: Default::default(),
             orchestrate: Default::default(),
-            intake: Default::default(),
             summary: Default::default(),
             librarian: Default::default(),
             chats: Default::default(),
@@ -584,10 +591,6 @@ struct Core {
     routes: std::sync::Mutex<std::collections::BTreeMap<String, chats::Pending>>,
     /// The line held on a card while the chat's work waits out a limit, per thread; a newer line takes the card.
     cools: std::sync::Mutex<std::collections::BTreeMap<String, acct::Cooled>>,
-    /// The doer the read found a line to ask for, by thread: the election of the line's doer takes it (cleared by the next line).
-    asked: std::sync::Mutex<std::collections::BTreeMap<String, read::Asked>>,
-    /// What the intake read took a thread's line for and who read it: the first line of a thread is not asked again (cleared by the next line).
-    took_as: std::sync::Mutex<std::collections::BTreeMap<String, (look::Decision, String)>>,
     /// The card of a feature's need: held while it waits for its answer, and the needs asked this run.
     needs: needs::Held,
     /// The Setup card: held while it waits for its answer.
@@ -597,6 +600,8 @@ struct Core {
     /// The splits that wait for the operator's yes, by thread, and the number of the next question.
     splits: std::sync::Mutex<std::collections::BTreeMap<String, split::Held>>,
     split_n: std::sync::atomic::AtomicU64,
+    /// The chats switched for one turn by the tool `switch`, and what each goes back to.
+    once: std::sync::Mutex<std::collections::HashMap<String, toolbox::Once>>,
     /// The digests of the chats Main started, read from the Log when first asked for.
     digests: std::sync::Mutex<Option<Vec<digest::Digest>>>,
     route_n: std::sync::atomic::AtomicU64,
@@ -668,12 +673,24 @@ pub(crate) fn main_model_in(word: &str, list: Option<Vec<String>>) -> Option<Str
     }
 }
 
+/// The model a new chat starts on when nothing names one (`lane.model` empty, no `--model`, no word in the line): the doer's model of the word
+/// `opus`, where its list has exactly one; else none, and the doer runs on its own default. Main reads every plain line itself, so it
+/// is the strongest model at a medium effort (`lane.effort`).
+const MAIN_MODEL: &str = "opus";
+
+fn main_default(cfg: &Cfg, doer: &str) -> Option<String> {
+    match models::resolve(MAIN_MODEL, &cfg.models.models(doer)?) {
+        models::Resolved::One(m) => Some(m),
+        _ => None,
+    }
+}
+
 impl Front {
     pub fn new(cfg: Cfg, tasks: Tasks, log: Log, binds: Binds, asks: Arc<Asks>, phrases: Phrases, doers: Vec<Arc<dyn Doer>>) -> Front {
         let who = Arc::new(Who::new(asks.clone(), &doers, std::collections::BTreeMap::new(), cfg.hosts.clone(), log.clone()));
         who.hands().set(&cfg.hand);
         let since_ms = log.clock().now_ms();
-        let front = Front(Arc::new(Core { consent: Default::default(), envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), logins: Default::default(), login_checks: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), asked: Default::default(), took_as: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
+        let front = Front(Arc::new(Core { consent: Default::default(), envoys: Default::default(), since_ms, tasks, log, binds, asks, phrases, doers, cfg: std::sync::RwLock::new(Arc::new(cfg)), who, screen: std::sync::RwLock::new(Arc::new(Screen::builtin())), live: Default::default(), plans: None, reload: None, settings_rev: Default::default(), drafts: Default::default(), found: Default::default(), logins: Default::default(), login_checks: Default::default(), connect: Default::default(), proposer: None, restart: Default::default(), owed: Default::default(), desk: None, logrows: Default::default(), look: Default::default(), lookfile: Default::default(), picks: Default::default(), keeper: None, lanes: None, heard: Default::default(), turns: Default::default(), lane: Default::default(), plan_lock: Default::default(), second: Default::default(), out: Default::default(), terms: Default::default(), usage: Default::default(), elsewhere: Default::default(), chores: Default::default(), reflexes: Default::default(), waits: Default::default(), retried: Default::default(), how_asked: Default::default(), moves: Default::default(), routes: Default::default(), cools: Default::default(), welcome: Default::default(), trust: Default::default(), needs: Default::default(), splits: Default::default(), split_n: Default::default(), once: Default::default(), digests: Default::default(), route_n: Default::default(), chat_lock: Default::default(), mail_taken: Default::default(), mail_asks: Default::default(), mail_n: Default::default(), access: Default::default(), duty: Default::default(), taking: Default::default() }));
         front.pin_main();
         front
     }
@@ -933,8 +950,6 @@ impl Front {
         }
         // taken from before it is written, so whoever hears of the line's event finds it being taken
         let _took = self.took(thread, text);
-        // what the intake read took the last line for is that line's alone
-        self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
         if !self.write(thread, "chat.say", Actor::Operator, json!({ "text": text })) {
             return Said::Refused("the Log does not take events".into());
         }
@@ -1024,31 +1039,21 @@ impl Front {
         if let Some(said) = self.at_line(thread, text) {
             return said;
         }
-        // under the switch a plain line is read once: what it is, whether it goes on, which chat it is about, which doer it asks for
-        let read = self.read_plain(thread, text, keys);
-        // a line the read found to be about a chat goes there
-        if let Some(said) = self.route_line(thread, text, keys, read.as_ref()) {
+        // a plain line is not read before it goes: the chat's doer reads it, with J4n's tools (`toolbox`) to plan, ask, switch and look back
+        if let Some(said) = self.route_line(thread, text, keys) {
             return said;
         }
         // a reflex whose check holds for the line has its judge look at it first: the line waits, bounded, and goes to a new session or on as typed
         if let Some(said) = self.reflex_hold(thread, text, keys) {
             return said;
         }
-        match self.quick_look(thread, text, read) {
-            split::After::Send(Some(told)) => self.send_line(thread, &told, keys),
-            split::After::Done(said) => said,
-            split::After::Send(None) => self.send_line(thread, text, keys),
-        }
+        self.send_line(thread, text, keys)
     }
 
-    /// A plain line goes on: to a cheaper doer when it is a light chore, where its weight says, or to the chat's doer.
+    /// A plain line goes on: to a cheaper doer when it is a light chore, or to the chat's doer.
     pub(super) fn send_line(&self, thread: &str, text: &str, keys: &[String]) -> Said {
         // a light chore goes to a cheaper doer on its own; `:ask <line>` is the way back to the main lane
         if let Some(said) = self.chore_take(thread, text) {
-            return said;
-        }
-        // a line is weighed, with `weigh.on`, and goes where its weight says; `:ask <line>` is the way back to the chat's doer
-        if let Some(said) = self.weigh_take(thread, text, keys) {
             return said;
         }
         self.carry_on(thread, text, keys)
@@ -1347,7 +1352,7 @@ impl Front {
     pub fn own_tasks(&self, thread: &str, doer: &str) -> Vec<crate::task::Row> {
         let cut = self.0.binds.cut(thread);
         let since = self.0.tasks.book().rows().into_iter().rev().take_while(|r| Some(&r.id) != cut.as_ref());
-        since.filter(|r| r.spec.thread.as_deref() == Some(thread) && r.spec.doer == doer && r.spec.parent.is_none() && !r.spec.role.as_deref().is_some_and(|x| weigh::ROLES.contains(&x))).collect()
+        since.filter(|r| r.spec.thread.as_deref() == Some(thread) && r.spec.doer == doer && r.spec.parent.is_none() && !r.spec.role.as_deref().is_some_and(|x| SIDE_ROLES.contains(&x))).collect()
     }
 
     /// A task for the thread as the process is set to run it: its mode, its place, its spend and what is left of the time it was
@@ -1395,6 +1400,11 @@ impl Front {
         // what the chat's own settings give this turn (its model, effort and tool list), and the seat's words: a section of their own, ahead of the task. A doer that
         // keeps no Brief is given them once a session, as it is given its other sections
         let voice = self.chat_apply(thread, spec);
+        // a work turn nothing gave an effort thinks as hard as `lane.effort` says (medium): high on every plain line is slow and costly
+        if spec.tune.effort.is_none() && spec.role.as_deref() == Some("work") && spec.input.get("branch").is_none() {
+            let effort = self.0.cfg().main_effort.clone();
+            spec.tune.effort = Some(effort).filter(|e| !e.is_empty());
+        }
         let voice = if caps.brief || !in_session { voice } else { String::new() };
         // the messages that wait for this chat, as a quoted block (a doer that takes no Brief reads them after the goal, with the reports)
         let mail = spec.input.as_object_mut().and_then(|o| o.remove("mail")).and_then(|v| v.as_str().map(String::from));
@@ -1735,12 +1745,6 @@ impl Front {
 
     /// What the first line of a thread is. Written down, so the Log shows that it was asked once.
     fn intake(&self, thread: &str, text: &str) -> (String, Option<AnswerRef>) {
-        // the intake read already said what this line is: it is not asked again (a plan begins only where plans begin from a line)
-        if let Some((d, by)) = self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).remove(thread) {
-            let what = if d == look::Decision::Split && self.0.keeper.is_some() && self.lanes_now().begins_plans() { "flow" } else { "task" };
-            self.write(thread, "intake.decided", Actor::Core, json!({ "pick": what, "by": format!("read:{by}"), "why": format!("the read took the line as {}", d.said()) }));
-            return (what.into(), None);
-        }
         // where no plan can begin from a line, every answer goes to a doer as a task: code says so, and nobody is asked
         let lanes = self.lanes_now();
         if !lanes.begins_plans() {
@@ -1753,7 +1757,7 @@ impl Front {
             self.write(thread, "intake.decided", Actor::Core, json!({ "pick": "flow", "by": "front:plan-shaped", "why": "the line asks for a plan or lists steps" }));
             return ("flow".into(), None);
         }
-        let options = INTAKE.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "task" }).collect();
+        let options = INTAKE.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "task", note: String::new() }).collect();
         let q = self.0.who.question("intake", Some(thread), text, options);
         let (what, by, why, said) = self.0.who.pick("intake", Some(thread), &q).unwrap_or_else(|| ("task".into(), "front".into(), "no ask point `intake`".into(), None));
         self.write(thread, "intake.decided", Actor::Core, json!({ "pick": what, "by": by, "why": why }));
@@ -1774,7 +1778,7 @@ impl Front {
     /// names no doer. A doer that is named and not ready is said so.
     fn named(&self, thread: &str, text: &str) -> Option<(String, Option<String>)> {
         let ids: Vec<&str> = self.0.who.doers().iter().map(|d| d.id()).collect();
-        let n = named::parse(text, &ids).or_else(|| self.read_named(thread))?;
+        let n = named::parse(text, &ids)?;
         let role = self.elects_as(thread);
         if !self.0.who.ready(role, &[]).iter().any(|o| o.id == n.doer) {
             self.note(thread, &format!("{} is named and is not ready: it is not installed, not logged in or not for {role}", n.doer), "warn");
@@ -1844,7 +1848,7 @@ impl Front {
         // the operator's pick for the main lane (`:setup doer`), when it is ready; a line that names a doer is the later word
         if let Some(pick) = self.main_pick() {
             if self.0.who.ready(self.elects_as(thread), &[]).iter().any(|o| o.id == pick) {
-                let picked = self.0.cfg().main.model.clone().or(cfg.model.clone());
+                let picked = self.0.cfg().main.model.clone().or(cfg.model.clone()).or_else(|| main_default(&cfg, &pick));
                 if let Some((named, model)) = self.named(thread, text).filter(|(n, m)| *n != pick || other_model(m, picked.as_deref())) {
                     let (b, route) = self.bind_to(named, model.as_deref(), "named");
                     return Ok((b, None, route));
@@ -1867,6 +1871,8 @@ impl Front {
             }
             own
         });
+        // J4n's pick only where the operator named none: a word of theirs that is no model of the doer leaves it on its own default, as said
+        let model = model.or_else(|| cfg.main.model.is_none().then(|| main_default(&cfg, &doer)).flatten());
         let (b, route) = self.bind_to(doer, model.as_deref(), "elected");
         Ok((b, said, route))
     }
@@ -2430,6 +2436,11 @@ impl Front {
     /// `:switch [to|on|with] <doer> [model words…]`, or `:switch <model words…>` for the doer the thread has. The model words are
     /// matched against the doer's models, and the notice says the full name that was picked.
     pub fn switch(&self, thread: &str, args: &[String]) -> Result<Said, String> {
+        self.switch_by(thread, args, Actor::Operator)
+    }
+
+    /// [`Front::switch`], said by `by` in the Log.
+    pub(super) fn switch_by(&self, thread: &str, args: &[String], by: Actor) -> Result<Said, String> {
         let known = |id: &str| self.0.doers.iter().any(|d| d.id() == id);
         let current = self.binding(thread);
         // `account=work` names the account the doer runs as; the rest is the doer and the model
@@ -2453,7 +2464,7 @@ impl Front {
         let model = if said.is_empty() { None } else { Some(self.model_for(thread, &doer, account.as_deref(), &said)?.unwrap_or(said.clone())) };
         let host = self.0.cfg().hosts.elect(&doer, model.as_deref(), &Want { waiting: true, ..Want::default() }, self.0.log.clock().now_ms()).map(|p| p.host);
         let overrides = self.binding(thread).and_then(|b| b.recent_answer().cloned());
-        self.write(thread, "thread.bound", Actor::Operator, json!({ "doer": doer, "model": model, "endpoint": host, "account": account, "how": "switch", "overrides": overrides }));
+        self.write(thread, "thread.bound", by, json!({ "doer": doer, "model": model, "endpoint": host, "account": account, "how": "switch", "overrides": overrides }));
         if let Some(m) = model.as_ref().filter(|m| **m != said) {
             self.note(thread, &format!("{doer} · {m}"), "dim");
         }

@@ -48,7 +48,7 @@ impl Duty {
             let home = front.cfg().thread.clone();
             let of = ev.thread.clone().filter(|_| front.chats_on()).unwrap_or_else(|| home.clone());
             front.plan_step(&of);
-            // a chat Main started ends in Main's plan; a chat a plan of the intake started, in the plan of the thread the line was typed in
+            // a chat Main started ends in Main's plan; a chat a plan of the tool `plan` started, in the plan of the thread the line was typed in
             if front.main_works() && of != home {
                 front.plan_step(&home);
             } else if let Some(parent) = ev.task.as_deref().and_then(|t| front.0.tasks.book().get(t)).and_then(|r| r.spec.input.get("parent").and_then(serde_json::Value::as_str).map(String::from)).filter(|p| *p != of && front.planned(p)) {

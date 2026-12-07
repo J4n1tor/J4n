@@ -36,6 +36,10 @@ pub struct Conn {
     /// What went wrong, in words the operator can read.
     pub why: String,
     pub head: u64,
+    /// The served projects' folders while the window is on none (no `--project`, and none serves the app's folder).
+    pub served: Vec<String>,
+    /// The served J4n is another build than the app: what to do about it, in a line.
+    pub build: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +83,8 @@ pub struct Work {
 pub fn hello(store: &mut Store, hello: &Hello) {
     store.shell.conn.state = ConnState::Live;
     store.shell.conn.server = format!("{} {}", hello.name, hello.version);
+    store.shell.conn.served.clear();
+    store.shell.conn.build = crate::source::live::build_note(&hello.version, crate::source::live::app_build());
     store.shell.conn.head = hello.head;
     store.shell.thread = hello.thread.clone();
     store.shell.topics = hello.topics.clone();

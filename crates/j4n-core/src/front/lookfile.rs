@@ -24,6 +24,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
+/// The first lines of the file the pass writes.
+const NOTE: &str = "# What the look's pass made: an entry of ~/.j4n/ui/look.toml with the same id wins; delete one here to undo it.\n";
+
 /// The least time between two passes, and how long a few misses wait before they make one anyway.
 pub const HOUR: u64 = 3_600_000;
 pub const DAY: u64 = 24 * HOUR;
@@ -133,9 +136,33 @@ pub fn json(rows: &[LookRow]) -> Json {
 
 /// The layer of the entries the look's pass made, from the file at `path` (none there: an empty layer). It goes above the packs and
 /// below the operator's folder, so what the operator says of an entry wins.
+/// An id the file holds twice (two passes, or two J4n of two projects, made the same entry) is the last one: the file is J4n's own, so
+/// its doubles are not the operator's mistake to be warned of.
 pub fn layer(path: &Path) -> Layer {
-    let files = std::fs::read_to_string(path).map(|text| vec![SourceFile { path: "look.generated.toml".into(), text }]).unwrap_or_default();
+    let files = std::fs::read_to_string(path).map(|text| vec![SourceFile { path: "look.generated.toml".into(), text: once_each(&text).unwrap_or(text) }]).unwrap_or_default();
     Layer::new(LayerKind::Pack, "look.generated", files)
+}
+
+/// `text` (a file of `[[look]]` entries) with each id once, the last of each where it is in it, in the order the ids first came; `None`
+/// when it is no TOML, which the Table then refuses as it is.
+pub fn once_each(text: &str) -> Option<String> {
+    let mut table: toml::Table = text.parse().ok()?;
+    let rows = table.remove("look").and_then(|v| match v {
+        toml::Value::Array(a) => Some(a),
+        _ => None,
+    });
+    let mut kept: Vec<toml::Value> = Vec::new();
+    for row in rows.unwrap_or_default() {
+        let id = row.get("id").and_then(toml::Value::as_str).map(str::to_string);
+        match kept.iter_mut().find(|k| id.is_some() && k.get("id").and_then(toml::Value::as_str) == id.as_deref()) {
+            Some(at) => *at = row,
+            None => kept.push(row),
+        }
+    }
+    if !kept.is_empty() {
+        table.insert("look".into(), toml::Value::Array(kept));
+    }
+    toml::to_string(&table).ok()
 }
 
 /// Whether `text` (`[[look]]` tables) may be added to the look: it parses, names only the slots, roles and renderers that exist, each
@@ -351,15 +378,15 @@ impl Front {
                     let prefix = kind.split_once('.').map_or(kind.to_string(), |(a, _)| format!("{a}."));
                     let id = format!("family/{prefix}");
                     if !made.iter().any(|r| r.id == id) {
-                        let options = looks.iter().map(|(ps, (g, c))| Opt { id: format!("{g}|{c}"), label: format!("like {ps}: glyph {g}, colour {c}"), recommended: false }).collect();
+                        let options = looks.iter().map(|(ps, (g, c))| Opt { id: format!("{g}|{c}"), label: format!("like {ps}: glyph {g}, colour {c}"), recommended: false, note: String::new() }).collect();
                         questions += 1;
                         if let Some((pick, who)) = self.look_ask(questions, format!("Which look fits the events of kind `{kind}`? One, masked: {shown}"), options, &mut spent) {
                             let (g, c) = pick.split_once('|').unwrap_or((&pick, ""));
                             put(&mut made, LookRow { id, glyph: Some(g.into()), role: Some(c.into()), ..LookRow::default() }, who);
                         }
                     }
-                    let mut options: Vec<Opt> = lines(&s).into_iter().map(|(t, l)| Opt { id: t, label: l, recommended: false }).collect();
-                    options.push(Opt { id: "first".into(), label: "its first short fields as `key value`".into(), recommended: false });
+                    let mut options: Vec<Opt> = lines(&s).into_iter().map(|(t, l)| Opt { id: t, label: l, recommended: false, note: String::new() }).collect();
+                    options.push(Opt { id: "first".into(), label: "its first short fields as `key value`".into(), recommended: false, note: String::new() });
                     questions += 1;
                     if let Some((pick, who)) = self.look_ask(questions, format!("Which line says best what an event of kind `{kind}` is? One, masked: {shown}"), options, &mut spent).filter(|(p, _)| p != "first") {
                         put(&mut made, LookRow { id: format!("summary/{kind}"), text: Some(pick), ..LookRow::default() }, who);
@@ -368,7 +395,7 @@ impl Front {
                 Some(("field", name)) => {
                     let value = &s["data"][name];
                     let (what, shows) = if value.is_boolean() { ("yes or no", &YESNO[..]) } else { ("number", &NUMBERS[..]) };
-                    let options = shows.iter().map(|(id, l)| Opt { id: (*id).into(), label: format!("{id}: {l}"), recommended: false }).collect();
+                    let options = shows.iter().map(|(id, l)| Opt { id: (*id).into(), label: format!("{id}: {l}"), recommended: false, note: String::new() }).collect();
                     questions += 1;
                     if let Some((pick, who)) = self.look_ask(questions, format!("How is the {what} in the field `{name}` best shown? It was {value} in this event, masked: {shown}"), options, &mut spent) {
                         put(&mut made, LookRow { id: format!("field/{name}"), show: Some(pick), ..LookRow::default() }, who);
@@ -386,10 +413,12 @@ impl Front {
         let checked = check(&text, &samples).and_then(|rows| match &self.cfg().look_made {
             Some(path) if !rows.is_empty() => {
                 // the file whole again, with the new entries after the old (only the Log appends)
-                let head = "api = 1\n\n# What the look's pass made: an entry of ~/.j4n/ui/look.toml with the same id wins; delete one here to undo it.\n";
-                let old = std::fs::read_to_string(path).unwrap_or_else(|_| head.into());
+                let head = format!("api = 1\n\n{NOTE}");
+                let old = std::fs::read_to_string(path).unwrap_or(head);
                 path.parent().map(std::fs::create_dir_all).transpose().map_err(|e| e.to_string())?;
-                std::fs::write(path, format!("{old}{text}")).map_err(|e| e.to_string())?;
+                // an entry made again replaces the one there: the file holds each id once
+                let whole = once_each(&format!("{old}{text}")).map_or_else(|| format!("{old}{text}"), |t| format!("{}\n{t}", NOTE.trim_end()));
+                std::fs::write(path, whole).map_err(|e| e.to_string())?;
                 Ok(rows)
             }
             _ => Ok(rows),

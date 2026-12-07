@@ -263,7 +263,7 @@ impl Inner {
             (Some(_), _, false) => return self.ui_reply(&id, json!({ "value": "Deny" })),
             (None, Family::Omp, true) => {
                 let (kind, shape, question) = match method {
-                    "select" => (Ui::Select, AskShape::Choice { options: options.iter().map(|o| Opt { id: o.clone(), label: o.clone(), recommended: false }).collect() }, title),
+                    "select" => (Ui::Select, AskShape::Choice { options: options.iter().map(|o| Opt { id: o.clone(), label: o.clone(), recommended: false, note: String::new() }).collect() }, title),
                     "confirm" => {
                         let m = v.get("message").and_then(Value::as_str).filter(|m| !m.is_empty());
                         (Ui::Confirm, AskShape::YesNo, m.map_or(title.clone(), |m| format!("{title}\n{m}")))

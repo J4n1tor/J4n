@@ -46,7 +46,25 @@ fn rig_look(look: &str, plan: &str, tune: impl FnOnce(&mut Cfg)) -> (Fx, Arc<Hel
 }
 
 pub fn say(f: &Fx) -> Said {
-    f.front.say("main", LINE)
+    plan_by_tool(f, LINE)
+}
+
+/// `line` as Main's doer takes it now: a turn, whose answer is its plan (`{chats, main}`), handed to the tool `plan`. What the tool did, as a
+/// line said: a card when chats wait for the operator's yes, the tool's refusal, else nothing more.
+pub fn plan_by_tool(f: &Fx, line: &str) -> Said {
+    plan_said(f, line).0
+}
+
+/// [`plan_by_tool`], with the text the tool answered the doer (its refusal too).
+pub fn plan_said(f: &Fx, line: &str) -> (Said, String) {
+    let row = f.turn(line);
+    let v: Value = serde_json::from_str(row.answer.as_deref().unwrap_or_default()).unwrap_or_else(|e| panic!("Main's answer is no plan: {e}\n{}", f.rig.dump()));
+    let said = j4n_core::toolbox::Toolbox::call(&f.front, &row.id, "plan", &json!({ "parts": v["chats"], "keep": v["main"] }), false);
+    match (f.front.split_asks().into_iter().next(), said) {
+        (Some(card), text) => (Said::Asking { ask: card.ask }, text.unwrap_or_else(|e| e)),
+        (None, Ok(text)) => (Said::Nothing, text),
+        (None, Err(why)) => (Said::Refused(why.clone()), why),
+    }
 }
 
 pub fn events(f: &Fx, kind: &str) -> Vec<Value> {
@@ -71,9 +89,9 @@ pub fn settle(f: &Fx) {
 fn reads_start_at_once_each_in_a_chat_of_its_own_with_its_brief_and_what_is_small_stays_with_main() {
     let plan = answer(vec![brief("logs", false, &A, &[]), brief("docs", false, &B, &[]), brief("typo", false, &["README.md"], &[])]);
     let (f, _) = rig(&plan, |_| {});
-    let said = say(&f);
+    let (said, told) = plan_said(&f, LINE);
     settle(&f);
-    assert!(matches!(said, Said::Started { .. }), "{said:?}\n{}", f.rig.dump());
+    assert!(matches!(said, Said::Nothing), "{said:?}\n{}", f.rig.dump());
     // two chats, each a thread bound to the brief's doer, in a mode that only reads, its first row the brief
     let started = chat_tasks(&f);
     assert_eq!(started.len(), 2, "{}", f.rig.dump());
@@ -86,11 +104,10 @@ fn reads_start_at_once_each_in_a_chat_of_its_own_with_its_brief_and_what_is_smal
     assert!(briefed[0]["usd"].as_f64().is_some_and(|u| u > 0.0) && briefed[0]["paths"].as_array().is_some_and(|p| p.len() == 3));
     assert!(f.notes().iter().any(|n| n.starts_with("brief · reads · pi") && n.contains("do logs and report")), "{:?}", f.notes());
     assert_eq!(f.front.chats().len(), 2);
-    // the small part stays: the Log names the test, and Main's own turn is told what is in chats and what is its own
+    // the small part stays: the Log names the test, and the tool's answer tells Main's doer what is in chats and what is its own
     let stayed = events(&f, "plan.routed");
     assert!(stayed.iter().any(|s| s["id"] == "typo" && s["test"] == "cheap"), "{stayed:?}");
-    let turns = main_turns(&f);
-    assert!(turns.iter().any(|r| r.spec.goal.contains("J4n split this line") && r.spec.goal.contains("typo: do typo and report")), "{}", f.rig.dump());
+    assert!(told.contains("J4n split this line") && told.contains("typo: do typo and report"), "{told}"); 
     let l = &events(&f, "orchestrate.split")[0];
     assert_eq!((l["kept"].as_array().map(Vec::len), l["stays"].as_array().map(Vec::len)), (Some(2), Some(1)), "{l}");
 }
@@ -99,7 +116,7 @@ fn reads_start_at_once_each_in_a_chat_of_its_own_with_its_brief_and_what_is_smal
 fn a_chat_that_writes_waits_for_the_yes_and_starts_in_a_held_worktree_after_it_while_a_read_starts_at_once() {
     let plan = answer(vec![brief("logs", false, &A, &[]), brief("docs", true, &B, &["docs/a.md"])]);
     let (f, _) = rig(&plan, |_| {});
-    let said = say(&f);
+    let (said, told) = plan_said(&f, LINE);
     let Said::Asking { ask } = said else { panic!("{said:?}\n{}", f.rig.dump()) };
     assert!(ask.starts_with("split:"));
     // the read chat is working; the writing one is on the card, with its brief, doer, model and what it may spend
@@ -115,9 +132,8 @@ fn a_chat_that_writes_waits_for_the_yes_and_starts_in_a_held_worktree_after_it_w
     assert_eq!((writer.spec.place.as_str(), writer.spec.input["hold"].clone(), writer.spec.tune.mode), ("worktree", json!(true), j4n_core::task::Mode::Write), "{writer:?}");
     assert!(f.front.split_asks().is_empty());
     assert_eq!(events(&f, "orchestrate.split.answered")[0]["answer"], "yes");
-    // Main's own part may make an empty file a chat writes, and then that chat's work cannot be laid in
-    let told = main_turns(&f).into_iter().find(|r| r.spec.goal.contains("J4n split this line")).expect("Main's own turn");
-    assert!(told.spec.goal.contains("Do not write the files the chats write (docs/a.md)"), "{}", told.spec.goal);
+    // Main's own part may make an empty file a chat writes, and then that chat's work cannot be laid in: the doer is told while the chat waits
+    assert!(told.contains("Waiting for the operator's yes: docs") && told.contains("Do not write the files they would write (docs/a.md)"), "{told}");
 }
 
 #[test]
@@ -135,12 +151,10 @@ fn a_chat_that_writes_is_not_kept_with_main_because_its_brief_is_short() {
     // a part may make the `package.json` another part writes, to run its tests, and be sent back for it until it is blocked
     let api = chat_tasks(&f).into_iter().find(|r| r.spec.goal.starts_with("do api")).expect("the api chat");
     assert!(api.spec.goal.contains("Other chats write cli/main.go: do not make or change them"), "{}", api.spec.goal);
-    let planning = f.tasks().into_iter().find(|r| r.spec.role.as_deref() == Some("split")).expect("the planning turn");
-    assert!(planning.spec.goal.contains("its tests use a stand-in"), "{}", planning.spec.goal);
 }
 
 #[test]
-fn a_brief_of_real_work_is_not_refused_for_its_length_and_the_planning_turn_is_told_the_limit() {
+fn a_brief_of_real_work_is_not_refused_for_its_length() {
     // briefs of about 600 to 700 characters must not drop the whole split at 600, a limit the prompt never says
     let mut long = brief("cli", true, &[], &["cli/main.go"]);
     long["goal"] = json!(format!("Build a command line client in Go in cli/ for the todo API. {}", "List, add, complete and delete todos over HTTP. ".repeat(13)));
@@ -149,9 +163,7 @@ fn a_brief_of_real_work_is_not_refused_for_its_length_and_the_planning_turn_is_t
     let (f, _) = rig(&plan, |_| {});
     let said = say(&f);
     assert!(matches!(said, Said::Asking { .. }), "{said:?}\n{}", f.rig.dump());
-    assert!(!f.notes().iter().any(|n| n.starts_with("no split")), "{:?}", f.notes());
-    let planning = f.tasks().into_iter().find(|r| r.spec.role.as_deref() == Some("split")).expect("the planning turn");
-    assert!(planning.spec.goal.contains("A `goal` is at most 2400 characters"), "{}", planning.spec.goal);
+    assert!(!f.notes().iter().any(|n| n.starts_with("no split") || n.starts_with("no plan")), "{:?}", f.notes());
 }
 
 #[test]
@@ -271,21 +283,21 @@ fn a_destructive_step_that_only_quoted_text_asked_for_is_refused_and_the_other_b
     assert_eq!(events(&f, "orchestrate.split")[0]["refused"][0]["id"], "tidy");
     // and the same words in the operator's own line are the operator's
     let (g, _) = rig(&plan, |_| {});
-    g.front.say("main", "read the report, then rm -rf the data folder and git push --force, and also check the logs");
+    plan_by_tool(&g, "read the report, then rm -rf the data folder and git push --force, and also check the logs");
     settle(&g);
     assert_eq!(chat_tasks(&g).len(), 2, "{}", g.rig.dump());
 }
 
 #[test]
 fn an_answer_that_is_no_shape_leaves_main_working_the_line_itself_and_says_why() {
-    for bad in ["I will split it myself.", r#"{"chats": []}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"nobody","mode":"read"}]}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"pi","mode":"write","writes":[]}]}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"pi","mode":"read","paths":["../secret"]}]}"#] {
+    for bad in [r#"{"chats": []}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"nobody","mode":"read"}]}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"pi","mode":"write","writes":[]}]}"#, r#"{"chats":[{"id":"x","goal":"g","done":"d","doer":"pi","mode":"read","paths":["../secret"]}]}"#] {
         let (f, _) = rig(bad, |_| {});
-        let said = say(&f);
+        let (said, told) = plan_said(&f, LINE);
         settle(&f);
-        assert!(matches!(said, Said::Started { .. }), "{bad}: {said:?}");
+        assert!(matches!(said, Said::Refused(_)), "{bad}: {said:?}");
         assert!(chat_tasks(&f).is_empty() && f.front.chats().is_empty(), "{bad}");
-        assert!(main_turns(&f).iter().any(|r| r.spec.goal == LINE), "{bad}: Main works the line as typed: {}", f.rig.dump());
-        assert!(f.notes().iter().any(|n| n.starts_with("no split:") || n.starts_with("no chat to start")), "{bad}: {:?}", f.notes());
+        assert!(told.starts_with("no part started") || told.starts_with("`plan` needs `parts`"), "{bad}: the doer is told and works the line itself: {told}");
+        assert!(bad == r#"{"chats": []}"# || f.notes().iter().any(|n| n.starts_with("no plan:") || n.starts_with("no chat to start")), "{bad}: {:?}", f.notes());
     }
 }
 
@@ -320,7 +332,7 @@ fn a_run_with_no_one_to_say_yes_keeps_the_chat_that_writes_with_main_and_asks_no
     let held = Held::new();
     let doers = vec![chatty("claude", &[&plan, "main worked"]), doer("pi", &["chat one", "chat two", "chat three", "chat four"]), chatty("cheap", &[LOOK])];
     let f = fx_placed_headless(doers, None, vec![held.place()], settings);
-    let said = say(&f);
+    let (said, told) = plan_said(&f, LINE);
     assert!(!matches!(said, Said::Asking { .. }), "no card in a run: {said:?}\n{}", f.rig.dump());
     settle(&f);
     let started = chat_tasks(&f);
@@ -328,7 +340,7 @@ fn a_run_with_no_one_to_say_yes_keeps_the_chat_that_writes_with_main_and_asks_no
     assert!(started[0].spec.input["chat_write"] == false);
     assert!(f.front.split_asks().is_empty());
     assert!(f.notes().iter().any(|n| n.starts_with("docs stays with Main: no one is here to say yes")), "{:?}", f.notes());
-    assert!(main_turns(&f).iter().any(|r| r.spec.goal.contains("docs: do docs and report")), "Main is told it is its own: {}", f.rig.dump());
+    assert!(told.contains("docs: do docs and report"), "the doer is told it is its own: {told}");
 }
 
 /// A project of `kb` thousand bytes in each of the named folders; it is the root of the run that is given it.
@@ -363,61 +375,16 @@ const ONE: &str = r#"{"decision":"one","chats":[],"features":[],"why":"it is a r
 const BIG_LINE: &str = "go through everything in exports/ and archive/2024/ and tell me which export has the most refunds";
 
 #[test]
-fn a_read_of_big_files_that_the_look_called_one_is_split_by_code_into_read_chats_that_start_at_once_and_the_row_says_why() {
-    // 300 kB in each of two folders, more than `orchestrate.read_big` (200 kB): two scouts, one folder each; each brief names one folder only
+fn the_chats_of_a_plan_are_at_most_orchestrate_chats_and_the_rest_stay_with_main() {
+    // big reads: each folder is a chat's, and a cap of one leaves the second folder with Main
     let big = project(&["exports", "archive/2024"], 300);
-    let plan = answer(vec![brief("exports", false, &["exports/"], &[]), brief("archive", false, &["archive/2024/"], &[])]);
-    let (f, _) = rig_look(ONE, &plan, |c| c.root = big.path().to_path_buf());
-    let said = f.front.say("main", BIG_LINE);
-    settle(&f);
-    assert!(matches!(said, Said::Started { .. } | Said::Nothing), "{said:?}\n{}", f.rig.dump());
-    let looked = &events(&f, "orchestrate.looked")[0];
-    assert_eq!((looked["decision"].as_str(), looked["taken"].as_str(), looked["chats"].as_u64()), (Some("one"), Some("split"), Some(2)), "{looked}");
-    assert!(looked["proposed"].as_str().is_some_and(|p| p.contains("named 600 kB > read_big")) && looked["clamped"].is_null(), "{looked}");
-    assert!(f.notes().iter().any(|n| n.starts_with("read as split (named 600 kB > read_big: code split the read) (2 chats)")), "{:?}", f.notes());
-    // the planning turn was told what code proposed, and the chats read and started with no card
-    let planning = f.tasks().into_iter().find(|r| r.spec.role.as_deref() == Some("split")).expect("Main's planning turn");
-    assert!(planning.spec.goal.contains("- read exports/ (300 kB)") && planning.spec.goal.contains("(reads,"), "{}", planning.spec.goal);
-    let started = chat_tasks(&f);
-    assert_eq!(started.len(), 2, "a read of one folder is not cheap when the folder is big\n{}", f.rig.dump());
-    assert!(started.iter().all(|r| r.spec.tune.mode == j4n_core::task::Mode::Read), "{started:?}");
-}
-
-#[test]
-fn a_read_of_small_files_or_work_that_writes_stays_as_the_look_said_and_the_clamps_hold_the_split_code_made() {
-    // small: 50 kB in each folder, under read_big, stays one lane and no planning turn is asked
-    let (small, big) = (project(&["exports", "archive/2024"], 50), project(&["exports", "archive/2024"], 300));
-    let (f, _) = rig_look(ONE, &answer(vec![]), |c| c.root = small.path().to_path_buf());
-    f.front.say("main", BIG_LINE);
-    settle(&f);
-    let looked = &events(&f, "orchestrate.looked")[0];
-    assert_eq!((looked["taken"].as_str(), looked["proposed"].is_null()), (Some("one"), true), "{looked}");
-    assert!(f.tasks().iter().all(|r| r.spec.role.as_deref() != Some("split")) && chat_tasks(&f).is_empty(), "{}", f.rig.dump());
-    // big, but the line changes files: the look's `one` stands
-    let (g, _) = rig_look(ONE, &answer(vec![]), |c| c.root = big.path().to_path_buf());
-    g.front.say("main", "fix the totals in exports/ and archive/2024/ so the refunds add up");
-    settle(&g);
-    let looked = &events(&g, "orchestrate.looked")[0];
-    assert_eq!((looked["taken"].as_str(), looked["proposed"].is_null()), (Some("one"), true), "{looked}");
-    assert!(g.tasks().iter().all(|r| r.spec.role.as_deref() != Some("split")), "{}", g.rig.dump());
-    // big, and a read: the chats are those of `orchestrate.chats`, so a cap of one leaves the second folder with Main
     let plan = answer(vec![brief("exports", false, &["exports/"], &[]), brief("archive", false, &["archive/2024/"], &[])]);
     let (h, _) = rig_look(ONE, &plan, |c| {
         c.root = big.path().to_path_buf();
         c.orchestrate.chats = 1;
     });
-    h.front.say("main", BIG_LINE);
+    plan_by_tool(&h, BIG_LINE);
     settle(&h);
     assert_eq!(chat_tasks(&h).len(), 1, "{}", h.rig.dump());
     assert!(h.notes().iter().any(|n| n.starts_with("archive stays with Main: more than the 1 chats")), "{:?}", h.notes());
-    // `single` and a look that is off are unchanged: no look, no split
-    for tune in [(|c: &mut Cfg| c.lanes = Switch::Single) as fn(&mut Cfg), |c| c.orchestrate.look = false] {
-        let (s, _) = rig_look(ONE, &plan, |c| {
-            c.root = big.path().to_path_buf();
-            tune(c);
-        });
-        s.front.say("main", BIG_LINE);
-        settle(&s);
-        assert!(s.tasks().iter().all(|r| r.spec.role.as_deref() != Some("split")) && chat_tasks(&s).is_empty(), "{}", s.rig.dump());
-    }
 }

@@ -57,7 +57,7 @@ fn the_named_table_holds_and_its_false_positives_are_counted() {
 }
 
 fn ask(text: &str, ready: &[&str]) -> Question {
-    let options = ready.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false }).collect();
+    let options = ready.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false, note: String::new() }).collect();
     Question { ask: "who:work#1".into(), point: "who:work".into(), asker: "front".into(), thread: None, text: text.into(), shape: AskShape::Choice { options }, goal: text.into(), act: None }
 }
 

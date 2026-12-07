@@ -1,5 +1,5 @@
 //! A line the operator types is on the screen at once, whatever the core is doing about it. The front, the loop,
-//! the Log and the server thread (`Front::connect`) are the real ones; Jev, the light model that routes and weighs a line, is the fixture's
+//! the Log and the server thread (`Front::connect`) are the real ones; Jev, the light model that routes a line, is the fixture's
 //! decider made slow (`Fx::lag`), as the operator's is. What is timed is the span from the `Up` the screen sends for ⏎ to the first `Down::Rows`
 //! that holds the line.
 
@@ -53,14 +53,4 @@ fn a_line_to_the_orchestrator_is_a_row_before_jev_has_said_where_it_goes() {
     let ms = echo_ms(&f, "rename the helper in lexer.rs");
     eprintln!("typed line, route: the line is a row {ms} ms after it was sent; Jev takes {} ms", LAG.as_millis());
     assert!(ms < LAG.as_millis() / 2, "the row waited for the routing: {ms} ms of {} ms", LAG.as_millis());
-}
-
-#[test]
-fn a_line_in_a_chat_is_a_row_before_the_weighing_of_it_is_over() {
-    let f = fx_deciding(vec![chatty("claude", &["one", "two", "three"])], Some("weigh=task"), |c| c.weigh.on = true);
-    f.turn("what does main.rs do?");
-    let ms = echo_ms(&f, "explain how the tokenizer decides where a string literal ends");
-    assert!(f.asked.lock().unwrap().iter().any(|q| q.point == "weigh"), "Jev was asked to weigh it: {:?}", f.asked.lock().unwrap().iter().map(|q| q.point.clone()).collect::<Vec<_>>());
-    eprintln!("typed line, weigh: the line is a row {ms} ms after it was sent; Jev takes {} ms", LAG.as_millis());
-    assert!(ms < LAG.as_millis() / 2, "the row waited for the weighing: {ms} ms of {} ms", LAG.as_millis());
 }

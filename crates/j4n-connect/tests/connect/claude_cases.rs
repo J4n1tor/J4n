@@ -1576,6 +1576,31 @@ fn a_turn_behind_the_box_that_shows_other_paths_through_it_gets_its_own_child() 
     assert_eq!(starts(&rig).len(), 2, "other reads are another wall: {:?}", starts(&rig));
 }
 
+/// A child started with J4n's toolbox has a server that calls its chat's running task: turns of the chat share it, a turn of another chat
+/// never takes it, it resumes the conversation in a new child.
+#[test]
+fn a_live_child_whose_server_calls_another_chat_is_not_reused() {
+    let rig = turns_rig();
+    let wired = |via: &str, session: Option<&j4n_core::task::SessionRef>| {
+        let mut spec = TaskSpec::new("go", "claude");
+        spec.tune.mode = Mode::Write;
+        spec.place = "here".into();
+        spec.resume = session.cloned();
+        spec.input = json!({ (j4n_connect::kitsock::TOOLS_VIA): via });
+        let id = rig.tasks.spawn(spec, Actor::Operator).unwrap_or_else(|e| panic!("{e}"));
+        done(&rig, &id);
+        id
+    };
+    let first = wired("main", None);
+    let session = rig.tasks.book().get(&first).unwrap().session.expect("it knows its session");
+    wired("main", Some(&session));
+    assert_eq!(starts(&rig).len(), 1, "the chat's next turn takes the same child: {:?}", starts(&rig));
+    wired("c1", Some(&session));
+    let all = starts(&rig);
+    assert_eq!(all.len(), 2, "a new child for another chat's server: {all:?}");
+    assert!(all[1].ends_with("--resume S"), "{all:?}");
+}
+
 // ---- the stop bridge: J4n's Stop hook, and no request left unanswered ----
 
 /// The child is sent the `initialize` that registers the Stop hook before its first words; at the Stop with an item open the rule holds it and

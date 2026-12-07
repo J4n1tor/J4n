@@ -1,8 +1,7 @@
-//! What the operator sees of the word `orchestrate`, on the real screen with a `claude` that answers by what it is asked: the word on the strip; one head for the quick
-//! look (who read the line, what it was taken as, at what cost, and why) and none for its JSON; the chat Main started in the list while it works, with its brief as the
-//! head of its first row; Main's row of its end in the chat's own words, and the digest; and the catalogue Main reads, on a page of its own.
+//! What the operator sees of the word `orchestrate`, on the real screen with a `claude` that answers by what it is asked: the word on the strip; the chat Main's doer
+//! started with the tool `plan` in the list while it works, with its brief as the head of its first row; Main's row of its end in the chat's own words, and the digest; and the catalogue Main reads, on a page of its own.
 
-use crate::orchestrate_run::{claude_slow_look, settings};
+use crate::orchestrate_run::{claude, settings};
 use crate::run_cases::Dirs;
 use crate::screen_drive::Operator;
 use j4n::cli::{Approval, Opts};
@@ -15,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 fn open(tag: &str, pause: u32) -> (Dirs, j4n::wire::World) {
     let d = Dirs::bare(tag);
     let program = d.dir.join("bin/claude");
-    fs::write(&program, claude_slow_look(pause, 2)).unwrap();
+    fs::write(&program, claude(pause)).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     settings(&d, "orchestrate");
     let opts = Opts { doer: Some("claude".into()), model: Some("haiku".into()), approval: Some(Approval::Full), wall: None, usd: None, mode: Mode::Write, place: None, shape: false, anywhere: false };
@@ -25,24 +24,15 @@ fn open(tag: &str, pause: u32) -> (Dirs, j4n::wire::World) {
 }
 
 #[test]
-fn the_screen_shows_the_look_as_one_row_the_chat_while_it_works_its_brief_and_its_end() {
-    let (_d, world) = open("om-screen", 2);
+fn the_screen_shows_the_line_as_typed_the_chat_while_it_works_its_brief_and_its_end() {
+    let (_d, world) = open("om-screen", 6);
     let mut op = Operator::sit(&world);
     op.type_line("explain what the code in src/a does");
-    // the line is on the screen while the look is still being made (the look takes two seconds here)
-    let s = op.until("the line", |s| s.contains("explain what the code in src/a does"));
-    assert!(!s.contains("read as"), "{s}");
-    // the look is one row, with the model, the cost and the reason, and the JSON it answered is on no row
-    // the strip is drawn from a message of its own, which a loaded machine sends after the look's row
-    let s = op.until("the look's row and the word on the strip", |s| s.contains("read · ") && s.contains("split · 1 chat") && s.contains("lanes orchestrate"));
-    assert!(s.contains("lanes orchestrate"), "the word is on the strip: {s}");
-    // the read is a head of its own in the group view: who read it, what it was taken as and what it cost, and why under it
-    let row = s.lines().find(|l| l.contains("read · ")).unwrap();
-    assert!(row.contains("haiku 5.5") && row.contains('$') && row.contains("split · 1 chat"), "{row}");
-    assert!(s.contains("one part apart") && !s.contains("read as split"), "{s}");
-    assert!(!s.contains("\"decision\"") && !s.contains("\"chats\""), "no row shows what the look or the planning turn answered: {s}");
+    // the line is on the screen and goes as typed: no read of it is shown
+    let s = op.until("the line and the word on the strip", |s| s.contains("explain what the code in src/a does") && s.contains("lanes orchestrate"));
+    assert!(!s.contains("read as") && !s.contains("read · "), "{s}");
     // while the chat works it is in the list, and the plan line counts it
-    let _ = op.until("the chat at work", |s| s.contains("c1 read the code") && s.contains("split · c1"));
+    let _ = op.until("the chat at work", |s| s.contains("c1 read the code") && s.contains("plan · claude"));
     let _ = op.until("the plan line", |s| s.contains("plan 0/1"));
     op.up.send(j4n_proto::Up::Intent { intent: j4n_proto::Intent::Enter { chat: "c1".into() } }).unwrap();
     let s = op.until("the chat", |s| s.contains("project › c1") && s.contains("brief · reads"));

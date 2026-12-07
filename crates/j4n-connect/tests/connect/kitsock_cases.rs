@@ -1149,3 +1149,189 @@ fn the_line_of_j4n_term_run_is_asked_and_is_granted_once_at_most() {
     let wipe = Action::new(Verb::Shell, Actor::Doer("claude".into()), "j4n term run 'rm -rf ~'").task("t1");
     assert!(matches!(gate().check(&wipe), Verdict::Block { .. }), "{:?}", gate().check(&wipe));
 }
+
+// ---- J4n's toolbox for a program, through the task's socket (`j4n mcp`) ----
+
+/// A program given J4n's toolbox puts a question through it: the question is the task's own (the task waits on its card, the detail under
+/// the label), and the pick comes back to the program as the label it picked, not as a number.
+#[test]
+fn ask_operator_through_the_toolbox_waits_as_the_tasks_own_question_and_returns_the_picked_label() {
+    use j4n_core::task::{Ctl, State};
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let args = json!({ "question": "Go on with pi?", "options": [{ "label": "switch to pi", "detail": "a cheaper doer for the rest of the chat" }, { "label": "stay" }] });
+    // the server finds the task through its chat's pointer (a task of no chat is its own)
+    let play: Play = Arc::new(move |cx: &Cx| match kitsock::task_via(&cx.dir, &cx.task).and_then(|t| kitsock::tool(&cx.dir, Some(&t), "ask_operator", args.clone())) {
+        Ok((ok, text)) => format!("{ok} {text}"),
+        Err(why) => format!("err {why}"),
+    });
+    let r = Rig::over(
+        move |py| {
+            let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+            vec![Arc::new(Kitted::plain(inner).with_tools(Some(j4n_core::toolbox::Slot::default()), vec!["--mcp-config".into(), "{config}".into()], "shell".into())) as Arc<dyn Doer>]
+        },
+        seen,
+        |_, _, _| {},
+    );
+    let id = r.tasks.spawn(TaskSpec::new("ask the operator", "shell"), Actor::Operator).expect("spawns");
+    let row = r.tasks.book().wait(&id, |r| matches!(r.state, State::Waiting { .. }), Duration::from_secs(20)).unwrap_or_else(|| panic!("never asked\n{}", r.dump()));
+    let State::Waiting { ask } = row.state else { unreachable!() };
+    let spec = r.tasks.book().get(&ask).and_then(|a| a.spec.ask()).expect("the ask is a task");
+    let j4n_core::ask::AskShape::Choice { options } = &spec.shape else { panic!("a pick card: {spec:?}") };
+    assert_eq!((options[0].label.as_str(), options[0].note.as_str(), options[1].label.as_str()), ("switch to pi", "a cheaper doer for the rest of the chat", "stay"));
+    r.tasks.ctl(&ask, Ctl::Answer(j4n_core::ask::Answer::Pick { id: "1".into() }), Actor::Operator).unwrap_or_else(|p| panic!("{p:?}"));
+    assert_eq!(r.finished(&id).answer.as_deref(), Some("true switch to pi"), "{}", r.dump());
+}
+
+/// A call of the front's tools with no front behind the socket says so; one that acts, in a turn that only reads, is refused before.
+#[test]
+fn a_toolbox_call_that_acts_is_refused_in_a_turn_that_only_reads() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let play: Play = Arc::new(move |cx: &Cx| match kitsock::tool(&cx.dir, Some(&cx.task), "switch", json!({ "doer": "pi", "scope": "chat" })) {
+        Ok((ok, text)) => format!("{ok} {text}"),
+        Err(why) => format!("err {why}"),
+    });
+    let r = Rig::over(
+        move |py| {
+            let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+            vec![Arc::new(Kitted::plain(inner).with_tools(Some(j4n_core::toolbox::Slot::default()), vec!["--mcp-config".into(), "{config}".into()], "shell".into())) as Arc<dyn Doer>]
+        },
+        seen,
+        |_, _, _| {},
+    );
+    assert!(term_turn(&r, Mode::Read).contains("this turn only reads"), "{}", r.dump());
+    assert!(term_turn(&r, Mode::Write).contains("toolbox is not ready"), "{}", r.dump());
+}
+
+/// The program's `term_run` passes without a question of its own, so a line the Gate asks about is the task's approval card, and a no
+/// runs nothing.
+#[test]
+fn term_run_through_the_toolbox_of_a_line_the_gate_asks_about_waits_on_the_tasks_approval_and_a_no_runs_nothing() {
+    use j4n_core::task::{Ctl, State};
+    // a rule's ask, and a line no rule names (the project's own script): both are the task's approval, as in the doer's own shell
+    for line in ["git push origin main", "python3 snake.py"] {
+        let you = j4n_drive::term::Terms::operator(Redactor::new());
+        let desk = Arc::new(j4n_core::front::desk::Desk::new({
+            let you = you.clone();
+            move || you.list()
+        }));
+        desk.said(1, "left".into(), Vec::new());
+        let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope(), seal: Default::default(), views: Default::default() };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let play: Play = Arc::new(move |cx: &Cx| match kitsock::tool(&cx.dir, Some(&cx.task), "term_run", json!({ "line": line })) {
+            Ok((ok, text)) => format!("{ok} {text}"),
+            Err(why) => format!("err {why}"),
+        });
+        let r = Rig::over(
+            move |py| {
+                let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+                let kit = Kitted::plain(inner).with_desk(Some(terms), Some(gate()));
+                vec![Arc::new(kit.with_tools(Some(j4n_core::toolbox::Slot::default()), vec!["--mcp-config".into(), "{config}".into()], "shell".into())) as Arc<dyn Doer>]
+            },
+            seen,
+            |_, _, _| {},
+        );
+        let id = r.tasks.spawn(TaskSpec::new("push it", "shell"), Actor::Operator).expect("spawns");
+        let row = r.tasks.book().wait(&id, |r| matches!(r.state, State::Waiting { .. }), Duration::from_secs(20)).unwrap_or_else(|| panic!("never asked\n{}", r.dump()));
+        let State::Waiting { ask } = row.state else { unreachable!() };
+        let spec = r.tasks.book().get(&ask).and_then(|a| a.spec.ask()).expect("the ask is a task");
+        assert!(matches!(&spec.shape, j4n_core::ask::AskShape::Approval { .. }) && spec.question.contains(line), "{line}: {spec:?}");
+        r.tasks.ctl(&ask, Ctl::Answer(j4n_core::ask::Answer::No), Actor::Operator).unwrap_or_else(|p| panic!("{p:?}"));
+        let said = r.finished(&id).answer.unwrap_or_default();
+        assert!(said.starts_with("err not run"), "{line}: {said}\n{}", r.dump());
+        assert!(you.list().is_empty(), "{line}: no tab was opened: {:?}", you.list());
+    }
+}
+
+/// A line a rule allows runs through the toolbox with no question, as it does in the doer's own shell: the same Gate judges the line itself,
+/// so `ls`, `git status` or a bounded `timeout 30 ls -la` open their tab at once and no card waits.
+#[test]
+fn term_run_through_the_toolbox_of_a_line_a_rule_allows_runs_with_no_card() {
+    use j4n_core::task::State;
+    for line in ["ls", "git status", "timeout 30 ls -la"] {
+        let you = j4n_drive::term::Terms::operator(Redactor::new());
+        let desk = Arc::new(j4n_core::front::desk::Desk::new({
+            let you = you.clone();
+            move || you.list()
+        }));
+        desk.said(1, "left".into(), Vec::new());
+        let terms = kitsock::DeskTerms { desk, you: you.clone(), walls: no_scope(), seal: Default::default(), views: Default::default() };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let play: Play = Arc::new(move |cx: &Cx| match kitsock::tool(&cx.dir, Some(&cx.task), "term_run", json!({ "line": line })) {
+            Ok((ok, text)) => format!("{ok} {text}"),
+            Err(why) => format!("err {why}"),
+        });
+        let r = Rig::over(
+            move |py| {
+                let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+                let kit = Kitted::plain(inner).with_desk(Some(terms), Some(gate()));
+                vec![Arc::new(kit.with_tools(Some(j4n_core::toolbox::Slot::default()), vec!["--mcp-config".into(), "{config}".into()], "shell".into())) as Arc<dyn Doer>]
+            },
+            seen,
+            |_, _, _| {},
+        );
+        let id = r.tasks.spawn(TaskSpec::new("play", "shell"), Actor::Operator).expect("spawns");
+        let row = r.finished(&id);
+        assert!(row.answer.as_deref().unwrap_or_default().starts_with("true opened tab"), "{line}: {:?}\n{}", row.answer, r.dump());
+        assert!(r.tasks.book().open_asks().is_empty() && !matches!(row.state, State::Waiting { .. }), "{line}: no card: {}", r.dump());
+        assert_eq!(you.list().len(), 1, "{line}: {:?}", you.list());
+        you.end(j4n_drive::term::YOU);
+    }
+}
+
+/// Two tasks of one chat at once: the later one's end gives the chat's pointer back to the earlier, which still runs, so its calls still
+/// reach it.
+#[test]
+fn the_chats_pointer_goes_back_to_the_task_that_still_runs_when_a_later_one_ends() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let play: Play = Arc::new(move |cx: &Cx| {
+        let flag = cx.dir.join("b-ended");
+        if cx.text.contains("first") {
+            let t0 = std::time::Instant::now();
+            // the later task ended and its socket is gone
+            while t0.elapsed() < Duration::from_secs(20) {
+                if let Ok(b) = std::fs::read_to_string(&flag)
+                    && !cx.dir.join(".j4n/run").join(format!("{b}.sock")).exists()
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            match kitsock::task_via(&cx.dir, "main") {
+                Ok(t) if t == cx.task => "mine".into(),
+                Ok(t) => format!("other {t}"),
+                Err(why) => format!("err {why}"),
+            }
+        } else {
+            let named = kitsock::task_via(&cx.dir, "main").unwrap_or_default();
+            std::fs::write(&flag, &cx.task).unwrap();
+            format!("named {named}")
+        }
+    });
+    let r = Rig::over(
+        move |py| {
+            let inner: Arc<dyn Doer> = Arc::new(Shell { py: py.clone(), play, seen: s, brief: false });
+            vec![Arc::new(Kitted::plain(inner).with_tools(Some(j4n_core::toolbox::Slot::default()), vec!["--mcp-config".into(), "{config}".into()], "shell".into())) as Arc<dyn Doer>]
+        },
+        seen,
+        |_, _, _| {},
+    );
+    let spec = |goal: &str| {
+        let mut s = TaskSpec::new(goal, "shell");
+        s.thread = Some("main".into());
+        s
+    };
+    let a = r.tasks.spawn(spec("first"), Actor::Operator).expect("spawns");
+    let t0 = std::time::Instant::now();
+    while kitsock::task_via(r.project.path(), "main").ok().as_deref() != Some(a.as_str()) && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let b = r.tasks.spawn(spec("second"), Actor::Operator).expect("spawns");
+    assert_eq!(r.finished(&b).answer.as_deref(), Some(format!("named {b}").as_str()), "{}", r.dump());
+    assert_eq!(r.finished(&a).answer.as_deref(), Some("mine"), "{}", r.dump());
+    assert!(kitsock::task_via(r.project.path(), "main").is_err(), "gone with the last task of the chat");
+}

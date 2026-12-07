@@ -145,7 +145,7 @@ fn answered(w: &World, ask: &str, point: &str, impact: &str, by: &str, kind: &st
         asker: "front".into(),
         thread: Some("main".into()),
         text: "which one?".into(),
-        shape: AskShape::Choice { options: ["a", "b"].iter().map(|id| Opt { id: id.to_string(), label: id.to_string(), recommended: false }).collect() },
+        shape: AskShape::Choice { options: ["a", "b"].iter().map(|id| Opt { id: id.to_string(), label: id.to_string(), recommended: false, note: String::new() }).collect() },
         goal: "which one?".into(),
         act: None,
     };

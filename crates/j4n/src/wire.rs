@@ -31,7 +31,7 @@ use j4n_core::front::hosts::BookRecord;
 use j4n_core::front::models::{ModelLists, Resolved};
 use j4n_core::front::named::named_rule;
 use j4n_core::keeper::{Keeper, fold_rule};
-use j4n_core::front::phrase::{Phrases, intake_rule, weigh_rule};
+use j4n_core::front::phrase::{Phrases, intake_rule};
 use j4n_core::front::thread::Binds;
 use j4n_core::front::who::{Standing, Who};
 use j4n_core::front::screen::Screen;
@@ -311,7 +311,6 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     notices.extend(found.iter().map(ToString::to_string));
     let mut registry = Registry::new();
     registry.register(Arc::new(intake_rule(phrases.clone())));
-    registry.register(Arc::new(weigh_rule(phrases.clone())));
     registry.register(Arc::new(fold_rule(keeper.clone())));
     registry.register(Arc::new(j4n_core::front::planning::plan_rule()));
     registry.register(Arc::new(j4n_core::front::retry::retry_rule()));
@@ -341,9 +340,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let all: std::collections::BTreeMap<String, _> = pts.iter().map(|p| (p.id.clone(), p.clone())).collect();
     let (probes, found) = ProbeSet::load(&tables, &all);
     notices.extend(found.iter().map(ToString::to_string));
-    // with `weigh.on` off the point is not asked, so its cases are not put to Jev (a paid call), nothing is required of it, and the point is not walked
-    let weigh_on = settings.flag("weigh.on", false);
-    let (probes, pts) = if weigh_on { (probes, pts) } else { (probes.without("weigh"), pts.into_iter().filter(|p| p.id != "weigh").collect::<Vec<_>>()) };
+    // a plain line is not read before it goes: the points of the old read (`read:*`, `weigh`, `way`) are asked by nothing, so their cases are not put to Jev
+    // (a paid call), nothing is required of them, and they are not walked
+    let (probes, pts) = ["weigh", "way", "read:kind", "read:goes_on", "read:chat", "read:asked"].into_iter().fold((probes, pts), |(probes, pts), id| (probes.without(id), pts.into_iter().filter(|p| p.id != id).collect::<Vec<_>>()));
     // the same for `librarian.on` (an off switch probes nothing): the point `librarian` and its cases are there only while it is on
     let librarian_on = settings.flag("librarian.on", false);
     let (probes, pts) = if librarian_on { (probes, pts) } else { (probes.without("librarian"), pts.into_iter().filter(|p| p.id != "librarian").collect::<Vec<_>>()) };
@@ -354,10 +353,6 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     let chats_flag = settings.flag("chats.on", false) && interactive;
     let chats_on = (settings.flag("chats.on", false) && interactive) || orchestrating;
     let (probes, pts) = if chats_on { (probes, pts) } else { (probes.without("chats"), pts.into_iter().filter(|p| p.id != "chats").collect::<Vec<_>>()) };
-    // the read (`read:*`) is walked only under the word `orchestrate`, and `weigh` asks `read:goes_on` too: the points and their cases are there only then
-    let (probes, pts) = ["read:kind", "read:goes_on", "read:chat", "read:asked"].into_iter().fold((probes, pts), |(probes, pts), id| {
-        if orchestrating || (weigh_on && id == "read:goes_on") { (probes, pts) } else { (probes.without(id), pts.into_iter().filter(|p| p.id != id).collect::<Vec<_>>()) }
-    });
     // the point `access` and its cases are there only while chats are worked under the word `orchestrate` with `orchestrate.access` on
     let access_on = orchestrating && settings.flag("orchestrate.access", false);
     let (probes, pts) = if access_on { (probes, pts) } else { (probes.without("access"), pts.into_iter().filter(|p| p.id != "access").collect::<Vec<_>>()) };
@@ -401,6 +396,9 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     // the post's mailbox is given to the connectors only where chats are on (and a screen uses them): with it off no doer is offered the tool `tell`
     let mailbox = Arc::new(j4n_core::front::messages::Mailbox::default());
     connectors.set_post(chats_on.then(|| mailbox.clone()));
+    // J4n's toolbox: a model with tools has it in-process, a program whose row says how takes it as an MCP server
+    let toolbox = j4n_core::toolbox::Slot::default();
+    connectors.set_toolbox(Some(toolbox.clone()));
     // the tool `chat`, which starts a scout, is offered beside it only under the word `orchestrate` with the quick look's switch on
     connectors.set_scouts(orchestrating && settings.flag("orchestrate.look", false));
     // the envoy's tools, with the crew and its envoys on under the same word
@@ -645,6 +643,8 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
 
     let mut front = Cfg::new(&root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()));
     front.thread = thread.into();
+    // the hello says the build, so an app can tell a J4n left running from an older build
+    front.build = crate::version::line();
     front.root = root.clone();
     front.home = Some(home.clone());
     // this project's folder, left where `/usage` in another project finds its Log (nothing else is in the file)
@@ -754,10 +754,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     }));
     // the fields the settings fill, the same that an edit fills again while J4n runs
     notices.extend(front.apply(&settings, &tables));
-    // where a line goes by its weight; off until it is measured on mixed lines. The switches below are wired
-    // at the start (`live = false`): what they decide is made here
-    front.weigh.on = weigh_on;
-    front.weigh.lean = connectors.lean_doers("light");
+    // the switches below are wired at the start (`live = false`): what they decide is made here
     // reflexes, behind one switch, off by default
     front.reflexes.on = reflexes_on;
     // the librarian, off by default: the doers that can ask are those the connectors offer `context` to
@@ -773,6 +770,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     front.card = Some(Arc::new(j4n_memory::ProjectCard::new(&root, &live)));
     front.reads = Some(reads_of);
     front.recall = Some(Arc::new(j4n_memory::Recall::new(memory.clone(), log.clone(), &root, &live)));
+    front.search = Some(Arc::new(MemoryTools::new(memory.clone(), log.clone())));
     // the tools J4n follows: a look on a timer while the switch is on, and `:watch` either way
     let (sources, found) = j4n_connect::watch::Source::load(&tables);
     notices.extend(found.iter().map(ToString::to_string));
@@ -858,7 +856,7 @@ pub fn open_with(setup: Setup, opts: &Opts, interactive: bool, thread: &str, ret
     // each builder makes the core anew, so what holds the front weakly (the shelf, the mailbox, the hooks below) is given it after all of them
     let front = Front::new(front, tasks, log, binds, asks, phrases, known).with_who(who).with_screen(Arc::new(screen)).with_proposer(proposer).with_keeper(keeper).with_lanes(lanes).with_heard(heard).with_consent(consent).with_turns(turns).with_live(live, live_plans, reload);
     let front = if let Some((desk, _, _)) = shape { front.with_desk(desk) } else { front };
-    let front = front.with_librarian(&shelf).with_post(&mailbox);
+    let front = front.with_librarian(&shelf).with_post(&mailbox).with_toolbox(&toolbox);
     // the rule that answers for a signed charter asks this program for the Gate, the clock, the tree of a task and what a tree has spent
     if let Some(hooks) = front.charter_hooks() {
         charters.attach(hooks);

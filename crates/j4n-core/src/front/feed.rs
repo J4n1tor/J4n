@@ -257,7 +257,7 @@ impl Feed {
         Server::Hello(Hello {
             api: j4n_wire::API,
             name: c.name.clone(),
-            version: c.version.clone(),
+            version: if c.build.is_empty() { c.version.clone() } else { c.build.clone() },
             project: c.project.clone(),
             thread: self.serve.home().to_string(),
             head: self.seq(),

@@ -268,31 +268,24 @@ fn a_decider_proves_itself_at_start_and_answers_only_after_it_has() {
     w.close();
 }
 
+/// No line is read before it is sent, so the points of the old read (`weigh`, `way`, `read:*`) are asked by nothing: their cases are never put to
+/// Jev (a paid call) and the points are not walked, under `orchestrate` and with an old row that still sets `weigh.on`.
 #[test]
-fn the_cases_of_weigh_are_put_to_jev_only_when_its_switch_is_on() {
-    // off (the default): nothing is proved for the point and no call is spent on it, however many starts
-    let d = Dirs::new("weigh-off");
-    let gateway = jev_gateway();
-    let k = key(&d, "typesafe-key-0003");
-    let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
-    until("the five points were put", || events(&w, "probe.result").len() == 5);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(events(&w, "probe.result").iter().all(|r| r["point"] != "weigh"), "{:?}", events(&w, "probe.result"));
-    assert_eq!(gateway.seen().len(), 22, "no case of `weigh` was sent");
-    assert!(!w.front.asks().points.contains_key("weigh"), "the point is not walked while its switch is off");
-    w.close();
-    // on: its ten cases are put (and the two of `read:goes_on`, which it asks), and the fixture Jev passes them
-    let d = Dirs::new("weigh-on");
-    fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
-    fs::write(d.j4n_home().join("settings/weigh.toml"), "api = 1\n[[setting]]\nid = \"weigh.on\"\nvalue = true\n").unwrap();
-    let gateway = jev_gateway();
-    let k = key(&d, "typesafe-key-0004");
-    let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
-    until("seven points were put", || events(&w, "probe.result").len() == 7);
-    let weigh = events(&w, "probe.result").into_iter().find(|r| r["point"] == "weigh").expect("weigh was probed");
-    assert_eq!(weigh["passed"], true, "{weigh}");
-    assert_eq!(gateway.seen().len(), 22 + 10 + 2, "the ten cases of weigh and the two of read:goes_on, which weigh asks");
-    w.close();
+fn the_cases_of_the_old_reads_points_are_never_put_to_jev() {
+    let old = ["weigh", "way", "read:kind", "read:goes_on", "read:chat", "read:asked"];
+    for (name, rows) in [("old-reads-off", ""), ("old-reads-on", "[[setting]]\nid = \"weigh.on\"\nvalue = true\n[[setting]]\nid = \"lanes\"\nvalue = \"orchestrate\"\n")] {
+        let d = Dirs::new(name);
+        fs::create_dir_all(d.j4n_home().join("settings")).unwrap();
+        fs::write(d.j4n_home().join("settings/old.toml"), format!("api = 1\n{rows}")).unwrap();
+        let gateway = jev_gateway();
+        let k = key(&d, if rows.is_empty() { "typesafe-key-0003" } else { "typesafe-key-0004" });
+        let w = open(&d, &decider(&gateway.url(), &k), opts(Some("test")));
+        until("the points were put", || events(&w, "probe.result").len() >= 5);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(events(&w, "probe.result").iter().all(|r| !old.contains(&r["point"].as_str().unwrap_or_default())), "{name}: {:?}", events(&w, "probe.result"));
+        assert!(old.iter().all(|p| !w.front.asks().points.contains_key(*p)), "{name}: an old point is walked");
+        w.close();
+    }
 }
 
 #[test]
@@ -595,7 +588,7 @@ fn a_model_connector_is_also_an_answerer_for_the_points_that_name_it_and_min_con
         asker: "front".into(),
         thread: None,
         text: "which one?".into(),
-        shape: AskShape::Choice { options: ["a", "b"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false }).collect() },
+        shape: AskShape::Choice { options: ["a", "b"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false, note: String::new() }).collect() },
         goal: "g".into(),
         act: None,
     };

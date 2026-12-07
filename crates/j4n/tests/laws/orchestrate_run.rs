@@ -1,20 +1,15 @@
-//! The word `orchestrate` in a run with no screen: the real binary, `j4n run`, with a `claude` that answers by what it is asked. The quick look says split, Main writes
-//! one brief for a chat that reads, the chat is started and the run waits for it, for the plan to take what came of it and for its digest, and ends with status 0. Under
-//! any other word the same run has one thread and no chat.
+//! The word `orchestrate` in a run with no screen: the real binary, `j4n run`, with a `claude` that answers by what it is asked. No line is read before it goes:
+//! Main's doer calls J4n's tool `plan` (through `j4n mcp`, the server its config names) with one brief for a chat that reads, the chat is started and the run waits for
+//! it, for the plan to take what came of it and for its digest, and ends with status 0.
 
 use crate::run_cases::{Dirs, j4n, kinds, log_events};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-/// A `claude` that answers by the prompt: the quick look, Main's planning turn, a chat's brief, and whatever else (a check, a review) with a short word.
-/// The `claude` below, whose chat takes `pause` seconds over its report (so a screen can be looked at while it works).
+/// A `claude` that answers by the prompt: Main's turn calls the tool `plan` once, a chat's brief gets its report, and whatever else (a check, a review) a short
+/// word. Its chat takes `pause` seconds over its report (so a screen can be looked at while it works).
 pub fn claude(pause: u32) -> String {
-    CLAUDE.replace("@PAUSE@", &pause.to_string()).replace("@LOOK@", "0")
-}
-
-/// [`claude`] whose quick look takes `look` seconds too, so a screen can be looked at while the line waits for it.
-pub fn claude_slow_look(pause: u32, look: u32) -> String {
-    CLAUDE.replace("@PAUSE@", &pause.to_string()).replace("@LOOK@", &look.to_string())
+    CLAUDE.replace("@PAUSE@", &pause.to_string()).replace("@J4N@", env!("CARGO_BIN_EXE_j4n"))
 }
 
 const CLAUDE: &str = r##"#!/bin/sh
@@ -22,22 +17,29 @@ case "$1" in
   --version) echo "2.1.323 (Claude Code)"; exit 0;;
   auth) echo '{"loggedIn":true,"email":"a@b.c","subscriptionType":"max","authMethod":"claude.ai"}'; exit 0;;
 esac
+CONFIG=""
+prev=""
+for a in "$@"; do [ "$prev" = "--mcp-config" ] && CONFIG="$a"; prev="$a"; done
 SID=00000000-0000-4000-8000-0000000000c1
-LOOK='{\"decision\":\"split\",\"chats\":[{\"goal\":\"read the code\",\"writes\":true,\"doer\":\"claude\",\"model\":\"\"}],\"features\":[],\"why\":\"one part apart\"}'
-PLAN='{\"chats\":[{\"id\":\"read-code\",\"goal\":\"read the code and say what it does\",\"paths\":[\"src/a/1.rs\",\"src/a/2.rs\",\"src/a/3.rs\"],\"writes\":[],\"done\":\"it says what it does\",\"doer\":\"claude\",\"model\":\"\",\"mode\":\"read\"}],\"main\":\"\"}'
+CALL='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan","arguments":{"parts":[{"id":"read-code","goal":"read the code and say what it does","paths":["src/a/1.rs","src/a/2.rs","src/a/3.rs"],"writes":[],"done":"it says what it does","doer":"claude","model":"","mode":"read"}],"keep":""}}}'
 REPORT='{\"answer\":\"it parses lines\",\"found\":[],\"changed\":\"\",\"ran\":[],\"sure\":\"high\",\"open\":[]}'
 reply() {
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]},"session_id":"%s"}\n' "$1" "$SID"
   printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","session_id":"%s","total_cost_usd":0.001,"usage":{"input_tokens":3,"output_tokens":1}}\n' "$1" "$SID"
+}
+# the server's arguments as the config names them (`mcp --via <chat> --dir <folder>`), run by the j4n binary itself
+plan() {
+  ARGS=$(sed 's/.*"args":\[\([^]]*\)\].*/\1/' "$CONFIG" | tr -d '"' | tr ',' ' ')
+  printf '%s\n' "$CALL" | @J4N@ $ARGS > "$0.planned" 2>&1
 }
 while IFS= read -r line; do
   case "$line" in
     *'"type":"user"'*)
       echo '{"type":"system","subtype":"init","cwd":"/work","session_id":"'$SID'","model":"claude-haiku-5-5","permissionMode":"default","tools":[]}'
       case "$line" in
-        *"You are Main, the first chat"*) sleep @LOOK@; reply "$LOOK";;
-        *"A quick look says this line splits"*) reply "$PLAN";;
         *"You are one chat of J4n, started by Main"*) sleep @PAUSE@; reply "$REPORT";;
+        *"explain what the code in src/a does"*)
+          if [ -n "$CONFIG" ] && [ ! -e "$0.planned" ]; then plan; reply "the chat reads the code"; else reply "no concern"; fi;;
         *) reply "no concern";;
       esac;;
   esac
@@ -71,13 +73,13 @@ fn a_run_under_orchestrate_splits_starts_the_chat_waits_for_it_and_ends_with_its
     let ks = kinds(&events);
     assert_eq!(o.rc, 0, "{}\n{}\n{ks:?}", o.out, o.err);
     let of = |k: &str| events.iter().filter(|e| e["kind"] == k).collect::<Vec<_>>();
-    assert_eq!(of("orchestrate.looked").len(), 1, "{ks:?}");
+    assert!(of("orchestrate.looked").is_empty(), "no line is read before it goes: {ks:?}");
     let split = of("orchestrate.split");
     assert_eq!(split[0]["data"]["started"], serde_json::json!(["c1"]), "{}\n{}\n{ks:?}", o.out, o.err);
     assert_eq!(of("chat.briefed").len(), 1);
     // the run did not end while the chat was at work: its turn is over, and so is what came of it
     let settled: Vec<_> = of("task.settled");
-    assert_eq!(settled.len(), 3, "the look, the planning turn and the chat: {ks:?}");
+    assert_eq!(settled.len(), 2, "Main's turn, which planned, and the chat: {ks:?}");
     let states: Vec<&str> = of("plan.item").iter().filter(|e| e["data"]["id"] == "c1" && e["data"]["op"] == "state").filter_map(|e| e["data"]["state"].as_str()).collect();
     assert_eq!(states.last(), Some(&"reviewed"), "the plan took what the chat came to: {states:?}");
     let digest = of("orchestrate.digest");
@@ -86,18 +88,8 @@ fn a_run_under_orchestrate_splits_starts_the_chat_waits_for_it_and_ends_with_its
     assert!(o.secs < 80.0, "{}", o.secs);
 }
 
-#[test]
-fn the_same_run_under_single_has_one_thread_and_no_chat() {
-    let (d, o) = run("om-run-single", "single");
-    let ks = kinds(&log_events(&d));
-    assert_eq!(o.rc, 0, "{}\n{}\n{ks:?}", o.out, o.err);
-    for gone in ["chat.opened", "chat.briefed", "orchestrate.looked", "orchestrate.split", "orchestrate.digest"] {
-        assert!(!ks.iter().any(|k| k == gone), "{gone} in {ks:?}");
-    }
-}
-
 /// The one switch is the whole of the setup. A bare home (no legacy packs, no `[[enable]]` rows) that says only `lanes = orchestrate` (and the cheap tier's doer, which
-/// the need cards make unnecessary) splits the same line and starts the chat: the look, the crew's data and the lanes' classes are all there with no other setting touched.
+/// the need cards make unnecessary) takes the same plan and starts the chat: the toolbox, the crew's data and the lanes' classes are all there with no other setting touched.
 #[test]
 fn a_bare_home_that_says_only_the_word_orchestrate_splits_the_line_and_starts_the_chat() {
     let d = Dirs::bare("orchestrate-word-only");
@@ -112,12 +104,11 @@ fn a_bare_home_that_says_only_the_word_orchestrate_splits_the_line_and_starts_th
     let ks = kinds(&events);
     assert_eq!(o.rc, 0, "{}\n{}\n{ks:?}", o.out, o.err);
     let of = |k: &str| events.iter().filter(|e| e["kind"] == k).collect::<Vec<_>>();
-    assert_eq!(of("orchestrate.looked").len(), 1, "the quick look follows the word: {ks:?}");
     assert_eq!(of("orchestrate.split")[0]["data"]["started"], serde_json::json!(["c1"]), "{}\n{}\n{ks:?}", o.out, o.err);
     assert_eq!(of("chat.opened").len(), 1, "{ks:?}");
 }
 
-/// A `claude` whose quick look keeps the line one piece, whose Main writes a file, and whose review of that change takes longer than the review may.
+/// A `claude` whose Main writes a file, and whose review of that change takes longer than the review may.
 const SLOW_REVIEW: &str = r##"#!/bin/sh
 case "$1" in
   --version) echo "2.1.323 (Claude Code)"; exit 0;;
@@ -133,7 +124,6 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       echo '{"type":"system","subtype":"init","cwd":"/work","session_id":"'$SID'","model":"claude-haiku-5-5","permissionMode":"default","tools":[]}'
       case "$line" in
-        *"You are Main, the first chat"*) reply '{\"decision\":\"one\",\"chats\":[],\"features\":[],\"why\":\"one piece\"}';;
         *"Review the change Main just made"*) sleep 8; reply "no concern";;
         *) echo made > made.txt; reply "made it";;
       esac;;

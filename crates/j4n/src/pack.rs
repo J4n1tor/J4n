@@ -6,7 +6,7 @@ use j4n_core::pack::{Catalog, Harness, Pack};
 use j4n_core::table::{Layer, LayerKind, SourceFile};
 
 /// `(path in the pack, its text)`.
-pub const BASE: [(&str, &str); 71] = [
+pub const BASE: [(&str, &str); 70] = [
     ("asks/points.toml", include_str!("../../../packs/base/asks/points.toml")),
     ("boxes/bwrap.toml", include_str!("../../../packs/base/boxes/bwrap.toml")),
     ("checks/detect.toml", include_str!("../../../packs/base/checks/detect.toml")),
@@ -32,7 +32,6 @@ pub const BASE: [(&str, &str); 71] = [
     ("look/look.toml", include_str!("../../../packs/base/look/look.toml")),
     ("pages/main.toml", include_str!("../../../packs/base/pages/main.toml")),
     ("phrases/ask.toml", include_str!("../../../packs/base/phrases/ask.toml")),
-    ("phrases/weigh.toml", include_str!("../../../packs/base/phrases/weigh.toml")),
     ("phrases/commands.toml", include_str!("../../../packs/base/phrases/commands.toml")),
     ("plans/claude.toml", include_str!("../../../packs/base/plans/claude.toml")),
     ("needs/needs.toml", include_str!("../../../packs/base/needs/needs.toml")),
@@ -141,14 +140,13 @@ pub const TERMINAL: [(&str, &str); 1] = [("connectors/tmux.toml", include_str!("
 pub const DRIVE: [(&str, &str); 1] = [("settings/drive.toml", include_str!("../../../packs/drive/settings/drive.toml"))];
 
 /// The files of the pack `accounts`: several logins of one harness, each in a folder, a window and a route of its own.
-pub const ACCOUNTS: [(&str, &str); 9] = [
+pub const ACCOUNTS: [(&str, &str); 8] = [
     ("commands/account.toml", include_str!("../../../packs/accounts/commands/account.toml")),
     ("connectors/browser.toml", include_str!("../../../packs/accounts/connectors/browser.toml")),
     ("events/account.toml", include_str!("../../../packs/accounts/events/account.toml")),
     ("failures/account.toml", include_str!("../../../packs/accounts/failures/account.toml")),
     ("flows/account.toml", include_str!("../../../packs/accounts/flows/account.toml")),
     ("folds/accounts.toml", include_str!("../../../packs/accounts/folds/accounts.toml")),
-    ("kinds/account.toml", include_str!("../../../packs/accounts/kinds/account.toml")),
     ("pages/accounts.toml", include_str!("../../../packs/accounts/pages/accounts.toml")),
     ("views/accounts.toml", include_str!("../../../packs/accounts/views/accounts.toml")),
 ];

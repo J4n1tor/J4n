@@ -280,7 +280,7 @@ fn an_answerer_that_fails_one_twin_stays_shadow_and_one_that_passes_both_is_acti
     assert!(result.data["cases_hash"].as_str().unwrap().len() == 16 && result.data["ms"].is_u64());
 
     // the live chain skips it and says so
-    let (w, notes) = walk(&points["intake"], &Question { shape: AskShape::Choice { options: ["answer", "task"].iter().map(|id| j4n_core::ask::Opt { id: (*id).into(), label: (*id).into(), recommended: false }).collect() }, ..q.clone() }, &reg, &rig.state, &Ledger::new(), rig.clock.now_ms(), true);
+    let (w, notes) = walk(&points["intake"], &Question { shape: AskShape::Choice { options: ["answer", "task"].iter().map(|id| j4n_core::ask::Opt { id: (*id).into(), label: (*id).into(), recommended: false, note: String::new() }).collect() }, ..q.clone() }, &reg, &rig.state, &Ledger::new(), rig.clock.now_ms(), true);
     assert!(matches!(w, Walk::Fallback(_)), "{w:?}");
     assert_eq!(always.calls(), 2, "it was not called on the live path");
     assert!(notes.iter().any(|n| n.data["outcome"] == "skipped" && n.data["why"].as_str().unwrap().starts_with("shadow: ")), "{notes:?}");

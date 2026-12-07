@@ -175,12 +175,12 @@ fn py_takes_a_cell_from_the_argument_or_a_file_and_the_task_and_time_it_is_for()
     }
 }
 
+/// No line is read before it is sent, so there is no command that runs the read alone: `look` is a word like any other, which the binary
+/// says is no command, and the help names no such command.
 #[test]
-fn look_takes_the_words_of_one_line_and_two_options_and_nothing_else() {
-    assert_eq!(ok("look fix the typo in the readme"), Cmd::Look { doer: None, model: None, line: "fix the typo in the readme".into(), forced: Default::default() });
-    assert_eq!(ok("look --doer claude --model=haiku read docs/a.md --and more"), Cmd::Look { doer: Some("claude".into()), model: Some("haiku".into()), line: "read docs/a.md --and more".into(), forced: Default::default() });
-    assert!(matches!(ok("look --help"), Cmd::Help(h) if h.contains("j4n look")));
-    assert!(err("look").contains("needs the words") && err("look --doer").contains("needs a value") && err("look --wall 5 x").contains("unknown option"));
+fn look_is_no_command_now_that_no_line_is_read_first() {
+    assert_eq!(ok("look fix the typo"), Cmd::Word(bare(), vec!["look".into(), "fix".into(), "the".into(), "typo".into()]));
+    assert!(!HELP.contains("j4n look"));
 }
 
 /// `j4n trust-folder` (DEMO-GAME DG2b) works on the folder it is typed in: it gives trust to an empty one, `--status` reads it and

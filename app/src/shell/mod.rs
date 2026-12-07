@@ -679,7 +679,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &ToggleMotion, _, cx| this.theme_change(cx, |th| th.motion = !th.motion)))
             .on_action(|_: &Quit, _: &mut Window, cx: &mut App| cx.quit())
-            .child(self.header(&t, lay.nav == Nav::Bar, &s))
+            .child(self.header(&t, lay.nav == Nav::Bar, &s, cx))
             .child(body)
             .when(lay.nav == Nav::Bar, |d| d.child(self.nav(&s, &theme, Nav::Bar, cx)))
             .child(self.status(&s, &theme, &lay, cx));
@@ -714,6 +714,12 @@ struct View {
     waits: String,
     conn: ConnState,
     why: String,
+    /// The served projects to pick from while the window is on none.
+    served: Vec<String>,
+    /// The served J4n is another build than the app.
+    build: Option<String>,
+    /// The folder of the project the window is on.
+    attached: Option<String>,
     note: Option<Note>,
     /// The accounts' usage as the header words it (`app.private` applied).
     usage: String,
@@ -758,6 +764,9 @@ impl Store {
             waits: self.shell.busy.words(crate::now_ms(), first),
             conn: self.shell.conn.state,
             why: self.shell.conn.why.clone(),
+            served: self.shell.conn.served.clone(),
+            build: self.shell.conn.build.clone(),
+            attached: (self.shell.conn.state == ConnState::Live).then(crate::source::live::attached).flatten(),
             note: self.shell.note.clone(),
             usage: private::header_usage(&self.usage.accounts, private),
             term_served: self.serves("term"),
@@ -803,7 +812,7 @@ pub(crate) enum Body {
 
 impl Shell {
     /// `narrow` (the bar's form): the wordmark and `chats Ctrl+K`; the tab strip names the chat.
-    fn header(&self, t: &Tokens, narrow: bool, s: &View) -> impl IntoElement {
+    fn header(&self, t: &Tokens, narrow: bool, s: &View, cx: &mut Context<Shell>) -> impl IntoElement {
         let fixture = s.conn == ConnState::Fixture;
         let bar = div()
             .flex()
@@ -826,7 +835,36 @@ impl Shell {
             counts = format!("{counts} · {}", count(s.places, "place"));
         }
         let usage = s.usage.clone();
+        // the folder the window is on, so a window opened in one folder never shows another's chats unsaid
+        let on = s.attached.as_deref().map(|f| crate::source::live::short(f).to_string());
+        // on none yet: each served project, a click attaches to it
+        let picks: Vec<_> = s
+            .served
+            .iter()
+            .enumerate()
+            .map(|(n, folder)| {
+                let f = folder.clone();
+                chip(t, crate::source::live::short(folder).to_string(), false)
+                    .id(("served", n))
+                    .press(t)
+                    .tooltip({
+                        let tip = format!("Attach this window to the J4n of {folder}");
+                        move |_, cx| cx.new(|_| Tip(tip.clone().into())).into()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::source::live::choose(&f);
+                        this.ui(cx, |s| {
+                            s.shell.conn.state = ConnState::Connecting;
+                            s.shell.conn.served.clear();
+                        });
+                    }))
+            })
+            .collect();
+        let build = s.build.clone();
         bar.child(div().flex_none().text_size(px(ty::ROW)).text_color(t.text_faint).child(SharedString::from(counts)))
+            .when_some(on, |d, on| d.child(muted(format!("on {on}")).flex_none()))
+            .when(!picks.is_empty(), |d| d.child(muted("pick a project:".into()).flex_none()).children(picks))
+            .when_some(build, |d, b| d.child(div().text_size(px(ty::ROW)).text_color(t.warn).min_w(px(0.0)).truncate().child(SharedString::from(b))))
             .child(div().flex_1())
             .when(!usage.is_empty(), |d| d.child(muted(usage).min_w(px(0.0)).truncate()))
             .when(fixture, |d| d.child(chip(t, "fixture", false)))

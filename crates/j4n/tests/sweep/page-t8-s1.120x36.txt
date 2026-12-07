@@ -11,7 +11,7 @@
 ├   check.mode        auto    —   How the project is checked: auto, by deploying it, or not at all.
 ├   cost.show         both    —   The money shown for a request on a plan: its share of the plan, the list price, or bo…
 ├   lane.doer         —       —   The agent a new chat starts with (empty: J4n picks one that works).
-├   lane.model        —       —   The model of that agent (empty: the agent's own default).
+├   lane.model        —       —   The model a new chat starts on (empty: opus where the agent has it).
 ├   lanes             single  —   How much J4n does by itself: single, auto, wide or orchestrate.
 ├ 󰔡 tabs.all          on      —   Show every tab and page, the ones that have nothing to show yet too.
 ├   theme.marks       icons   —   What the marks are drawn with: icons, plain symbols, ASCII or words.

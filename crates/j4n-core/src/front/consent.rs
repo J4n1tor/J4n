@@ -177,10 +177,10 @@ impl Front {
             asked,
             self.0.log.redactor().scrub(text)
         );
-        // a quick model where one is ready, else the chat's own doer
-        let pin = self.intake_pin(thread).or_else(|| self.binding(thread).map(|b| Pin { doer: Some(b.doer), model: None })).unwrap_or(Pin { doer: None, model: None });
+        // the cheap tier where one is ready, else the chat's own doer
+        let pin = Some(self.cheap_pin(thread)).filter(|p| p.doer.is_some()).or_else(|| self.binding(thread).map(|b| Pin { doer: Some(b.doer), model: None })).unwrap_or(Pin { doer: None, model: None });
         let mut event = json!({});
-        let read = self.look_task(thread, (goal, text), &pin, Some(READ_WAIT), None, &mut event).and_then(|a| answers(&a, effects.len()));
+        let read = self.look_task(thread, (goal, text), &pin, Some(READ_WAIT), &mut event).and_then(|a| answers(&a, effects.len()));
         let said = match read {
             Ok(said) => said,
             Err(why) => {

@@ -214,7 +214,7 @@ impl Front {
             yn(theirs),
             yn(!me.writes.is_empty())
         );
-        let options = ["yes", "no"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false }).collect();
+        let options = ["yes", "no"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: false, note: String::new() }).collect();
         let mut q = self.0.who.question(POINT, Some(&chat), &text, options);
         q.goal = me.goal.clone();
         let picked = self.0.who.pick(POINT, Some(&chat), &q).filter(|(_, by, _, _)| !by.starts_with("fallback"));

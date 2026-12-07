@@ -25,14 +25,18 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub fn base() -> Tables {
+    let (tables, problems) = Tables::load(vec![base_layer()]);
+    assert!(problems.is_empty(), "{problems:?}");
+    tables
+}
+
+fn base_layer() -> Layer {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/base");
     let (mut layer, read) = Layer::from_dir(LayerKind::Pack, "base-data", &dir);
     assert!(read.is_empty(), "{read:?}");
     // the kinds are the core's own, compiled in; what is loaded here is what the pack says with them
     layer.files.retain(|f| !f.path.starts_with("kinds/") && f.path != "pack.toml");
-    let (tables, problems) = Tables::load(vec![layer]);
-    assert!(problems.is_empty(), "{problems:?}");
-    tables
+    layer
 }
 
 /// A decider that counts how often it is asked — what a bound follow-up must never reach — keeps the questions it is put, and
@@ -197,6 +201,18 @@ pub fn fx_placed_headless(doers: Vec<Arc<Scripted>>, pick: Option<&'static str>,
 thread_local! {
     /// The fixture being built is a run under `--approval full`.
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The fixture being built makes proposals and edits, into the operator's folder of its home, over the base pack.
+    static PROPOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`fx_screened`] over the base pack's tables, with a proposer: a setting is set, or proposed, as the app's Set does it.
+pub fn fx_proposing(doers: Vec<Arc<Scripted>>, cfg: impl FnOnce(&mut Cfg)) -> Fx {
+    let mut screen = j4n_core::front::screen::Screen::builtin();
+    screen.tables = base();
+    PROPOSING.with(|f| f.set(true));
+    let fx = fx_screened(doers, screen, cfg);
+    PROPOSING.with(|f| f.set(false));
+    fx
 }
 
 /// [`fx_placed_headless`] under `--approval full`: every yes the Gate does not forbid is given.
@@ -283,7 +299,6 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     let keeper = j4n_core::keeper::Keeper::new();
     let lanes = j4n_core::lanes::Lanes::new();
     registry.register(Arc::new(intake_rule(phrases.clone())));
-    registry.register(Arc::new(j4n_core::front::phrase::weigh_rule(phrases.clone())));
     registry.register(Arc::new(j4n_core::keeper::fold_rule(keeper.clone())));
     registry.register(Arc::new(j4n_core::front::named::named_rule(doers.iter().map(|d| d.id().to_string()).collect())));
     registry.register(Arc::new(j4n_core::front::retry::retry_rule()));
@@ -348,6 +363,21 @@ fn build(project: Scratch, home: Scratch, log: Log, clock: Arc<ManualClock>, doe
     // the doer `check` runs the project's checks, as its manifest says: it is nobody's pick for another role
     let who = Arc::new(j4n_core::front::who::Who::new(asks.clone(), &all, [("check".to_string(), vec!["check".to_string()])].into(), c.hosts.clone(), rig.log.clone()));
     let front = Front::new(c, rig.tasks.clone(), rig.log.clone(), binds, asks, phrases, all).with_who(who).with_keeper(keeper.clone()).with_lanes(lanes.clone()).with_heard(heard).with_consent(consent).with_turns(turns);
+    let front = if PROPOSING.with(std::cell::Cell::get) {
+        use j4n_core::proposal::{Plant, Proposals, Proposer};
+        let home = rig.home.join(".j4n");
+        let at = home.clone();
+        let load = Box::new(move || {
+            let (layer, _) = Layer::from_dir(LayerKind::User, "home", &at);
+            Tables::load(vec![base_layer(), layer]).0
+        });
+        let plant = Plant { load, writer: j4n_core::write::Writer::new(Some(home), None) };
+        let n = std::sync::atomic::AtomicU64::new(10_000);
+        let proposer = Proposer::new(rig.log.clone(), Proposals::new(), j4n_core::changes::Changes::new(), Arc::new(plant), Arc::new(move || n.fetch_add(1, Ordering::SeqCst)));
+        front.with_proposer(Arc::new(proposer))
+    } else {
+        front
+    };
     let front = match screen {
         Some(s) => front.with_screen(Arc::new(s)),
         None => front,
@@ -1276,7 +1306,7 @@ fn a_line_held_by_a_stalled_decider_waits_its_deadline_and_the_late_words_go_to_
             .map(|i| {
                 let who = &who;
                 s.spawn(move || {
-                    let options = vec![j4n_core::ask::Opt { id: "c1".into(), label: "c1: the parser".into(), recommended: false }, j4n_core::ask::Opt { id: "new".into(), label: "a new chat".into(), recommended: false }];
+                    let options = vec![j4n_core::ask::Opt { id: "c1".into(), label: "c1: the parser".into(), recommended: false, note: String::new() }, j4n_core::ask::Opt { id: "new".into(), label: "a new chat".into(), recommended: false, note: String::new() }];
                     let q = who.question("chats", Some("main"), &format!("line {i}"), options);
                     who.pick("chats", Some("main"), &q)
                 })
@@ -1342,6 +1372,8 @@ fn a_yes_in_the_chat_lets_the_retry_run_and_a_no_or_another_line_grants_nothing(
     assert_eq!(f.rig.finished(&task).state, State::Done { ok: true }, "{}", f.rig.dump());
     let said = f.rig.of_kind("ask.said");
     assert_eq!((said.len(), said[0].data["answer"].as_str()), (1, Some("yes")), "{}", f.rig.dump());
+    // no cheap tier is named: the reply is read by the chat's own doer, with no tool
+    assert!(f.tasks().iter().any(|r| r.spec.role.as_deref() == Some("look") && r.spec.doer == "alpha"), "{}", f.rig.dump());
     let grant = f.rig.of_kind("grant");
     assert_eq!((grant.len(), grant[0].data["scope"].as_str(), grant[0].data["target"].as_str()), (1, Some("said"), Some("npm install left-pad")), "{}", f.rig.dump());
     let last = doer.ctls().into_iter().rev().find(|c| matches!(c, j4n_core::doer::RunCtl::Answer { .. }));

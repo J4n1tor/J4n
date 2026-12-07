@@ -518,7 +518,7 @@ impl Front {
         let scrub = |s: &str| self.0.log.redactor().scrub(s);
         let list: Vec<String> = w.cands.iter().enumerate().map(|(i, c)| format!("{}: {c}", i + 1)).collect();
         let text = format!("{}\ncandidates: {}\nchat: {}\nslot: {}", scrub(&w.draft), scrub(&list.join("; ")), heads.join("; "), w.slot);
-        let options = w.cands.iter().enumerate().map(|(i, c)| Opt { id: (i + 1).to_string(), label: scrub(c), recommended: false }).collect();
+        let options = w.cands.iter().enumerate().map(|(i, c)| Opt { id: (i + 1).to_string(), label: scrub(c), recommended: false, note: String::new() }).collect();
         let mut q = self.0.who.question(POINT, None, &text, options);
         q.goal = GOAL.into();
         let Some(asked) = self.0.who.ask(POINT, None, &q, None) else { return (Pick { top: None, conf: 0.0, by: "front".into() }, 0, Some(0.0), false) };

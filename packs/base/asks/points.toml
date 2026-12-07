@@ -25,7 +25,7 @@ fallback = "pick:task"
 
 [[ask_point]]
 id = "weigh"
-doc = "Where a line goes before it is sent, when the setting `weigh.on` is on: answered with no tool and no project by a cheap model, put to a lean session on the cheap tier, or sent as a task to the doer of the chat. The line's weight chooses the place; it never changes the model of a session that is bound. Nobody is asked in the middle of a line: Jev is not there, or has not passed its cases, and the line is a task, as it was."
+doc = "Not asked any more: no line is weighed before it goes (the setting `weigh.on` is retired). It was where a line went before it was sent: answered with no tool and no project by a cheap model, put to a lean session on the cheap tier, or sent as a task to the doer of the chat. The line's weight chooses the place; it never changes the model of a session that is bound. Nobody is asked in the middle of a line: Jev is not there, or has not passed its cases, and the line is a task, as it was."
 shape = "choice"
 impact = "mid"
 data = "project"

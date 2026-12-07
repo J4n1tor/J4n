@@ -87,7 +87,7 @@ fn said(r: &Rig3, kind: &str) -> Vec<(String, String, String)> {
 }
 
 fn started(r: &Rig3) {
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("both chats started", |r| r.f.tasks().iter().filter(|t| t.spec.input.get("chat").is_some()).count() >= 2);
 }
 

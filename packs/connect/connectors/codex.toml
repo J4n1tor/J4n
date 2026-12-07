@@ -20,6 +20,8 @@ secrets = { OPENAI_API_KEY = "kept:openai" }
 # the key variables codex reads by itself
 pass = ["OPENAI_API_KEY", "CODEX_API_KEY"]
 modes = { read = ["--sandbox", "read-only"], write = ["--sandbox", "workspace-write"] }
+# J4n's toolbox as an MCP server, set by `-c` for this run only; a question to the operator may wait long, so a call has a day.
+mcp = ["-c", "mcp_servers.j4n.command=\"{j4n}\"", "-c", "mcp_servers.j4n.args=[\"mcp\", \"--via\", \"{via}\", \"--dir\", \"{dir}\"]", "-c", "mcp_servers.j4n.tool_timeout_sec=86400"]
 # the notes it loads by itself, from its docs and not checked here
 reads = ["AGENTS.override.md|AGENTS.md"]
 

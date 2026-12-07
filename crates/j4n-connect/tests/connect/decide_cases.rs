@@ -37,7 +37,7 @@ fn decider(mock: &Mock, wire: DeciderWire) -> Decider {
 }
 
 fn opts(ids: &[&str]) -> AskShape {
-    AskShape::Choice { options: ids.iter().map(|id| Opt { id: (*id).into(), label: format!("the {id} way"), recommended: false }).collect() }
+    AskShape::Choice { options: ids.iter().map(|id| Opt { id: (*id).into(), label: format!("the {id} way"), recommended: false, note: String::new() }).collect() }
 }
 
 fn question(shape: AskShape) -> Question {
@@ -114,7 +114,7 @@ fn the_intake_request_is_the_line_five_options_with_their_says_and_nothing_that_
     let line = "This folder holds several small projects. Do all of these:\n\nIn `p1/` (a project of its own; work from inside that folder): Answer these questions about the project, writing `answer.json`. Do not change any file.\n\nIn `p2/`: `make ci` fails; fix it with the smallest change.\n\nThen add one `- ` line for each project to CHANGELOG.md.";
     let tables = tables();
     let says = j4n_core::answer::point::says(&tables);
-    let bare = AskShape::Choice { options: INTAKE.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "task" }).collect() };
+    let bare = AskShape::Choice { options: INTAKE.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "task", note: String::new() }).collect() };
     let q = Question { ask: "intake#1-0".into(), point: "intake".into(), asker: "front".into(), thread: Some("run-1".into()), text: line.into(), shape: described(bare, &says, "intake"), goal: line.into(), act: None };
     let mock = Mock::start(|_, _| judgment(json!({ "q": { "type": "choice", "choice": "flow", "confidence": 0.9 } })));
     assert!(matches!(decider(&mock, DeciderWire::Systemone).offer(&q), Offer::Answer { .. }));

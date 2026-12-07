@@ -150,19 +150,6 @@ words = ["full", "auto", "lean"]
 live = false
 
 [[setting]]
-id = "weigh.on"
-doc = "On: before a line is sent it is weighed, and the weight chooses where it goes: `answer` (a greeting, thanks, a general question: a cheap model with no tools and no project answers it, the doer `weigh.answer`), `light` (a short question about the project: a lean session on the cheap tier, `plan.cheap_doer` and `plan.cheap_model`, when its doer has a lean profile) or `task` (the doer of the chat, as always). The weight never changes the model of the chat's own session. The local table of wordings (`phrase` rows with a `weight`) is tried first, then Jev, and a line is a task when Jev is not there or has not passed its cases; each row in the chat says what the line was taken as, and `:ask <line>` sends it to the chat's doer as it is. Off by default: with it off nothing is weighed and nothing is written. Read at the start."
-ty = "bool"
-default = false
-live = false
-
-[[setting]]
-id = "weigh.answer"
-doc = "The doer that answers a line weighed as `answer`: a chat model with no tools (the pack `jev` has one, `light`). Not ready (no key, not installed): the line is a task, and the Log says why."
-ty = "str"
-default = "light"
-
-[[setting]]
 id = "session.big"
 only_when = ["session.mode!=resume"]
 doc = "How many tokens a session holds before `session.mode auto` may end it: a session at or under this is resumed even when it is cold, since writing a small one to the cache again costs less than the carry-over's start."

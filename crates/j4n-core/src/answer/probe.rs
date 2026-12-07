@@ -60,7 +60,7 @@ impl ProbeRow {
         let shape = if self.offered.is_empty() {
             AskShape::YesNo
         } else {
-            AskShape::Choice { options: self.offered.iter().map(|id| Opt { id: id.clone(), label: id.clone(), recommended: false }).collect() }
+            AskShape::Choice { options: self.offered.iter().map(|id| Opt { id: id.clone(), label: id.clone(), recommended: false, note: String::new() }).collect() }
         };
         let goal = self.slices.get("goal").cloned().unwrap_or_else(|| text.clone());
         Question { ask: format!("probe:{}", self.id), point: self.point.clone(), asker: "probe".into(), thread: None, text, shape, goal, act: None }

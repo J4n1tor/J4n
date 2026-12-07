@@ -420,7 +420,7 @@ fn a_project_never_sets_a_spec_the_operators_own_files_do() {
 // ---- the answerer ----
 
 fn opt(id: &str, recommended: bool) -> Opt {
-    Opt { id: id.into(), label: format!("the {id}"), recommended }
+    Opt { id: id.into(), label: format!("the {id}"), recommended, note: String::new() }
 }
 
 fn point(id: &str, rank: Option<&str>) -> AskPoint {

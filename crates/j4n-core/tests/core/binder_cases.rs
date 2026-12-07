@@ -5,12 +5,12 @@ use j4n_core::binder::{Bind, OpenAsk, bind};
 
 fn options(list: &[(&str, &str)]) -> AskShape {
     AskShape::Choice {
-        options: list.iter().map(|(id, label)| Opt { id: (*id).into(), label: (*label).into(), recommended: false }).collect(),
+        options: list.iter().map(|(id, label)| Opt { id: (*id).into(), label: (*label).into(), recommended: false, note: String::new() }).collect(),
     }
 }
 
 fn numbered(n: usize) -> AskShape {
-    AskShape::Choice { options: (0..n).map(|i| Opt { id: format!("o{i}"), label: "opt".into(), recommended: false }).collect() }
+    AskShape::Choice { options: (0..n).map(|i| Opt { id: format!("o{i}"), label: "opt".into(), recommended: false, note: String::new() }).collect() }
 }
 
 fn three() -> AskShape {

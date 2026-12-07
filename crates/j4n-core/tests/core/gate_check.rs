@@ -1128,8 +1128,10 @@ fn a_read_only_step_lets_the_benchs_lines_through_and_still_stops_what_writes() 
     assert!(problems.is_empty());
     let g = Gates::load(&t).0;
     let explicit = |c: &str| mode(sh(c), ReadOnly::Explicit);
+    // a line that is all plain readers has no rule's say; one with a version check or a package list is allowed by `read-lines`
     for line in BENCH_READS {
-        assert_eq!(run(&g, &explicit(line)), allow_default(), "`{line}`");
+        let v = run(&g, &explicit(line));
+        assert!(v == allow_default() || v == Verdict::Allow { by: "read-lines".into() }, "`{line}` -> {v:?}");
     }
     for line in [
         "pip install x",

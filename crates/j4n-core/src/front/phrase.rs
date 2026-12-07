@@ -40,7 +40,7 @@ pub struct Phrase {
     /// with them is not rebound or elected for.
     #[serde(default)]
     pub flow: Option<String>,
-    /// Instead of both: where a line goes when it is one of the `likes` and `weigh.on` is on: `answer` or `light`.
+    /// Instead of both: a weight (`answer`, `light`), kept so an older row still loads; no line is routed by it.
     #[serde(default)]
     pub weight: Option<String>,
 }
@@ -227,12 +227,6 @@ impl Phrases {
         Some(Taken { cmd: Cmd { name: first.name.clone(), args: first.args.clone() }, wording: first.wording.clone() })
     }
 
-    /// The weight a line has by its wording alone: `ping` is `answer`. Matched as [`Phrases::take`] matches a command's wording; the
-    /// answer is the weight's word and the wording. None: no wording of a weight is the line's, or two weights are at the same cost.
-    pub fn weigh(&self, line: &str) -> Option<(String, String)> {
-        self.nearest(line, true).map(|l| (l.name.clone(), l.wording.clone()))
-    }
-
     /// The wording of `weight` kind (or of a command) the line is nearest to, when one is, and every wording at that cost says the same.
     fn nearest(&self, line: &str, weight: bool) -> Option<&Like> {
         let typed = words_of(line);
@@ -405,14 +399,5 @@ pub fn intake_rule(p: Phrases) -> impl Answerer {
     fn_rule("rule:intake", move |q| match p.parse(&q.text) {
         Some(c) => picked("command", format!("it opens with the words of `{}`", c.name)),
         None => Err("it opens with no command's words".into()),
-    })
-}
-
-/// `rule:weigh`: a line that is a wording of a weight in the table says it; any other line is not this rule's to decide, and the chain goes on
-/// to Jev.
-pub fn weigh_rule(p: Phrases) -> impl Answerer {
-    fn_rule("rule:weigh", move |q| match p.weigh(&q.text) {
-        Some((weight, wording)) => picked(weight, format!("the line is a wording of `{wording}`")),
-        None => Err("the table has no wording of it".into()),
     })
 }

@@ -151,7 +151,7 @@ fn a_key_typed_for_the_decider_makes_it_answer_the_next_point_in_the_same_run_af
     // the completion's point is proved the same way: its cases are put as the front puts its question, and the Decider that knows them passes
     until(&mut op, &world, &mut frames, "the completion's cases passed", || jev_probes(&world).iter().any(|(_, p)| p["point"] == "complete" && p["passed"] == true));
     // the next point in the same run: answered by the Decider
-    let options = ["answer", "command", "setting", "task", "flow"].map(|id| Opt { id: id.into(), label: id.into(), recommended: false }).to_vec();
+    let options = ["answer", "command", "setting", "task", "flow"].map(|id| Opt { id: id.into(), label: id.into(), recommended: false, note: String::new() }).to_vec();
     let text = "what does the readme say about the build".to_string();
     let q = Question { ask: "deciders-next".into(), point: "intake".into(), asker: "test".into(), thread: None, text: text.clone(), shape: AskShape::Choice { options }, goal: text, act: None };
     let asked = world.front.who().ask("intake", None, &q, Some("decider:jev")).expect("the point intake");

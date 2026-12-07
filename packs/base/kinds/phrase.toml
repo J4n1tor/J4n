@@ -18,7 +18,7 @@ words = { ty = "list<str>", doc = "The words a line opens with, each starting wi
 likes = { ty = "list<str>", doc = "Wordings in plain language that stand for the command, tried before any model is asked: `show me the usage`. The line's words, with the filler left out, are the wording's in any order, each as typed or a typo away." }
 args = { ty = "list<str>", doc = "What follows the command's name when `likes` run it: `args = [\"spend\"]` for `chart`." }
 filler = { ty = "list<str>", doc = "Words a line may have besides a wording's, for every wording (`show`, `me`, `please`). A row with only this adds no command." }
-weight = { ty = "enum:answer|light", doc = "Instead of a command: where a line goes when it is one of these `likes` and the setting `weigh.on` is on: `answer` (a cheap model with no tools answers it) or `light` (a lean session on the cheap tier). A phrase with a `weight` has `likes` and nothing else." }
+weight = { ty = "enum:answer|light", doc = "Kept so an older phrase row still loads: no line is routed by its weight now (the chat's doer reads every plain line). A phrase with a `weight` has `likes` and nothing else." }
 complete = { ty = "list<str>", doc = "What each word after the phrase's own is completed from, in order, as a command's `complete` says: `[\"doer\", \"model\"]` for `:switch`." }
 command = { ty = "enum:fresh|top|switch|stop|kill|status|probe|help|quit|restart|shape|accept|decline|undo|proposals|usage|chart|ask", doc = "Which of the core's commands the words run." }
 flow = { ty = "str", doc = "Instead of a command: the id of a flow the words start. What follows them is its goal (`/plan add a flag`), and the thread's doer is not changed." }

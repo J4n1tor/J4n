@@ -638,7 +638,7 @@ impl Go {
         let shape = match s.shape.unwrap_or(Shape::Text) {
             Shape::Yesno => AskShape::YesNo,
             Shape::Text => AskShape::Text,
-            Shape::Choice => AskShape::Choice { options: s.options.iter().map(|o| Opt { id: o.clone(), label: o.clone(), recommended: false }).collect() },
+            Shape::Choice => AskShape::Choice { options: s.options.iter().map(|o| Opt { id: o.clone(), label: o.clone(), recommended: false, note: String::new() }).collect() },
             Shape::Approval => AskShape::Approval { action: clip(change.as_deref().unwrap_or(&question), 200), risk: 40 },
         };
         let act = (s.shape == Some(Shape::Approval)).then(|| {

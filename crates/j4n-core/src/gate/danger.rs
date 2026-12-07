@@ -30,7 +30,7 @@
 //! | `prune` · `kill` · `power` · `service` · `disk` | `docker system prune` · `killall`, `pkill` · `reboot`, `shutdown` · `systemctl restart` · any other `dd` |
 //! | `dump` · `config` | dumps the environment (`env`, `printenv`) · names J4n's own files |
 //! | `safe` | every command is a reader, a build tool or a test runner (`cargo`, `pytest`, `python -m pytest\|unittest`, `npm\|pnpm\|yarn test`, `make test\|check`, `node --test`, `go test`; `python -c CODE` or `python -` with a here-document that `pyprobe` reads as a probe), and every redirect goes to a plain relative file |
-//! | `read` | only reads, but is no plain reader: a lone `--version`/`-V`/`--help`/`-h` of a program on the `PATH`, `pip list`/`show`/`freeze`/`check`, a `python -c` snippet that `pyread` reads, `pmars`; no row allows it unasked |
+//! | `read` | only reads, but is no plain reader: a lone `--version`/`-V`/`--help`/`-h` of a program on the `PATH`, `pip list`/`show`/`freeze`/`check`, a `python -c` snippet that `pyread` reads, `pmars`; the row `read-lines` allows it |
 //! | `write` | anything else: it may change files, the repo or the machine (also any program this file does not know) |
 //!
 //! `writes`: some command changes something; a read that only names a path is not a write (`cat x > y` writes, `cat x`
@@ -776,7 +776,9 @@ fn unwrap(mut ws: &[Word]) -> Un<'_> {
         if matches!(u.prog.as_str(), "sudo" | "doas") {
             u.pre.push("elevate");
         }
-        u.wrapped = true;
+        // a wrapper that only bounds or measures the run (its time, its priority, its buffering) changes nothing the line does: the line is
+        // read as the command it wraps, so `timeout 60 cargo test` is the safe line `cargo test` is
+        u.wrapped |= !matches!(u.prog.as_str(), "timeout" | "time" | "nice" | "stdbuf");
         ws = &rest[k..];
     }
     u.dynamic = true;
@@ -1489,9 +1491,9 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
     if p == "eval" {
         script(&t.join(" "), nest, f);
     }
-    // `j4n term run LINE` runs LINE through the operator's shell in the app's terminal, with no walls: read as `sh -c LINE` is
-    if matches!(p, "j4n" | "j4n-next") && t.first() == Some(&"term") {
-        f.broad = true;
+    // `j4n term run LINE` runs LINE through the operator's shell in the app's terminal, with no walls: read as `sh -c LINE` is, so the line is
+    // judged by LINE, as the toolbox's `term_run` is (`term view` the same; `term read ID` only reads a tab's screen)
+    if matches!(p, "j4n" | "j4n-next") && term_verb(&t).is_some_and(|v| v != "read") {
         script(&t.iter().skip(2).copied().collect::<Vec<_>>().join(" "), nest, f);
     }
     for d in cmd.docs.iter().filter(|_| shell) {
@@ -1566,6 +1568,8 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         "export" | "set" if t.is_empty() || (p == "export" && has(&t, &["-p"])) => f.classes.push("dump"),
         // `trust-folder` (DEMO-GAME DG2b) is the operator's word, typed by them: from a doer's line it is J4n's own rules being changed
         "j4n" | "j4n-next" if t.iter().any(|x| has_word("trust untrust grant revoke accept trust-folder untrust-folder", &x.to_lowercase())) => f.classes.push("own"),
+        // `j4n term run|view LINE` is judged by LINE (above), `j4n term read ID` reads: the word `j4n` adds nothing of its own
+        "j4n" | "j4n-next" if term_verb(&t).is_some() => safe = true,
         "j4n" => safe = t.iter().all(|x| has_word("status help version doctor --help --version -h -V", x)),
         "pacman" if short(&t, &['R']) => f.classes.push("uninstall"),
         "npm" | "pnpm" | "yarn" if (short(&t, &['g']) || has(&t, &["--global"])) && words.iter().any(|w| has_word("install i add", w)) => {
@@ -1707,6 +1711,14 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
         };
     if !ok {
         f.reach.loose.push(p.to_string());
+    }
+}
+
+/// The verb of `j4n term VERB …` when it is one the app's terminal takes: `run`, `view` or `read`.
+fn term_verb<'a>(t: &[&'a str]) -> Option<&'a str> {
+    match t {
+        ["term", v @ ("run" | "view" | "read"), ..] => Some(*v),
+        _ => None,
     }
 }
 

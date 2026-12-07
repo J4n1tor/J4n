@@ -12,7 +12,8 @@
 //! provider's key reads it at its next start, so the bound doer's turn is the real binary's, over the same HOME: a fake `claude` (a script
 //! in the test's folder) given Anthropic's key by `doer.keys` writes its argv and environment at every start, probes too, keeps what it is
 //! sent in a transcript folder of its own under the HOME, and says its key back in its answer. A second program, bound to no provider,
-//! takes a turn too and writes the same record. Then the real binary is made to panic with the keys loaded from their files: its standard
+//! takes a turn too and writes the same record. `j4n answer` puts a question to OpenRouter's small model (`model:light`), whose key it
+//! reads from its file. Then the real binary (`j4n doctor`) is made to panic with the keys loaded from their files: its standard
 //! output is a pipe with no reader, so its first print panics.
 //!
 //! Each value is then looked for in the redactor's four forms (as given, as JSON writes it, percent-encoded in upper and in lower case) and
@@ -361,7 +362,7 @@ fn step(op: &mut Operator, world: &World, s: &Step) {
     }
 }
 
-/// `j4n look …` with its standard output a pipe that nobody reads: its first print panics, with the keys loaded from their files.
+/// `j4n doctor` with its standard output a pipe that nobody reads: its first print panics, with the keys loaded from their files and bound.
 fn panicked(d: &Dirs, env: &[(&str, &str)]) -> String {
     let end = Instant::now() + Duration::from_secs(10);
     loop {
@@ -369,7 +370,7 @@ fn panicked(d: &Dirs, env: &[(&str, &str)]) -> String {
         drop(reader);
         fs::create_dir_all(d.dir.join("tmp")).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_j4n"))
-            .args(["look", "what does the readme say"])
+            .args(["doctor"])
             .current_dir(d.project())
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -430,7 +431,7 @@ fn a_key_given_to_j4n_is_in_its_key_file_and_its_bound_doer_and_in_no_other_sink
     step(&mut op, &world, &Step::Paste("typesafe", "TYPESAFE_API_KEY", &PASTED));
     until(&mut op, &world, "the Decider's probes passed", || jev_probes(&world).iter().any(|(_, p)| p["point"] == "intake" && p["passed"] == true));
     // the Decider answers a point
-    let options = ["answer", "command", "setting", "task", "flow"].map(|id| Opt { id: id.into(), label: id.into(), recommended: false }).to_vec();
+    let options = ["answer", "command", "setting", "task", "flow"].map(|id| Opt { id: id.into(), label: id.into(), recommended: false, note: String::new() }).to_vec();
     let text = "what does the readme say about the build".to_string();
     let q = Question { ask: "key-canary-next".into(), point: "intake".into(), asker: "test".into(), thread: None, text: text.clone(), shape: AskShape::Choice { options }, goal: text, act: None };
     let asked = world.front.who().ask("intake", None, &q, Some("decider:jev")).expect("the point intake");
@@ -476,7 +477,9 @@ fn a_key_given_to_j4n_is_in_its_key_file_and_its_bound_doer_and_in_no_other_sink
     assert!(run.out.contains("the key is «secret:"), "the program said its key and J4n shows the marker:\n{}", run.out);
     let plain = j4n(&d, &["run", "say hello", "--doer", "plain"], None, &env);
     assert_eq!((plain.rc, plain.out.as_str()), (0, "plain done\n"), "{}", plain.err);
-    for (what, o) in [("j4n", &run), ("j4n with the unbound program", &plain)] {
+    // a question put to OpenRouter's small model from a J4n that read the key from its file: the request carries the key
+    let asked = j4n(&d, &["answer", "--by", "model:light"], Some("{\"id\":\"k1\",\"point\":\"pick\",\"offered\":[\"a\",\"b\"]}\n"), &env);
+    for (what, o) in [("j4n", &run), ("j4n with the unbound program", &plain), ("j4n answer", &asked)] {
         hits.extend(found(&format!("stdout of {what}"), o.out.as_bytes(), &VALUES));
         hits.extend(found(&format!("stderr of {what}"), o.err.as_bytes(), &VALUES));
     }
@@ -497,7 +500,7 @@ fn a_key_given_to_j4n_is_in_its_key_file_and_its_bound_doer_and_in_no_other_sink
     assert!(read(&transcript).contains("say the key back"), "the transcript folder holds what the program was sent");
     hits.extend(in_requests("the Decider's gateway", &jev.seen(), PASTED.value, &VALUES));
     assert!(jev.seen().iter().any(|r| r.headers.get("authorization") == Some(&format!("Bearer {}", PASTED.value))), "the Decider was given its key");
-    // the model and the Decider OpenRouter's key made live put their probe cases there at once
+    // OpenRouter's small model was asked through its gateway, with its key
     assert!(router.seen().iter().any(|r| r.headers.get("authorization") == Some(&format!("Bearer {}", TYPED.value))), "OpenRouter's connectors were given its key");
     hits.extend(in_requests("OpenRouter's gateway", &router.seen(), TYPED.value, &VALUES));
 

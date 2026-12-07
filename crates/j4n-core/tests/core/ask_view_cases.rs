@@ -389,7 +389,7 @@ fn a_strip_nobody_watches_is_not_sent() {
 #[test]
 fn a_pick_is_labelled_with_the_label_of_the_question_it_answers_and_not_of_another() {
     use j4n_core::ask::{AskShape, AskSpec, Opt};
-    let opt = |id: &str, label: &str| Opt { id: id.into(), label: label.into(), recommended: false };
+    let opt = |id: &str, label: &str| Opt { id: id.into(), label: label.into(), recommended: false, note: String::new() };
     let spec = |local: &str, options| AskSpec { local: local.into(), question: format!("{local}?"), shape: AskShape::Choice { options }, inband: true, point: None, act: None };
     let asker = Scripted::new("alpha", vec![vec![Beat::Session("s".into()), Beat::Ask(spec("first", vec![opt("a", "Apple"), opt("b", "Bean")])), Beat::Hold, end("x")]]);
     let f = fx(vec![asker], |_| {});
@@ -470,7 +470,7 @@ fn a_line_with_no_card_while_a_question_waits_is_refused_with_the_question_and_i
 fn a_choice_that_allows_text_takes_a_position_that_is_no_option_as_text_only_when_its_card_is_up() {
     use j4n_core::ask::{Answer, AskShape, Opt};
     use j4n_core::binder::{Bind, OpenAsk, bind};
-    let opts = ["a", "b", "c"].map(|o| Opt { id: o.into(), label: o.into(), recommended: false }).to_vec();
+    let opts = ["a", "b", "c"].map(|o| Opt { id: o.into(), label: o.into(), recommended: false, note: String::new() }).to_vec();
     let open = [OpenAsk { ask: "t2".into(), asker: "t1".into(), thread: "main".into(), question: "which?".into(), shape: AskShape::Choice { options: opts }, opened_ms: 0 }];
     assert_eq!(bind("4", &open, None), Bind::NotAnswer, "with no card it is not an answer");
     assert_eq!(bind("4", &open, Some("t2")), Bind::Answer { ask: "t2".into(), answer: Answer::Text { text: "4".into() } });

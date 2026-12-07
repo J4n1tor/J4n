@@ -16,7 +16,7 @@ fn rig() -> (Arc<Who>, Rig) {
 }
 
 fn options() -> Vec<Opt> {
-    vec![Opt { id: "c1".into(), label: "c1: the parser".into(), recommended: false }, Opt { id: "new".into(), label: "a new chat".into(), recommended: true }]
+    vec![Opt { id: "c1".into(), label: "c1: the parser".into(), recommended: false, note: String::new() }, Opt { id: "new".into(), label: "a new chat".into(), recommended: true, note: String::new() }]
 }
 
 /// The pick as the walk returned it: the id, who picked, why.

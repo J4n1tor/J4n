@@ -74,7 +74,7 @@ pub const STATE_DIRS: [&str; 17] = [
 ];
 
 /// The core's own kinds, embedded: each step that adds a core kind adds its file here.
-const CORE: [(&str, &str); 36] = [
+const CORE: [(&str, &str); 37] = [
     ("kinds/kind.toml", include_str!("../../../packs/base/kinds/kind.toml")),
     ("kinds/event.toml", include_str!("../../../packs/base/kinds/event.toml")),
     ("kinds/fold.toml", include_str!("../../../packs/base/kinds/fold.toml")),
@@ -111,6 +111,7 @@ const CORE: [(&str, &str); 36] = [
     ("kinds/provider.toml", include_str!("../../../packs/base/kinds/provider.toml")),
     ("kinds/host.toml", include_str!("../../../packs/base/kinds/host.toml")),
     ("kinds/need.toml", include_str!("../../../packs/base/kinds/need.toml")),
+    ("kinds/account.toml", include_str!("../../../packs/base/kinds/account.toml")),
 ];
 /// The longest kind name.
 const MAX_KIND: usize = 32;

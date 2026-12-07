@@ -520,13 +520,14 @@ fn busy_of(lines: &[Server]) -> Vec<Value> {
     lines.iter().filter_map(|l| if let Server::Value { topic: Topic::Busy, value, .. } = l { Some(value.clone()) } else { None }).collect()
 }
 
-/// How long the Decider takes over the weighing of a line, as the speed bench's stand-in does.
+/// How long the Decider takes over which chat a line goes to, as the speed bench's stand-in does.
 const DECIDING: Duration = Duration::from_secs(1);
 
 #[test]
 fn a_line_typed_on_the_screen_is_busy_in_a_feed_from_its_first_moment_until_its_work_starts() {
-    let f = crate::front_cases::fx_deciding(vec![crate::front_cases::chatty("claude", &["one", "two"])], Some("weigh=task"), |c| c.weigh.on = true);
-    // the first line of the chat: it follows nothing, so it is weighed
+    let f = crate::front_cases::fx_deciding(vec![crate::front_cases::chatty("claude", &["one", "two"])], Some("chats=new"), |c| c.chats.on = true);
+    // a chat is open whose files the line does not name, so code cannot route it and the Decider is asked where it goes
+    f.turn("fix trailing commas in parser.rs");
     let (tx, out) = f.front.feed();
     tx.send(watch(Topic::Busy, None)).unwrap();
     let first = until(&out, |g| !busy_of(g).is_empty());
@@ -547,8 +548,8 @@ fn a_line_typed_on_the_screen_is_busy_in_a_feed_from_its_first_moment_until_its_
     let cleared = began.elapsed();
     println!("busy: taking said {} ms after the line was sent, cleared after {} ms; the Decider takes {} ms", set.as_millis(), cleared.as_millis(), DECIDING.as_millis());
     assert!(set < Duration::from_millis(50), "taking came {} ms after the line", set.as_millis());
-    assert!(cleared >= DECIDING * 9 / 10, "taking ended before the weighing did: {} ms", cleared.as_millis());
-    assert!(f.asked.lock().unwrap().iter().any(|q| q.point == "weigh"), "the Decider was asked to weigh it");
+    assert!(cleared >= DECIDING * 9 / 10, "taking ended before the Decider did: {} ms", cleared.as_millis());
+    assert!(f.asked.lock().unwrap().iter().any(|q| q.point == "chats"), "the Decider was asked where it goes");
     // it ends when the line's work has started: the task is there before the line is no longer taken
     assert!(f.rig.log.read(head + 1).any(|e| e.kind == "task.queued"), "{}", f.rig.dump());
     assert_eq!(f.front.taking("main"), None);
@@ -557,7 +558,8 @@ fn a_line_typed_on_the_screen_is_busy_in_a_feed_from_its_first_moment_until_its_
 
 #[test]
 fn a_line_said_by_a_feed_on_threads_is_busy_until_its_ack_says_it_started() {
-    let f = crate::front_cases::fx_deciding(vec![crate::front_cases::chatty("claude", &["one"])], Some("weigh=task"), |c| c.weigh.on = true);
+    let f = crate::front_cases::fx_deciding(vec![crate::front_cases::chatty("claude", &["one", "two"])], Some("chats=new"), |c| c.chats.on = true);
+    f.turn("fix trailing commas in parser.rs");
     let (tx, out) = f.front.feed();
     tx.send(watch(Topic::Busy, None)).unwrap();
     until(&out, |g| !busy_of(g).is_empty());
@@ -572,7 +574,7 @@ fn a_line_said_by_a_feed_on_threads_is_busy_until_its_ack_says_it_started() {
     println!("busy, a feed's own line: taking said {} ms after it was sent, cleared after {} ms", set.as_millis(), cleared.as_millis());
     assert!(matches!(acks(&got).as_slice(), [Said::Started { .. }]), "{got:?}");
     assert!(set < Duration::from_millis(50), "taking came {} ms after the line", set.as_millis());
-    assert!(cleared >= DECIDING * 9 / 10, "taking ended before the weighing did: {} ms", cleared.as_millis());
+    assert!(cleared >= DECIDING * 9 / 10, "taking ended before the Decider did: {} ms", cleared.as_millis());
     tx.send(Client::Bye).unwrap();
 }
 
@@ -645,7 +647,7 @@ fn busy_counts_a_card_of_the_core_that_opens_and_goes_with_no_event_of_a_task() 
     let now = Instant::now();
     assert_eq!(busy_of(&run(&mut c, watch(Topic::Busy, None), now)), [json!({ "taking": null, "work": [], "asks": 0 })]);
     // a pick row is put while a line is taken: no event is written for it, the clock tells the client
-    let options = [Opt { id: "new".into(), label: "a new chat".into(), recommended: true }];
+    let options = [Opt { id: "new".into(), label: "a new chat".into(), recommended: true, note: String::new() }];
     let hands = f.front.who().hands();
     let id = hands.put(&Asking { asker: "chats", question: "chats: you pick", why: "", line: "check the parser", options: &options, words: false, wait: Duration::from_secs(60) });
     assert_eq!(busy_of(&c.tick(now)), [json!({ "taking": null, "work": [], "asks": 1 })], "the open pick row is a question the core waits on");
@@ -668,7 +670,7 @@ fn a_pick_row_that_opens_with_no_event_reaches_a_client_that_watches_the_questio
     run(&mut c, watch(Topic::Asks, None), now);
     // what a first tick sends of its own (a probe that landed) is not the row's
     c.tick(now);
-    let options = [Opt { id: "yes".into(), label: "yes".into(), recommended: false }];
+    let options = [Opt { id: "yes".into(), label: "yes".into(), recommended: false, note: String::new() }];
     let id = f.front.who().hands().put(&Asking { asker: "read", question: "run `:quit`?", why: "", line: "quit everything", options: &options, words: false, wait: Duration::from_secs(60) });
     let mut out = c.tick(now);
     out.extend(c.flush(now + Duration::from_secs(1)));

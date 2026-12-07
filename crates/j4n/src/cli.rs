@@ -45,6 +45,8 @@ pub enum Cmd {
     Word(Opts, Vec<String>),
     /// `j4n py -c CODE` / `-f FILE`: a cell for the kernel of the task whose socket is in this folder.
     Py { task: Option<String>, code: PyCode, timeout: Option<u64> },
+    /// `j4n mcp [--task T] [--dir D]`: J4n's toolbox as an MCP server on stdin and stdout, for the program of task T in folder D.
+    Mcp { task: Option<String>, via: Option<String>, dir: Option<String> },
     /// `j4n term run LINE` / `read ID`: a tab of the app's Terminal panel, from the shell of the task whose socket is in this folder.
     Term { task: Option<String>, req: TermReq },
     /// `j4n form --json SPEC [--ask ID]`: questions answered by keys in this terminal, the answers printed as JSON; with `--ask`, sent as the
@@ -60,8 +62,6 @@ pub enum Cmd {
     Doctor,
     /// `j4n answer`: probe-shaped lines on stdin, one answer line each; `by` asks one answerer of the chain, `gate` the Gate's matcher.
     Answer { by: Option<String>, gate: bool },
-    /// `j4n look [--doer ID] [--model WORD] [--after] [--chats LIST] [--doers LIST] WORDS`: the read of `orchestrate` on one line, its answer as JSON on stdout.
-    Look { doer: Option<String>, model: Option<String>, line: String, forced: j4n_core::front::read::Forced },
     /// `j4n connect lab --seeds A..B [--drafter scripted|haiku|sonnet] [--jobs N]`: the Connect lab. No world is opened.
     Lab(LabArgs),
     /// `j4n connect lab-draft PROMPT`: the scripted drafter of the lab, a draft made from the help text alone, on stdout.
@@ -175,8 +175,6 @@ Usage:
   j4n answer [--by ID | --gate]
                            questions as JSON lines on stdin, an answer line each (for an outside test harness to ask a decider; no task is started)
   j4n serve [options]      no screen: the project's data socket, for a client of another process (the setting wire.on, off by default)
-  j4n look [--doer ID] [--model WORD] WORDS
-                           what the quick look of the orchestrate mode makes of one line, as JSON on stdout (the line is sent to no chat)
   j4n --version
 
 Options:
@@ -217,22 +215,6 @@ Options:
 
 Exit status: 0 the task finished, 1 it did not (a plan that was not carried out, or a planning turn that gave none, is 1 too: the goal was
 never worked on), 2 the arguments make no sense.
-";
-
-pub const LOOK_HELP: &str = "Usage: j4n look [--doer ID] [--model WORD] [--after] [--chats LIST] [--doers LIST] WORDS
-
-The read of the orchestrate mode, alone: the Deciders are asked what the line is (answered, worked in one lane, or split into chats), whether it goes on
-from the last answer, which open chat it is about and which doer it asks for; a cheap model with no tool that writes is shown the line and what this project
-offers (its features, doers and skills) and is asked only what they left open. The answer is one JSON object on stdout: {decision, taken, clamped, chats, features,
-why, read, doer, model, usd, ms, tokens}, where `decision` is what was read and `taken` what J4n makes of it (a split of reads only stays one lane, a standing rule is
-never a reply), and `read` says for each question the answer and who gave it. Nothing is sent to a chat and no session is kept; the model step is one read-only task of
-a thread of its own, which the Log keeps.
-  --doer ID     the doer that makes the look (left out: the setting orchestrate.look_doer, else the cheap tier's)
-  --model WORD  its model, as a word of the doer (`haiku`)
-  --after       put the question of whether the line goes on from the last answer, as if the thread had one
-  --chats LIST  put the question of which open chat the line is about: `c1: first line; c2: first line`
-  --doers LIST  the doers the line may ask for, `claude,pi` (left out: the ones that are ready)
-Exit status: 0 the look was made, 1 it was not (the object is {error}), 2 the arguments make no sense.
 ";
 
 pub const SERVE_HELP: &str = "Usage: j4n serve [options]
@@ -298,34 +280,6 @@ fn answer(args: &[String]) -> Result<Cmd, String> {
         return Err("`--gate` and `--by` do not go together: the matcher is the one answerer".into());
     }
     Ok(Cmd::Answer { by, gate })
-}
-
-fn look(args: &[String]) -> Result<Cmd, String> {
-    let (mut doer, mut model, mut words) = (None, None, Vec::new());
-    let mut forced = j4n_core::front::read::Forced::default();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.split_once('=').filter(|(n, _)| n.starts_with("--")).unwrap_or((a.as_str(), "")) {
-            ("--help" | "-h", _) => return Ok(Cmd::Help(LOOK_HELP)),
-            (name @ ("--doer" | "--model"), inline) => match Some(inline.to_string()).filter(|v| !v.is_empty()).or_else(|| it.next().cloned()) {
-                Some(v) if !v.is_empty() => *(if name == "--doer" { &mut doer } else { &mut model }) = Some(v),
-                _ => return Err(format!("`{name}` needs a value")),
-            },
-            ("--after", _) => forced.after = true,
-            (name @ ("--chats" | "--doers"), inline) => match Some(inline.to_string()).filter(|v| !v.is_empty()).or_else(|| it.next().cloned()) {
-                Some(v) if name == "--doers" => forced.doers = v.split(',').map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect(),
-                // `c1: the first line; c2: the second`
-                Some(v) => forced.chats = v.split(';').filter_map(|c| c.split_once(':')).map(|(id, t)| (id.trim().to_string(), t.trim().to_string())).collect(),
-                None => return Err(format!("`{name}` needs a value")),
-            },
-            _ if a.starts_with('-') && words.is_empty() => return Err(format!("unknown option `{a}` for `look`")),
-            _ => words.push(a.clone()),
-        }
-    }
-    if words.is_empty() {
-        return Err("`look` needs the words of the line".into());
-    }
-    Ok(Cmd::Look { doer, model, line: words.join(" "), forced })
 }
 
 fn pack(args: &[String]) -> Result<Cmd, String> {
@@ -446,6 +400,19 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     if args.first().map(String::as_str) == Some("term") {
         return term(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("mcp") {
+        let (mut task, mut via, mut dir) = (None, None, None);
+        let mut it = args[1..].iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--task" => task = Some(it.next().cloned().ok_or("`--task` needs a value")?),
+                "--via" => via = Some(it.next().cloned().ok_or("`--via` needs a value")?),
+                "--dir" => dir = Some(it.next().cloned().ok_or("`--dir` needs a value")?),
+                other => return Err(format!("unknown option `{other}` for `mcp`")),
+            }
+        }
+        return Ok(Cmd::Mcp { task, via, dir });
+    }
     if args.first().map(String::as_str) == Some("form") {
         return form(&args[1..]);
     }
@@ -455,9 +422,6 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     }
     if args.first().map(String::as_str) == Some("answer") {
         return answer(&args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("look") {
-        return look(&args[1..]);
     }
     if let Some(word @ ("trust-folder" | "untrust-folder")) = args.first().map(String::as_str) {
         let give = word == "trust-folder";

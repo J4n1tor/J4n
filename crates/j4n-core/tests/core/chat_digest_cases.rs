@@ -65,7 +65,7 @@ fn digests(r: &Rig3) -> Vec<Value> {
 #[test]
 fn a_read_chat_ends_in_a_digest_row_and_a_line_in_the_log_and_main_is_not_woken() {
     let r = rig(false, &[&report(None)], checker(2), |_| {});
-    assert!(matches!(r.f.front.say("main", LINE), j4n_core::front::Said::Nothing), "{}", r.f.rig.dump());
+    assert!(matches!(crate::split_cases::plan_by_tool(&r.f, LINE), j4n_core::front::Said::Nothing), "{}", r.f.rig.dump());
     r.until("the scout ended", |r| r.item("c1").done());
     assert_eq!(r.item("c1").state, "reviewed", "a scout has nothing to merge");
     let d = digests(&r);
@@ -89,7 +89,7 @@ fn a_read_chat_ends_in_a_digest_row_and_a_line_in_the_log_and_main_is_not_woken(
 fn a_report_claim_that_names_no_line_is_unchecked_and_sends_the_item_back_until_the_bound_blocks_it_and_wakes_main() {
     let bad = report(Some("src/gone.rs:3"));
     let r = rig(false, &[&bad, &bad, &bad, &bad, &bad], checker(2), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the item was blocked", |r| r.item("c1").state == "blocked");
     assert_eq!(r.sent_back().len(), 3, "sent back as often as `plan.sends` allows, and no more: {}", r.f.rig.dump());
     let d = digests(&r);
@@ -103,7 +103,7 @@ fn a_report_claim_that_names_no_line_is_unchecked_and_sends_the_item_back_until_
 #[test]
 fn a_held_piece_is_checked_reviewed_on_another_doer_and_merged_and_the_digest_says_so() {
     let r = rig(true, &[&report(None)], checker(4), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| r.item("c1").state == "merged");
     // reviewed, then the folder is checked before the lay-in, then after it
     assert_eq!(r.path("c1"), ["running", "reported", "reported", "checked", "checked", "reviewed", "reviewed", "reviewed", "merged"], "{}", r.f.rig.dump());
@@ -132,7 +132,7 @@ fn a_chat_that_writes_sent_back_goes_on_as_a_piece_in_a_worktree_and_is_merged_n
     let mut short = brief(true);
     short["paths"] = json!(["src/a/1.rs"]);
     let r = rig_of(short, true, &[&report(Some("src/gone.rs:3")), &report(None)], checker(6), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| r.item("c1").state == "merged" || r.item("c1").state == "blocked");
     assert_eq!(r.sent_back().len(), 1, "{}", r.f.rig.dump());
     let routed: Vec<String> = r.f.rig.of_kind("plan.routed").into_iter().filter(|e| e.data["id"] == "c1").map(|e| e.data["place"].as_str().unwrap_or_default().to_string()).collect();
@@ -150,7 +150,7 @@ fn a_chats_ran_claims_are_checked_against_its_own_runs_past_a_file_it_wrote_with
     let line = format!("mkdir -p cli && cd cli && cat > main.go <<'EOF'\n{body}EOF\ngo vet ./... && go test ./... 2>&1 | tail -3");
     let pi = Scripted::with_caps("pi", caps(), vec![vec![Beat::Session("pi-s".into()), Beat::Shell(line, "ok".into(), 0), Beat::Say(said.clone()), end(&said)]]);
     let r = rig_with(brief(true), true, pi, checker(4), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
     assert_eq!(r.sent_back().len(), 0, "{}", r.f.rig.dump());
     let made = r.f.rig.of_kind("report.made");
@@ -161,7 +161,7 @@ fn a_chats_ran_claims_are_checked_against_its_own_runs_past_a_file_it_wrote_with
 fn a_piece_whose_check_failed_is_never_laid_in() {
     let failing = Scripted::with_caps("check", caps(), vec![vec![Beat::Fail("tests failed".into())]; 6]);
     let r = rig(true, &[&report(None)], failing, |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was sent back", |r| !r.sent_back().is_empty());
     assert!(r.held.applied().is_empty(), "nothing was laid in: {}", r.f.rig.dump());
     assert!(r.sent_back()[0].data["result"].as_str().unwrap().contains("its checks failed"), "{:?}", r.sent_back());
@@ -216,34 +216,19 @@ fn main_doer(plan: &str, writes: bool) -> Arc<Scripted> {
 fn main_is_told_its_own_part_of_a_split_and_when_the_chats_work_is_laid_in_it_is_asked_once_to_join_the_parts() {
     let plan = json!({ "chats": [brief(true)], "main": "I write core.py and the wiring" }).to_string();
     let r = rig_main(main_doer(&plan, false));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
     for _ in 0..3 {
         r.step();
     }
+    // Main's own part is handed back in the tool's answer, inside the turn that planned: no turn of its own is started for it
     let turns: Vec<_> = r.f.tasks().into_iter().filter(|t| t.spec.doer == "claude" && t.spec.role.as_deref() == Some("work")).collect();
-    assert!(turns[0].spec.goal.contains("do your own part now") && turns[0].spec.goal.contains("As you planned it: I write core.py and the wiring"), "{}", turns[0].spec.goal);
+    assert!(!turns.iter().any(|t| t.spec.goal.contains("do your own part now")), "{}", r.f.rig.dump());
     let join: Vec<_> = turns.iter().filter(|t| t.spec.goal.starts_with("The chats' parts are laid in")).collect();
     assert_eq!(join.len(), 1, "asked once: {}", r.f.rig.dump());
     let g = &join[0].spec.goal;
     assert!(g.contains("- c1: do the part and report (src/a/1.rs)") && g.contains("as you planned it: I write core.py and the wiring") && g.contains(&format!("The line was: {LINE}")), "{g}");
     assert_eq!(r.f.rig.of_kind("second.wire").len(), 1);
-}
-
-#[test]
-fn main_s_own_part_of_a_split_that_changed_files_is_reviewed_on_another_doer_while_the_chats_work() {
-    let plan = json!({ "chats": [brief(true)], "main": "I write core.py" }).to_string();
-    let r = rig_main(main_doer(&plan, true));
-    r.f.front.say("main", LINE);
-    r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
-    for _ in 0..3 {
-        r.step();
-    }
-    let started = r.f.rig.of_kind("second.started");
-    let own = r.f.tasks().into_iter().find(|t| t.spec.goal.contains("As you planned it: I write core.py")).expect("Main's own part");
-    assert!(started.iter().any(|e| e.data["of"] == own.id.as_str()), "Main's own part is reviewed: {}", r.f.rig.dump());
-    let review = r.f.tasks().into_iter().find(|t| t.spec.role.as_deref() == Some("review") && t.spec.parent.as_deref() == Some(own.id.as_str())).expect("its review");
-    assert_ne!(review.spec.doer, "claude", "on another doer");
 }
 
 /// The plan fold's `parts_out` for Main's thread: whether a chat's part is on its way to be laid in.
@@ -274,7 +259,7 @@ fn main_s_own_part_of_a_split_is_checked_with_the_chats_parts_when_it_joins_them
     // and the lane check does not run on Main's turn; with none out, or no plan, it runs as before
     let plan = json!({ "chats": [brief(true)], "main": "I write core.py" }).to_string();
     let r = rig_main(main_doer(&plan, true));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the chat works", |r| r.item("c1").state == "running");
     assert_eq!(parts_out(&r.f), j4n_core::value::Value::Bool(true), "{}", r.f.rig.dump());
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
@@ -315,7 +300,7 @@ fn a_chat_sent_back_and_retried_as_a_piece_is_still_a_chats_part_out_until_it_is
     // a retry is routed again (`via` = `delegate`); the part stays the chat's, so it is out while it runs and joined when it is laid in
     let plan = json!({ "chats": [brief(true)], "main": "I write core.py" }).to_string();
     let r = rig_main_with(main_doer(&plan, false), doer("pi", &[&report(Some("src/gone.rs:3")), &report(None)]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the chat was sent back", |r| !r.sent_back().is_empty());
     assert_eq!(parts_out(&r.f), j4n_core::value::Value::Bool(true), "{}", r.f.rig.dump());
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
@@ -332,7 +317,7 @@ fn a_chat_sent_back_and_retried_as_a_piece_is_still_a_chats_part_out_until_it_is
 fn a_chats_part_laid_in_over_a_failure_the_folder_had_before_it_is_merged_and_main_s_join_is_told_what_still_fails() {
     // the folder's check fails on Main's own test before the part is laid in: the part must not be rewound for it
     let r = rig_with(brief(true), true, doer("pi", &[&report(None)]), folder_check(|_| Some(SCREEN_UNLOADED)), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
     for _ in 0..3 {
         r.step();
@@ -350,7 +335,7 @@ fn a_chats_part_that_was_stopped_is_named_to_main_as_held_and_the_parts_that_are
     let plan = json!({ "chats": [brief(true)], "main": "I write core.py" }).to_string();
     let bad = report(Some("src/gone.rs:3"));
     let r = rig_main_with(main_doer(&plan, false), doer("pi", &[&bad, &bad, &bad, &bad, &bad]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was stopped", |r| r.item("c1").state == "blocked");
     for _ in 0..3 {
         r.step();
@@ -384,7 +369,7 @@ fn chat_model(top: &str) -> (Option<String>, Vec<String>) {
         c.prices = j4n_core::front::tiers::parse(j4n_core::front::tiers::PRICES);
         c.orchestrate.chat_top = top;
     });
-    f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&f, LINE);
     let model = f.tasks().into_iter().find(|t| t.spec.doer == "pi").map(|t| t.spec.tune.model).unwrap_or_else(|| panic!("no chat started: {}", f.rig.dump()));
     (model, f.notes())
 }
@@ -416,7 +401,7 @@ fn held_rig(main: &str, tune: impl FnOnce(&mut Cfg)) -> Rig3 {
 #[test]
 fn under_full_approval_main_s_word_lays_a_stopped_part_in_once_and_it_is_checked_and_not_put_to_main_again() {
     let r = held_rig("main worked\nheld c1: lay", |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the part was blocked", |r| r.item("c1").state == "blocked");
     r.until("Main was woken", |r| r.f.tasks().iter().any(|t| t.spec.goal.starts_with("J4n: 1 of your chats need a decision") && t.spec.goal.contains("held <id>: lay")));
     r.until("Main's word was read", |r| !r.f.rig.of_kind("orchestrate.held").is_empty());
@@ -441,7 +426,7 @@ fn a_review_s_notes_do_not_send_a_chat_s_part_back_and_main_s_join_is_told_them(
     // the review is on Main's doer, the one beside the writer here: its second turn
     let doers = vec![doer("claude", &[&plan, &noted, "main worked", "main worked"]), doer("pi", &[&report(None)]), doer("own", &[&noted]), checker(6), chatty("zcheap", &[&look(true), ONE])];
     let r = Rig3 { f: fx_placed(doers, Some("pi"), vec![held.place()], settings), held };
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
     assert_eq!(r.item("c1").state, "merged", "{}", r.f.rig.dump());
     r.until("Main joined", |r| r.f.tasks().iter().any(|t| t.spec.goal.contains("Now join what is here")));
@@ -468,7 +453,7 @@ fn a_part_whose_lay_in_was_rewound_is_laid_in_again_on_main_s_word_and_its_files
     *held.into.lock().unwrap() = Some(f.rig.project.path().to_path_buf());
     *held.home.lock().unwrap() = Some(f.rig.home.path().to_path_buf());
     let r = Rig3 { f, held };
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the part was blocked", |r| r.item("c1").state == "blocked");
     let task = r.item("c1").task;
     assert!(r.f.rig.of_kind("task.rewound").iter().any(|e| e.task.as_deref() == Some(task.as_str())), "its lay-in was rewound: {}", r.f.rig.dump());
@@ -483,7 +468,7 @@ fn a_part_whose_lay_in_was_rewound_is_laid_in_again_on_main_s_word_and_its_files
 fn a_word_on_a_stopped_part_in_another_form_or_with_main_s_word_off_leaves_it_held() {
     for (main, tune) in [("main worked\naccept its work, but tests/__init__.py is mine", false), ("main worked\nheld c1: lay", true)] {
         let r = held_rig(main, |c| c.orchestrate.held_main = !tune);
-        r.f.front.say("main", LINE);
+        crate::split_cases::plan_by_tool(&r.f, LINE);
         r.until("the part was blocked", |r| r.item("c1").state == "blocked");
         r.until("Main worked after the block", |r| r.f.tasks().iter().filter(|t| t.spec.doer == "claude").count() >= 3 && r.f.tasks().iter().all(|t| t.state.is_terminal()));
         for _ in 0..3 {
@@ -501,7 +486,7 @@ fn a_chat_sent_back_keeps_the_cap_of_its_brief() {
     let mut short = brief(true);
     short["paths"] = json!(["src/a/1.rs"]);
     let r = rig_of(short, true, &[&report(Some("src/gone.rs:3")), &report(None)], checker(6), |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     r.until("the piece was merged", |r| matches!(r.item("c1").state.as_str(), "merged" | "blocked"));
     let all = r.f.tasks();
     let cap = all.iter().find(|t| t.spec.input["chat"] == "c1").and_then(|t| t.spec.limits.usd_soft).expect("the brief's cap");
@@ -520,8 +505,8 @@ fn the_review_of_the_join_reads_the_parts_the_chats_laid_in_and_is_given_time_fo
         t.push(end(said));
         t
     };
-    let r = rig_main(Scripted::with_caps("claude", caps(), vec![turn(&plan, false), turn("nothing of mine", false), turn("joined", true), turn("fixed", false)]));
-    r.f.front.say("main", LINE);
+    let r = rig_main(Scripted::with_caps("claude", caps(), vec![turn(&plan, false), turn("joined", true), turn("fixed", false)]));
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     let join = |r: &Rig3| r.f.tasks().into_iter().find(|t| t.spec.role.as_deref() == Some("review") && t.spec.input["item"] == "second");
     r.until("the join was reviewed", |r| join(r).is_some());
     let review = join(&r).unwrap();

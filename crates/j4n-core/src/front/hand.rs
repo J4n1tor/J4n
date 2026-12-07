@@ -93,7 +93,7 @@ impl Hands {
 
     /// Put a yes-or-no row (its options are made here) and wait: true only for the operator's yes; a no, Esc and no key within the wait are no.
     pub fn ask_yes(&self, a: &Asking) -> bool {
-        let options = [("yes", "yes, run it"), ("no", "no")].map(|(id, label)| Opt { id: id.into(), label: label.into(), recommended: false });
+        let options = [("yes", "yes, run it"), ("no", "no")].map(|(id, label)| Opt { id: id.into(), label: label.into(), recommended: false, note: String::new() });
         let id = self.put_as(&Asking { options: &options, words: false, ..*a }, true);
         matches!(self.wait_for(&id, a.wait), Some(Picked::Id(y)) if y == "yes")
     }

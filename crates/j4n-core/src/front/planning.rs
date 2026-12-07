@@ -114,7 +114,7 @@ impl Front {
         let (pick, by, why) = match fold_pick(text, &ids) {
             Some((pick, why)) => (pick.to_string(), "rule:fold".to_string(), why),
             None => {
-                let options = FOLD.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "add" }).collect();
+                let options = FOLD.iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "add", note: String::new() }).collect();
                 let mut q = self.0.who.question("fold", Some(thread), text, options);
                 // what is being done is the plan, as the probe cases of `fold` carry it, not the line itself
                 q.goal = clip(&format!("the plan: {} | {}", plan.approach, plan.items.iter().map(|i| format!("{} [{}] {}", i.id, i.state, i.goal)).collect::<Vec<_>>().join("; ")), 800);

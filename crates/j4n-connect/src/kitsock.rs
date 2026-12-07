@@ -31,6 +31,7 @@ use crate::model::Call;
 use crate::model::doer::Tools;
 use crate::py::{self, PyTools};
 use j4n_core::doer::{Caps, Doer, Emit, Probe, Run, RunCtl, RunEv, StartCx};
+use j4n_core::ask::{Answer, AskShape, AskSpec};
 use j4n_core::gate::ReadOnly;
 use j4n_core::place::{Launch, Place, Site};
 use j4n_core::state;
@@ -44,7 +45,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -111,8 +112,20 @@ impl DeskTerms {
 /// The most lines of a tab's screen `j4n term` prints.
 const TERM_LINES: usize = 30;
 
+/// The questions of the toolbox's `ask_operator` that wait for their answer, by the ask's local name.
+type Pending = Arc<Mutex<HashMap<String, std::sync::mpsc::Sender<j4n_core::ask::Answer>>>>;
+
+/// The prefix of the local name of a question the toolbox put: its answer is the socket's, not the program's.
+const TOOL_ASK: &str = "j4n-tool#";
+/// The risk an approval of a terminal line carries when no rule named it: a shell line's.
+const TERM_RISK: u8 = 50;
+
 /// What a task's socket answers with: the task, its key, and the place its cells run in.
 struct Serving {
+    /// J4n's toolbox, for a program given it as an MCP server (`j4n mcp`); none: the socket answers no `tool`.
+    tools: Option<j4n_core::toolbox::Slot>,
+    pending: Pending,
+    asked: AtomicU64,
     /// The kit's kernel; none: the kit is off and the socket serves `j4n term` only.
     py: Option<Arc<PyTools>>,
     desk: Option<DeskTerms>,
@@ -142,6 +155,9 @@ impl Serving {
         if let Some(t) = req.get("term") {
             return self.term(t);
         }
+        if let Some(t) = req.get("tool") {
+            return self.tool(t, &gone);
+        }
         let (Some(py), Some(ready)) = (&self.py, &self.ready) else { return refuse("j4n py works while the setting kit.mode is on") };
         let code = req["code"].as_str().unwrap_or_default();
         let call = Call { id: "j4n-py".into(), name: "py".into(), args: json!({ "code": code, "timeout": req["timeout"] }), bad: None };
@@ -161,6 +177,84 @@ impl Serving {
             self.out.send(RunEv::Py(cell));
         }
         json!({ "ok": !out.error, "text": out.text })
+    }
+
+    /// A call of J4n's toolbox from `j4n mcp`: the task is this socket's, whatever the call says. The terminal tools are `j4n term`'s, a
+    /// question is the task's own ask (the task waits on its card), the rest the front answers.
+    fn tool(&self, t: &Json, gone: &AtomicBool) -> Json {
+        use j4n_core::toolbox::{Via, def, refused};
+        let refuse = |why: String| json!({ "ok": false, "error": why });
+        let (name, args) = (t["name"].as_str().unwrap_or_default(), t.get("args").cloned().unwrap_or_else(|| json!({})));
+        let Some(tools) = &self.tools else { return refuse("this task is not given J4n's toolbox".into()) };
+        if let Some(why) = refused(name, self.read_only != ReadOnly::No) {
+            return refuse(why);
+        }
+        match def(name).map(|d| d.via) {
+            Some(Via::Term) => {
+                let verb = name.trim_start_matches("term_");
+                // the program's tool passes without its own question, so the line is judged here as the doer's own shell line is: a rule's
+                // allow runs it, a block refuses it, and anything else is the task's approval, walked as a shell line's is (the Gate's rule
+                // with its grants and `approval.inside`, then the operator). `term_read` only reads a tab this task opened.
+                let line = args["line"].as_str().unwrap_or_default().trim().to_string();
+                if verb != "read" && let Some(gate) = &self.gate {
+                    let act = action(&self.doer, Verb::Shell, &line, &self.task, &self.site, self.read_only);
+                    let risk = match gate.check(&act) {
+                        Verdict::Block { why, by } => return refuse(format!("not run: `{line}`: {by}: {why}")),
+                        Verdict::Allow { by } if by != j4n_core::gate::check::DEFAULT => None,
+                        Verdict::Ask { risk, .. } => Some(risk),
+                        Verdict::Allow { .. } => Some(TERM_RISK),
+                    };
+                    if let Some(risk) = risk {
+                        let local = format!("{TOOL_ASK}{}", self.asked.fetch_add(1, Ordering::SeqCst) + 1);
+                        let question = format!("run `{}` in a tab of your terminal", j4n_core::text::line(&line, 200));
+                        let spec = AskSpec { local, question: question.clone(), shape: AskShape::Approval { action: question, risk }, inband: true, point: None, act: Some(Box::new(act)) };
+                        if !matches!(self.wait_answer(spec, gone), Some(Answer::Yes)) {
+                            return refuse(format!("not run: `{line}` was not allowed"));
+                        }
+                    }
+                }
+                let mut req = json!({ "do": verb });
+                for k in ["line", "id"] {
+                    if let Some(v) = args.get(k) {
+                        req[k] = v.clone();
+                    }
+                }
+                self.term(&req)
+            }
+            Some(Via::Ask) => {
+                let local = format!("{TOOL_ASK}{}", self.asked.fetch_add(1, Ordering::SeqCst) + 1);
+                let (spec, labels) = match j4n_core::toolbox::ask_spec(&local, &args) {
+                    Ok(x) => x,
+                    Err(why) => return refuse(why),
+                };
+                match self.wait_answer(spec, gone) {
+                    Some(a) => json!({ "ok": true, "text": j4n_core::toolbox::answered(&labels, &a) }),
+                    None => refuse("the question was not answered".into()),
+                }
+            }
+            _ => match tools.call(&self.task, name, &args, self.read_only != ReadOnly::No) {
+                Ok(text) => json!({ "ok": true, "text": text }),
+                Err(why) => refuse(why),
+            },
+        }
+    }
+
+    /// Put `spec` as the task's own ask and wait for its answer; none when the program went away first. The program waits as long as the
+    /// operator takes.
+    fn wait_answer(&self, spec: AskSpec, gone: &AtomicBool) -> Option<Answer> {
+        let local = spec.local.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(local.clone(), tx);
+        self.out.send(RunEv::Ask(spec));
+        let answer = loop {
+            match rx.recv_timeout(Duration::from_millis(300)) {
+                Ok(a) => break Some(a),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !gone.load(Ordering::SeqCst) => {}
+                Err(_) => break None,
+            }
+        };
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
+        answer
     }
 
     /// `j4n term`: `run` opens a tab of the operator's terminals in the app for a command line, in this task's folder; `view` opens one
@@ -322,10 +416,16 @@ fn shown(s: &Session, rows: &[String]) -> String {
 /// whose `.j4n` is that one would open the Log the running J4n holds; a command in any other folder opens its own.
 pub const IN_TASK: &str = "J4N_IN_TASK";
 
+/// In the input of a turn whose program is given J4n's toolbox: the chat its server calls, which a pool of live children reads as part
+/// of how the child was started.
+pub const TOOLS_VIA: &str = "tools_via";
+
 /// An open socket; the files go with it.
 pub struct Socket {
     dir: PathBuf,
     task: String,
+    /// The chat's pointer this socket wrote, and the task it named before: put back at the end while that task still runs.
+    via: Mutex<Option<(PathBuf, Option<String>)>>,
     /// The folder with the link `j4n` the doer's PATH starts with.
     bin: PathBuf,
     stop: Arc<AtomicBool>,
@@ -334,8 +434,18 @@ pub struct Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        for ext in ["sock", "key"] {
+        for ext in ["sock", "key", "mcp.json"] {
             let _ = fs::remove_file(self.dir.join(format!("{}.{ext}", self.task)));
+        }
+        // the chat's pointer, while it still names this task (a later turn of the chat wrote its own): back to the task it named before
+        // when that one still runs, else gone
+        if let Some((pointer, before)) = self.via.lock().unwrap_or_else(|e| e.into_inner()).take()
+            && fs::read_to_string(&pointer).is_ok_and(|t| t.trim() == self.task)
+        {
+            match before.filter(|b| self.dir.join(format!("{b}.sock")).exists()) {
+                Some(b) => drop(fs::write(&pointer, b)),
+                None => drop(fs::remove_file(&pointer)),
+            }
         }
         let _ = fs::remove_dir_all(&self.bin);
     }
@@ -348,6 +458,7 @@ fn sweep(dir: &Path) {
         if path.extension().is_some_and(|x| x == "sock") && UnixStream::connect(&path).is_err() {
             let _ = fs::remove_file(&path);
             let _ = fs::remove_file(path.with_extension("key"));
+            let _ = fs::remove_file(path.with_extension("mcp.json"));
             // its binary too, a copy of the build when the build was gone
             let _ = fs::remove_dir_all(path.with_extension("bin"));
         }
@@ -376,7 +487,7 @@ fn copy_bin(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::set_permissions(to, fs::Permissions::from_mode(0o700))
 }
 
-fn open(py: Option<&Arc<PyTools>>, (desk, gate): (Option<DeskTerms>, Option<Gate>), cx: &StartCx) -> Result<Socket, String> {
+fn open(py: Option<&Arc<PyTools>>, (desk, gate): (Option<DeskTerms>, Option<Gate>), (tools, pending): (Option<j4n_core::toolbox::Slot>, Pending), cx: &StartCx) -> Result<Socket, String> {
     let (task, site) = (cx.task.clone(), cx.site.clone());
     if !word(&task) {
         return Err(format!("`{task}` cannot name a socket"));
@@ -399,7 +510,7 @@ fn open(py: Option<&Arc<PyTools>>, (desk, gate): (Option<DeskTerms>, Option<Gate
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let read_only = if cx.spec.tune.mode == Mode::Read { ReadOnly::Explicit } else { ReadOnly::No };
     let ready = py.map(|p| cx.wrap(p.kernel(&site)));
-    let serving = Arc::new(Serving { py: py.cloned(), desk, gate, doer: cx.spec.doer.clone(), opened: Mutex::default(), task: task.clone(), key, ready, walls: cx.nested("", cx.out.clone()), site, read_only, out: cx.out.clone() });
+    let serving = Arc::new(Serving { tools, pending, asked: AtomicU64::new(0), py: py.cloned(), desk, gate, doer: cx.spec.doer.clone(), opened: Mutex::default(), task: task.clone(), key, ready, walls: cx.nested("", cx.out.clone()), site, read_only, out: cx.out.clone() });
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     std::thread::spawn(move || {
@@ -415,7 +526,41 @@ fn open(py: Option<&Arc<PyTools>>, (desk, gate): (Option<DeskTerms>, Option<Gate
         }
     });
     let bin = link_bin(&dir, &task)?;
-    Ok(Socket { dir, task, bin, stop })
+    Ok(Socket { dir, task, via: Mutex::new(None), bin, stop })
+}
+
+/// The arguments of a row's `mcp` for this run: `{config}` is a file (0600, beside the socket, gone with it) of one server, `j4n`, that
+/// starts this run's own `j4n mcp` for the task in its folder.
+fn mcp_args(row: &[String], s: &Socket, site: &Site, via: &str) -> Result<Vec<String>, String> {
+    let j4n = s.bin.join("j4n").display().to_string();
+    let dir = site.dir.display().to_string();
+    // the server names the chat, and finds the chat's running task at each call: a program that keeps its children over turns keeps its
+    // server too, and the next turn's task has its own socket
+    let pointer = s.dir.join(format!("{via}.via"));
+    let before = fs::read_to_string(&pointer).ok().map(|t| t.trim().to_string()).filter(|t| word(t) && *t != s.task);
+    *s.via.lock().unwrap_or_else(|e| e.into_inner()) = Some((pointer.clone(), before));
+    let tmp = s.dir.join(format!("{via}.via.{}", s.task));
+    fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(s.task.as_bytes())).and_then(|()| fs::rename(&tmp, &pointer)).map_err(|e| format!("{}: {e}", pointer.display()))?;
+    let config = s.dir.join(format!("{}.mcp.json", s.task));
+    let body = json!({ "mcpServers": { j4n_core::toolbox::SERVER: { "type": "stdio", "command": j4n, "args": ["mcp", "--via", via, "--dir", dir] } } });
+    drop(fs::remove_file(&config));
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&config).and_then(|mut f| f.write_all(body.to_string().as_bytes())).map_err(|e| format!("{}: {e}", config.display()))?;
+    let config = config.display().to_string();
+    Ok(row.iter().map(|a| a.replace("{config}", &config).replace("{j4n}", &j4n).replace("{task}", &s.task).replace("{via}", via).replace("{dir}", &dir)).collect())
+}
+
+/// The task the chat `via` runs now, as its last start wrote it in the run folder of `from` or above it.
+pub fn task_via(from: &Path, via: &str) -> Result<String, String> {
+    if !word(via) {
+        return Err(format!("`{via}` is not a chat"));
+    }
+    let dir = from.ancestors().map(|a| a.join(RUN)).find(|d| d.is_dir()).ok_or("no task here has a socket")?;
+    let task = fs::read_to_string(dir.join(format!("{via}.via"))).map_err(|_| format!("chat {via} has no task running"))?;
+    let task = task.trim().to_string();
+    if !word(&task) || !dir.join(format!("{task}.sock")).exists() {
+        return Err(format!("chat {via} has no task running"));
+    }
+    Ok(task)
 }
 
 /// One request to the socket of `name` in `dir`, as the client of any task would send it.
@@ -443,6 +588,11 @@ pub fn ask(from: &Path, task: Option<&str>, code: &str, timeout: Option<u64>) ->
 /// `j4n term run|read`: `req` is `{"do": "run", "line": …}` or `{"do": "read", "id": …}`, to the socket of the task in `from` or above it.
 pub fn term(from: &Path, task: Option<&str>, req: Json) -> Result<(bool, String), String> {
     request(from, task, json!({ "term": req }), Duration::from_secs(30))
+}
+
+/// `j4n mcp`: one call of J4n's toolbox, to the socket of the task in `from` or above it. A question waits as long as the operator takes.
+pub fn tool(from: &Path, task: Option<&str>, name: &str, args: Json) -> Result<(bool, String), String> {
+    request(from, task, json!({ "tool": { "name": name, "args": args } }), Duration::from_secs(24 * 3600))
 }
 
 /// One request to the socket of the task in `from` or above it, the task and its key added: `(ok, text)`.
@@ -476,16 +626,20 @@ pub struct Kitted {
     shell: bool,
     desk: Option<DeskTerms>,
     gate: Option<Gate>,
+    /// J4n's toolbox and how the program takes it as an MCP server (its row's `mcp`), and the program's name the arguments follow.
+    tools: Option<j4n_core::toolbox::Slot>,
+    mcp: Vec<String>,
+    program: String,
 }
 
 impl Kitted {
     pub fn new(inner: Arc<dyn Doer>, py: Arc<PyTools>) -> Kitted {
-        Kitted { inner, py: Some(py), socket: true, shell: true, desk: None, gate: None }
+        Kitted { inner, py: Some(py), socket: true, shell: true, desk: None, gate: None, tools: None, mcp: Vec::new(), program: String::new() }
     }
 
     /// A doer that runs a program, with no kit: its answer turns can still be asked for words.
     pub fn plain(inner: Arc<dyn Doer>) -> Kitted {
-        Kitted { inner, py: None, socket: false, shell: true, desk: None, gate: None }
+        Kitted { inner, py: None, socket: false, shell: true, desk: None, gate: None, tools: None, mcp: Vec::new(), program: String::new() }
     }
 
     /// A model that is given the tool `py`: told nothing but the offer line, after the goal of its first text.
@@ -495,18 +649,39 @@ impl Kitted {
         self
     }
 
+    /// J4n's toolbox for a program whose row says how it takes an MCP server (`mcp`); no toolbox or no arguments: not given.
+    pub fn with_tools(mut self, tools: Option<j4n_core::toolbox::Slot>, mcp: Vec<String>, program: String) -> Kitted {
+        (self.tools, self.mcp, self.program) = (tools.filter(|_| !mcp.is_empty() && self.shell), mcp, program);
+        self
+    }
+
     pub fn offering(inner: Arc<dyn Doer>, py: Arc<PyTools>) -> Kitted {
-        Kitted { inner, py: Some(py), socket: false, shell: false, desk: None, gate: None }
+        Kitted { inner, py: Some(py), socket: false, shell: false, desk: None, gate: None, tools: None, mcp: Vec::new(), program: String::new() }
     }
 }
 
 struct Kept {
     run: Box<dyn Run>,
     _socket: Option<Socket>,
+    pending: Pending,
 }
 
 impl Run for Kept {
     fn ctl(&mut self, ctl: RunCtl) -> Result<(), Problem> {
+        // the answer to a question the toolbox put goes to the call that waits for it, not to the program
+        if let RunCtl::Answer { local, answer } = &ctl
+            && local.starts_with(TOOL_ASK)
+        {
+            if let Some(tx) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(local) {
+                let _ = tx.send(answer.clone());
+            }
+            return Ok(());
+        }
+        if let RunCtl::Told { local, .. } = &ctl
+            && local.starts_with(TOOL_ASK)
+        {
+            return Ok(());
+        }
         self.run.ctl(ctl)
     }
 }
@@ -531,8 +706,9 @@ impl Doer for Kitted {
     fn start(&self, mut cx: StartCx) -> Result<Box<dyn Run>, Problem> {
         let kit = self.py.as_ref().filter(|_| self.socket);
         let desk = self.desk.clone().filter(|d| self.shell && d.desk.attached());
-        let wanted = kit.is_some() || desk.is_some();
-        let socket = match wanted.then(|| open(kit, (desk, self.gate.clone()), &cx)) {
+        let pending = Pending::default();
+        let wanted = kit.is_some() || desk.is_some() || self.tools.is_some();
+        let socket = match wanted.then(|| open(kit, (desk, self.gate.clone()), (self.tools.clone(), pending.clone()), &cx)) {
             Some(Ok(s)) => Some(s),
             Some(Err(why)) => {
                 cx.out.send(RunEv::Notice(format!("j4n py is not there for this run: {why}")));
@@ -544,9 +720,31 @@ impl Doer for Kitted {
         if let Some(s) = &socket {
             let log = cx.site.dir.join(".j4n");
             let (bin, log, kernel) = (s.bin.display().to_string(), log.canonicalize().unwrap_or(log).display().to_string(), self.py.as_ref().map_or_else(|| py::kernel_launch(&cx.site), |p| p.kernel(&cx.site)));
+            // the program is given J4n's toolbox as an MCP server: its row's arguments, after its name
+            let via = cx.spec.thread.clone().filter(|t| word(t)).unwrap_or_else(|| cx.task.clone());
+            let mcp = match self.tools.as_ref().map(|_| mcp_args(&self.mcp, s, &cx.site, &via)) {
+                Some(Ok(args)) => args,
+                Some(Err(why)) => {
+                    cx.out.send(RunEv::Notice(format!("J4n's tools are not there for this run: {why}")));
+                    Vec::new()
+                }
+                None => Vec::new(),
+            };
+            // the program's server is started with the program and names this chat: a live child started for another chat (or with no
+            // server) is not this turn's, so the turn says whose it is and a program that keeps children reuses only a child of the chat
+            if !mcp.is_empty() {
+                if !cx.spec.input.is_object() {
+                    cx.spec.input = Json::Object(Default::default());
+                }
+                cx.spec.input[TOOLS_VIA] = Json::String(via.clone());
+            }
+            let program = Path::new(&self.program).file_name().map(|n| n.to_os_string());
             cx = cx.also(move |mut launch| {
                 if launch == kernel {
                     return launch; // the task's kernel is one process for the own agent and the shell: its launch must not differ
+                }
+                if !mcp.is_empty() && launch.argv.first().and_then(|a| Path::new(a).file_name()).map(|n| n.to_os_string()) == program {
+                    launch.argv.splice(1..1, mcp.iter().cloned());
                 }
                 let path = launch.env.get("PATH").cloned().or_else(|| std::env::var("PATH").ok()).filter(|p| !p.is_empty());
                 launch.env.insert("PATH".into(), path.map_or(bin.clone(), |p| format!("{bin}:{p}")));
@@ -574,6 +772,6 @@ impl Doer for Kitted {
             cx.text = Some(format!("{text}\n\n{}", j4n_core::brief::PLAIN));
         }
         let run = self.inner.start(cx)?;
-        Ok(Box::new(Kept { run, _socket: socket }))
+        Ok(Box::new(Kept { run, _socket: socket, pending }))
     }
 }

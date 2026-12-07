@@ -82,45 +82,6 @@ fn looking(claude: &'static [&'static str]) -> impl FnOnce(&mut Cfg) {
     }
 }
 
-fn looked(f: &Fx) -> Value {
-    f.rig.of_kind("orchestrate.looked")[0].data.clone()
-}
-
-fn of_role(f: &Fx, role: &str) -> Vec<(String, Option<String>)> {
-    f.tasks().into_iter().filter(|t| t.spec.role.as_deref() == Some(role)).map(|t| (t.spec.doer, t.spec.tune.model)).collect()
-}
-
-#[test]
-fn with_no_cheap_tier_named_the_look_takes_the_cheapest_model_of_a_ready_doer() {
-    // the look was refused, "no cheap tier is named", while claude was signed in and had haiku
-    let f = fx(vec![chatty("claude", &["a", "b"])], looking(&CLAUDE));
-    f.turn("fix the typo in the readme");
-    assert_eq!(of_role(&f, "look"), [("claude".to_string(), Some("haiku".to_string()))], "{}", f.rig.dump());
-    assert!(looked(&f)["error"].as_str().is_none_or(|e| !e.contains("no cheap tier")), "{}", looked(&f));
-}
-
-#[test]
-fn a_tier_never_takes_opus_for_the_look_and_a_need_the_operator_went_on_without_takes_nothing() {
-    let f = fx(vec![chatty("claude", &["a"])], looking(&["opus"]));
-    f.turn("fix the typo in the readme");
-    assert!(of_role(&f, "look").is_empty(), "{:?}", of_role(&f, "look"));
-    assert!(looked(&f)["error"].as_str().is_some_and(|e| e.contains("no cheap tier")), "{}", looked(&f));
-    let f = fx(vec![chatty("claude", &["a"])], |c| {
-        looking(&CLAUDE)(c);
-        c.waived = vec!["orchestrate".into()];
-    });
-    f.turn("fix the typo in the readme");
-    assert!(of_role(&f, "look").is_empty());
-    assert!(looked(&f)["error"].as_str().is_some_and(|e| e.contains("went on without")), "{}", looked(&f));
-    // what the operator named wins over the tier
-    let f = fx(vec![chatty("claude", &["a", "b"])], |c| {
-        looking(&CLAUDE)(c);
-        c.cheap.model = Some("sonnet".into());
-    });
-    f.turn("fix the typo in the readme");
-    assert_eq!(of_role(&f, "look"), [("claude".to_string(), Some("sonnet".to_string()))]);
-}
-
 fn bound_models(f: &Fx) -> Vec<Value> {
     f.bound().into_iter().map(|e| e.data["model"].clone()).collect()
 }

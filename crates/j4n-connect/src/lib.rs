@@ -40,6 +40,7 @@ pub mod accesstool;
 pub mod chattool;
 pub mod envoytool;
 pub mod telltool;
+pub mod toolboxtool;
 pub mod kitsock;
 pub mod kituse;
 pub mod manifest;

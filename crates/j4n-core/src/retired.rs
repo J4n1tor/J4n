@@ -6,8 +6,20 @@
 /// `(what, id, note)`: `what` is `pack`, `kind`, or the kind of an entry (`setting`, `connector`); the note says in one line what went.
 pub type Row = (&'static str, &'static str, &'static str);
 
-/// Every removed thing a layer may still name. Nothing is retired in this version; a test hands the loader a table of its own.
-pub const RETIRED: [Row; 0] = [];
+/// Every removed thing a layer may still name: the settings of the reads a plain line went through before it was sent.
+pub const RETIRED: [Row; 11] = [
+    ("setting", "weigh.on", "no line is weighed and routed by its weight: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "weigh.answer", "no line is weighed and routed by its weight: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.read", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.read_doer", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.read_model", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.wait_ms", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.strong", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.strong_doer", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.strong_model", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.strong_effort", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+    ("setting", "intake.strong_wait_ms", "the intake read is gone: the chat's doer reads a plain line itself, with J4n's tools: no line is read first"),
+];
 
 /// `(what, old, new)`: an entry this version renamed. A layer's row of the old id is read as the new one where that layer has no row of
 /// the new id, and the start says so; where it has both, the row of the new id is read and the old one is ignored, in either order.

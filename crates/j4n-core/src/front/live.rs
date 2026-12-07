@@ -237,10 +237,14 @@ impl Front {
 
     /// A setting written in the operator's folder for this project, as their edit: the words that say how to take it back, or why not.
     pub(super) fn edit_setting(&self, id: &str, file: &str, value: toml::Value, title: &str) -> Result<String, String> {
+        self.edit_setting_as(id, file, value, title, "the operator's own edit")
+    }
+
+    fn edit_setting_as(&self, id: &str, file: &str, value: toml::Value, title: &str, why: &str) -> Result<String, String> {
         let mut row = toml::Table::new();
         row.insert("value".into(), value);
         let step = Step { to: Where::User, file: Some(file.into()), kind: "setting".into(), id: id.into(), op: StepOp::Set(row) };
-        let draft = Draft { key: format!("setting:{id}"), title: title.into(), why: "the operator's own edit".into(), evidence: 1, steps: vec![step], widens: Vec::new() };
+        let draft = Draft { key: format!("setting:{id}"), title: title.into(), why: why.into(), evidence: 1, steps: vec![step], widens: Vec::new() };
         match self.edit(draft)? {
             Edited::Done { id: e, .. } => Ok(self.undo_words(&e, id)),
             Edited::Proposed { id: p, .. } => Ok(format!(" (it widens what J4n may do: `:accept {p}`)")),
@@ -283,6 +287,11 @@ impl Front {
         if !field.is_empty() && field != "value" {
             return Err(format!("a setting has one field to change, `value`, not `{field}`"));
         }
+        self.set_setting_by(id, value, "the operator's own edit")
+    }
+
+    /// A setting set to `value`, checked as the operator's edit is, and kept with `why` (who made it).
+    pub(super) fn set_setting_by(&self, id: &str, value: &Json, why: &str) -> Result<String, String> {
         let row = self.setting_row(id).ok_or_else(|| format!("there is no setting `{id}`"))?;
         // the word `default` of a pick (Agents › Setup's model) is the setting left as its default, for one that is empty by default and has no such word
         let empty = row.default.as_str() == Some("") && row.words.as_ref().is_none_or(|w| !w.iter().any(|w| w == "default"));
@@ -307,7 +316,7 @@ impl Front {
             "theme" => "look.toml".to_string(),
             first => format!("{first}.toml"),
         };
-        let back = self.edit_setting(id, &file, v.clone(), &format!("{id}: {}", word_of(&v)))?;
+        let back = self.edit_setting_as(id, &file, v.clone(), &format!("{id}: {}", word_of(&v)), why)?;
         Ok(format!("{id} is {}{back}", word_of(&v)))
     }
 
@@ -375,7 +384,7 @@ fn word_of(v: &toml::Value) -> String {
 
 impl Cfg {
     /// The fields the settings fill, from the settings as they are now: the wiring calls it
-    /// at the start and the front after every edit. What is wired at the start (`weigh.on`, `librarian.on`, `chats.on`, `reflexes.on`
+    /// at the start and the front after every edit. What is wired at the start (`librarian.on`, `chats.on`, `reflexes.on`
     /// and what the connectors say) is not touched. The words for a value that is not one of its words.
     pub fn apply(&mut self, settings: &Settings, tables: &Tables) -> Vec<String> {
         let mut notices = Vec::new();
@@ -410,9 +419,8 @@ impl Cfg {
         self.session_big = settings.num("session.big", 40_000.0) as u64;
         // the doers the tool `chat` is offered to were set by the start and are not a setting
         self.orchestrate = super::look::Orchestrate { scouts: std::mem::take(&mut self.orchestrate.scouts), ..super::look::Orchestrate::from(settings) };
-        self.intake = super::look::Intake::from(settings);
+        self.plan_effort = settings.word("plan.effort", "high").trim().to_string();
         self.summary = crate::compact::Summary::of(|k, or| settings.word(k, or).to_string());
-        self.weigh.answer = settings.word("weigh.answer", "light").to_string();
         self.librarian.more = settings.num("librarian.more", super::librarian::MORE as f64) as usize;
         (self.chats.chars, self.chats.hops, self.chats.rate) = (settings.num("chats.message.chars", 2000.0) as usize, settings.num("chats.message.hops", 3.0) as u32, settings.num("chats.message.rate", 6.0) as u32);
         const DAY: u64 = 86_400_000;
@@ -421,6 +429,7 @@ impl Cfg {
         self.reflexes.cap_usd = settings.num("reflexes.cap_usd", 0.25).max(0.0);
         self.reflexes.trust = settings.num("reflexes.trust", 5.0).max(1.0) as usize;
         self.main = pin("lane.doer", "lane.model");
+        self.main_effort = settings.word("lane.effort", "medium").trim().to_string();
         let (offload, found) = crate::offload::Offload::load(tables, settings.flag("offload.on", true), |k, d| settings.num(k, d), |k, d| settings.word(k, d).to_string());
         notices.extend(found.iter().map(ToString::to_string));
         self.offload = offload;

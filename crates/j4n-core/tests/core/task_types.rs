@@ -111,7 +111,7 @@ fn every_why() -> Vec<Why> {
 }
 
 fn opts(spec: &[(&str, bool)]) -> Vec<Opt> {
-    spec.iter().map(|(id, recommended)| Opt { id: id.to_string(), label: format!("the {id}"), recommended: *recommended }).collect()
+    spec.iter().map(|(id, recommended)| Opt { id: id.to_string(), label: format!("the {id}"), recommended: *recommended, note: String::new() }).collect()
 }
 
 fn ask_of(shape: AskShape) -> AskSpec {

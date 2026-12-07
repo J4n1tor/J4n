@@ -65,6 +65,22 @@ fn a_home_that_still_names_a_removed_pack_and_its_entry_starts_and_says_each_onc
     w.close();
 }
 
+/// The settings of the reads a plain line went through before it was sent are gone: an old folder that sets them starts, the rest of it stands,
+/// and each row is said once as ignored, with why.
+#[test]
+fn a_home_that_still_sets_the_old_reads_starts_and_says_each_row_ignored() {
+    let d = Dirs::new("settings-override-old-reads");
+    let w = open(&d, "[[setting]]\nid = \"intake.read\"\nvalue = false\n[[setting]]\nid = \"intake.strong_model\"\nvalue = \"opus\"\n[[setting]]\nid = \"weigh.on\"\nvalue = true\n[[setting]]\nid = \"compact.at\"\nvalue = 0.1\n");
+    assert_eq!(w.front.cfg().compact_at, 0.1, "the rest of the folder stands");
+    for id in ["intake.read", "intake.strong_model", "weigh.on"] {
+        let said: Vec<&String> = w.notices.iter().filter(|n| n.contains(&format!("[[setting]] {id}:"))).collect();
+        assert_eq!(said.len(), 1, "{id}: {:?}", w.notices);
+        assert!(said[0].contains("ignored:") && said[0].contains("no line is read first"), "{id}: {said:?}");
+    }
+    assert!(!w.notices.iter().any(|n| n.contains("no layer defines it")), "{:?}", w.notices);
+    w.close();
+}
+
 #[test]
 fn the_price_words_are_read_from_tiers_prices_and_a_row_of_their_old_name_is_read_as_it_with_one_note() {
     let word = |w: &World, model: &str| w.front.cfg().prices.iter().find(|(m, _)| m == model).map(|(_, p)| *p);

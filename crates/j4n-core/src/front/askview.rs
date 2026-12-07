@@ -82,7 +82,7 @@ pub fn view(front: &Front, o: &OpenAsk, now_ms: u64) -> Option<AskView> {
             // a pick that is recommended was made by whoever asked: a flow is a rule, any other doer is a doer (the core cannot tell a model
             // from a probe of its own, so it does not say `model`)
             let by = if book.get(&o.asker).is_some_and(|r| r.spec.doer.starts_with("flow:")) { By::Rule } else { By::Doer };
-            (Shape::Choice, options.iter().map(|c| Choice { id: c.id.clone(), label: c.label.clone(), recommended: c.recommended, by: if c.recommended { by } else { By::Operator }, ..Choice::default() }).collect(), 0, Vec::new())
+            (Shape::Choice, options.iter().map(|c| Choice { id: c.id.clone(), label: c.label.clone(), note: c.note.clone(), recommended: c.recommended, by: if c.recommended { by } else { By::Operator }, ..Choice::default() }).collect(), 0, Vec::new())
         }
     };
     let act = spec.act.as_deref();

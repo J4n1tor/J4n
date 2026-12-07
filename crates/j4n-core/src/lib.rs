@@ -52,6 +52,7 @@ pub mod table;
 pub mod tamper;
 pub mod task;
 pub mod text;
+pub mod toolbox;
 pub mod timer;
 pub mod value;
 pub mod view;

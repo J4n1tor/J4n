@@ -235,7 +235,7 @@ pub(super) struct Go {
 pub struct Held {
     id: String,
     line: String,
-    go: Vec<Go>,
+    pub(super) go: Vec<Go>,
     /// What Main works itself, `(id, goal)`, and what is already started `(chat, goal)`.
     keeps: Vec<(String, String)>,
     started: Vec<(String, String)>,
@@ -333,11 +333,6 @@ impl Front {
         format!("{head}\n\n{}\n\nOperator line:\n{}", self.split_rules(looked, catalogue, max, plan, "Answer with one JSON object and nothing else:"), self.0.log.redactor().scrub(line))
     }
 
-    /// The plan's shape and rules, as the intake's planner is told them (the strong read writes a plan in the same shape, after `lead`).
-    pub(super) fn plan_rules(&self, looked: &Looked, catalogue: &Catalogue, max: usize, lead: &str) -> String {
-        self.split_rules(looked, catalogue, max, true, lead)
-    }
-
     /// The shape of the answer of a planning turn and its rules, after `lead`; `plan`: the intake's planner's.
     fn split_rules(&self, looked: &Looked, catalogue: &Catalogue, max: usize, plan: bool, lead: &str) -> String {
         // the seats Main may name, while the crew is on: each fills what a brief leaves empty and narrows its access, never widens it
@@ -367,26 +362,15 @@ impl Front {
         )
     }
 
-    /// The planner of a line the intake read as `plan`: `plan.doer` and `plan.model` when either is set, else claude's strong model where claude is ready, else
-    /// the thread's own doer.
-    pub(super) fn plan_pin(&self) -> super::Pin {
-        let set = self.0.cfg().planner.clone();
-        let (doer, model) = super::look::PLAN_AUTO;
-        if set.doer.is_some() || set.model.is_some() || !self.0.who.ready("work", &[]).iter().any(|r| r.id == doer) {
-            return set;
-        }
-        super::Pin { doer: Some(doer.into()), model: Some(model.into()) }
-    }
-
     /// Main's planning turn on `line`, waited for: the answer's text. Main's own doer in its own session, reading only. `plan`: the intake's planner, on
-    /// [`plan_pin`](Front::plan_pin) and `plan.effort`; `info` gets who planned, how long it took and what it cost.
+    /// `plan.doer`/`plan.model` and `plan.effort`; `info` gets who planned, how long it took and what it cost.
     #[allow(clippy::too_many_arguments)]
     fn split_ask(&self, thread: &str, line: &str, looked: &Looked, catalogue: &Catalogue, max: usize, plan: bool, info: &mut Json) -> Result<String, String> {
         let b = match self.binding(thread) {
             Some(b) => b,
             None => self.bind_first(thread, line, None)?,
         };
-        let pin = if plan { self.plan_pin() } else { self.0.cfg().planner.clone() };
+        let pin = self.0.cfg().planner.clone();
         let b = self.pinned(&pin, &b, "plan")?;
         let who = if plan { "the planner" } else { "Main" };
         let goal = self.split_prompt(line, looked, catalogue, max, plan);
@@ -396,7 +380,7 @@ impl Front {
         spec.tune.mode = Mode::Read;
         (spec.tune.model, spec.tune.endpoint, spec.account) = (b.model.clone(), b.endpoint.clone(), b.account.clone());
         if plan {
-            spec.tune.effort = Some(self.0.cfg().intake.plan_effort.clone()).filter(|e| !e.is_empty());
+            spec.tune.effort = Some(self.0.cfg().plan_effort.clone()).filter(|e| !e.is_empty());
         }
         *info = json!({ "doer": b.doer, "model": b.model, "effort": spec.tune.effort });
         self.login_for(thread, &mut spec);
@@ -418,21 +402,6 @@ impl Front {
             return Err(format!("{who}'s planning turn did not end well"));
         }
         Ok(row.answer.unwrap_or_default())
-    }
-
-    /// A line the intake read as `plan`, under `single`: one planner writes the plan and the briefs, its questions are put first, and the parts start at
-    /// once as chats with no yes card (each part's own commands still meet the Gate); their ends gather in this thread.
-    /// `made`: the plan the strong read already wrote, and who wrote it: no planner is asked again.
-    pub(super) fn intake_plan(&self, thread: &str, line: &str, looked: &Looked, made: Option<(String, Json)>) -> After {
-        // the line is decided here, once: the planner binds the thread, so no first line asks again
-        let by = self.0.took_as.lock().unwrap_or_else(|e| e.into_inner()).remove(thread).map_or_else(|| "read".to_string(), |(_, who)| format!("read:{who}"));
-        self.write(thread, "intake.decided", Actor::Core, json!({ "pick": "plan", "by": by, "why": "the read took the line as plan" }));
-        self.split_with(thread, line, looked, &self.catalogue(), true, made)
-    }
-
-    /// Split `line`: ask Main for the briefs, clamp them, start what may start. See the module.
-    pub(super) fn split(&self, thread: &str, line: &str, looked: &Looked, catalogue: &Catalogue) -> After {
-        self.split_with(thread, line, looked, catalogue, false, None)
     }
 
     /// The rows of a plan, before its questions: who planned and how long it took, the roadmap, each part, the tips and the advice, a line each.
@@ -467,7 +436,7 @@ impl Front {
         questions
             .iter()
             .map(|q| {
-                let options: Vec<crate::ask::Opt> = q.options.iter().enumerate().map(|(n, o)| crate::ask::Opt { id: format!("o{}", n + 1), label: o.clone(), recommended: n == 0 }).collect();
+                let options: Vec<crate::ask::Opt> = q.options.iter().enumerate().map(|(n, o)| crate::ask::Opt { id: format!("o{}", n + 1), label: o.clone(), recommended: n == 0, note: String::new() }).collect();
                 let (answer, by) = if nobody {
                     (q.options.first().cloned(), "no operator")
                 } else {
@@ -484,8 +453,8 @@ impl Front {
             .collect()
     }
 
-    /// Split `line`; `plan`: the intake's plan (see [`intake_plan`](Front::intake_plan)).
-    fn split_with(&self, thread: &str, line: &str, looked: &Looked, catalogue: &Catalogue, plan: bool, made: Option<(String, Json)>) -> After {
+    /// Split `line`; `plan`: a plan the chat's doer made with the tool `plan` (`toolbox`), whose answer is `made`; with none, Main's planning turn is asked.
+    pub(super) fn split_with(&self, thread: &str, line: &str, looked: &Looked, catalogue: &Catalogue, plan: bool, made: Option<(String, Json)>) -> After {
         let o = self.0.cfg().orchestrate.clone();
         let cap = self.chat_cap_now();
         let mut event = json!({ "line": crate::text::clip(line, CHAT_LINE), "cap": cap });
@@ -549,7 +518,7 @@ impl Front {
             self.note(thread, &format!("brief {id} was not started: {why}"), "warn");
         }
         // a split is started by the pack `lanes` (its classes and limits): while it is off the row that turns it on is said
-        // (a plan of the intake starts its chats under any lanes: the pack is not proposed for it)
+        // (a plan made with the tool `plan` starts its chats under any lanes: the pack is not proposed for it)
         let features: Vec<String> = briefs.iter().flat_map(|b| b.features.iter().cloned()).chain((!plan).then(|| "lanes".to_string())).collect::<BTreeSet<_>>().into_iter().collect();
         self.quick_look_features(thread, &features, false);
         if go.is_empty() && !plan {
@@ -557,9 +526,11 @@ impl Front {
             self.note(thread, "no chat to start: Main works the line itself", "dim");
             return After::Send(None);
         }
-        // the chats that ask are held for the card; the rest start at once. A plan of the intake raises no card: it was shown, and starts
+        // the chats that ask are held for the card; the rest start at once. A plan raises no card outside the word `orchestrate`: it was shown, and
+        // starts; under the word a chat that writes waits for the operator's yes as any split's does (`orchestrate.ask`)
+        let carded = !plan || self.main_works();
         let ask_for = |g: &Go| match o.ask.as_str() {
-            _ if plan => false,
+            _ if !carded => false,
             "never" => false,
             "always" => true,
             _ => g.brief.write,
@@ -601,6 +572,18 @@ impl Front {
                 // the chats' tools that reach each other are wired at the start, and the chats were off then
                 let wired = if self.0.cfg().chats.wired { "" } else { " · `tell` between chats waits for a restart" };
                 self.plan_note(thread, &format!("started {} · their ends gather here{wired}", started.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(", ")), "accent");
+            }
+            // the parts that wait for the operator's yes start on it; on a no they are the thread's own doer's
+            let asked = (!wait.is_empty()).then(|| {
+                let n = self.0.split_n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                let held = Held { id: format!("split:{n}"), line: line.to_string(), go: std::mem::take(&mut wait), keeps: Vec::new(), started: Vec::new(), main: String::new() };
+                self.note(thread, &format!("{} chat{} wait for your yes before they start", held.go.len(), if held.go.len() == 1 { "" } else { "s" }), "accent");
+                let id = held.id.clone();
+                self.0.splits.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string(), held);
+                id
+            });
+            if let Some(ask) = asked.filter(|_| started.is_empty() && keeps.is_empty() && main_keeps.is_empty()) {
+                return After::Done(Said::Asking { ask });
             }
             let told = briefs.first().map(|b| b.told.clone()).unwrap_or_default();
             // what the planner left for the thread's own doer comes after the parts: the join of the parts that write is told it (`second_wire`); with none, it goes now

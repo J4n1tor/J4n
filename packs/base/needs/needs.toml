@@ -12,6 +12,8 @@ parts = ["the quick look", "Main"]
 doers = ["orchestrate.look_doer", "lane.doer"]
 models = ["orchestrate.look_model", "lane.model"]
 suggest = ["tier:cheap", "tier:standard"]
+# `orchestrate.read_model` is no longer read (no line is read before it goes); it is spoken for here until it is cut
+covers = ["orchestrate.read_model"]
 without = "lines go to Main as typed, no chats, and Main on its doer's default model"
 
 # A chat of a split that writes works in a worktree cut from the project's latest commit: a folder with no commit (no git, or a repository not yet committed to)
@@ -39,15 +41,6 @@ suggest = ["tier:standard", "tier:standard", "tier:cheap"]
 without = "the election and the tiers choose"
 
 [[need]]
-id = "weigh"
-doc = "Weighing a line sends a short question to the small chat model `light`, which needs its key."
-kind = "key"
-connector = "light"
-feature = "weigh.on"
-covers = ["weigh.answer"]
-without = "no line is weighed: every line goes to the doer as it is"
-
-[[need]]
 id = "chats"
 doc = "Which chat a line belongs to is asked of a Decider; with none set up a line goes to a new chat. You may pick at each line yourself."
 kind = "decider"
@@ -62,41 +55,6 @@ kind = "decider"
 point = "librarian"
 feature = "librarian.on"
 without = "the fixed context is given"
-
-# The read of a plain line under the orchestrate word is answered by a Decider where one is sure; with none set up the quick model answers what it may, and the rest goes to Main as typed.
-# It never opens a card of its own (the orchestrate need has the one card); the doctor and the pack's row list it, and `pick.hand` names `read:kind` to pick at each line yourself.
-[[need]]
-id = "read"
-doc = "A plain line is read before Main works it: what it is, whether it goes on from the last answer, which chat it is about, which doer it asks for. A Decider answers what it is sure of; with none set up the quick model answers what it may and the rest of a line goes to Main as typed. You may pick at each line yourself: one key, one · split · answer, and the open chats."
-kind = "decider"
-point = "read:kind"
-feature = "lanes"
-when = "orchestrate"
-optional = true
-covers = ["orchestrate.read_model"]
-without = "the quick model reads what the line is; whether it goes on, its chat and its doer stay as typed"
-
-# The intake read names its doer and model only when the operator pins them: empty, the first ready of pi (its quick model) and claude (haiku) reads.
-[[need]]
-id = "intake"
-doc = "The intake read runs on pi's quick model when pi is ready, else on claude's haiku, so claude signed in is enough; without a doer that can read, lines go on as typed, so this never asks."
-kind = "login"
-doer = "claude"
-feature = "intake.read"
-optional = true
-covers = ["intake.read_doer", "intake.read_model"]
-without = "lines go on as typed, unread"
-
-# The strong read names its doer and model only when the operator pins them: empty, claude's opus where claude is ready, else the chat's own doer.
-[[need]]
-id = "intake-strong"
-doc = "The strong read runs on claude's opus when claude is ready, else on the chat's own doer at its strongest model; without either, the fast read's answer stands, so this never asks."
-kind = "login"
-doer = "claude"
-feature = "intake.strong"
-optional = true
-covers = ["intake.strong_doer", "intake.strong_model"]
-without = "the fast read's answer stands"
 
 # The summary model: a doer that is not ready leaves summaries to the session's own model, with a row.
 [[need]]

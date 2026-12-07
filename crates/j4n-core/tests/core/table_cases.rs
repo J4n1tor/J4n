@@ -23,7 +23,7 @@ fn thing() -> Layer {
 fn the_core_declares_the_kind_of_kinds_and_loads_clean() {
     let (t, problems) = load(vec![]);
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(t.kinds().map(|(k, _)| k).collect::<Vec<_>>(), ["ask_point", "box", "check", "claim", "command", "compact_mode", "connector", "cost_source", "enable", "event", "failure", "flow", "fold", "gate", "hint", "host", "incident", "key", "kind", "look", "model", "need", "page", "phrase", "plan", "probe", "provider", "rank", "reflex", "reflex_case", "rule", "setting", "source", "template", "todo", "view"]);
+    assert_eq!(t.kinds().map(|(k, _)| k).collect::<Vec<_>>(), ["account", "ask_point", "box", "check", "claim", "command", "compact_mode", "connector", "cost_source", "enable", "event", "failure", "flow", "fold", "gate", "hint", "host", "incident", "key", "kind", "look", "model", "need", "page", "phrase", "plan", "probe", "provider", "rank", "reflex", "reflex_case", "rule", "setting", "source", "template", "todo", "view"]);
     let decl: KindDecl = t.get("kind").unwrap();
     assert_eq!(decl.untrusted, Untrusted::Ignore, "a kind is never declared by a project that is not trusted");
     assert!(decl.doc.contains("kind of thing"));
@@ -42,7 +42,7 @@ fn a_pack_of_an_absurd_domain_declares_kinds_and_its_entries_validate() {
     assert_eq!(files, ["keepers.toml", "kinds.toml"], "pack.toml is the manifest, not a table file");
     let (t, problems) = load(vec![pack]);
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(t.kinds().map(|(k, _)| k).collect::<Vec<_>>(), ["ask_point", "box", "check", "claim", "command", "compact_mode", "connector", "cost_source", "enable", "event", "failure", "flow", "fog_signal", "fold", "gate", "hint", "host", "incident", "keeper", "key", "kind", "lamp", "look", "model", "need", "page", "phrase", "plan", "probe", "provider", "rank", "reflex", "reflex_case", "rule", "setting", "source", "template", "todo", "view"]);
+    assert_eq!(t.kinds().map(|(k, _)| k).collect::<Vec<_>>(), ["account", "ask_point", "box", "check", "claim", "command", "compact_mode", "connector", "cost_source", "enable", "event", "failure", "flow", "fog_signal", "fold", "gate", "hint", "host", "incident", "keeper", "key", "kind", "lamp", "look", "model", "need", "page", "phrase", "plan", "probe", "provider", "rank", "reflex", "reflex_case", "rule", "setting", "source", "template", "todo", "view"]);
     assert_eq!(t.ids("keeper"), ["ada", "bo"]);
     assert_eq!(t.ids("lamp"), ["north", "south"]);
     let north = t.raw("lamp", "north").unwrap();
@@ -54,7 +54,7 @@ fn a_pack_of_an_absurd_domain_declares_kinds_and_its_entries_validate() {
     // kinds are things: the lamp kind is an entry of the kind `kind`
     let decl: KindDecl = t.get("lamp").unwrap();
     assert_eq!(decl.untrusted, Untrusted::Tighten);
-    assert_eq!(t.list::<KindDecl>().unwrap().len(), 39);
+    assert_eq!(t.list::<KindDecl>().unwrap().len(), 40);
 }
 
 #[test]
@@ -457,7 +457,7 @@ fn a_directory_is_read_as_a_layer_without_state_hidden_files_and_links() {
 fn a_session_layer_cannot_be_handed_in() {
     let (t, problems) = load(vec![layer(LayerKind::Session, "mine", &[])]);
     assert!(mentions(&warned(&problems), &["the session layer is made by the Tables"]), "{problems:?}");
-    assert_eq!(t.kinds().count(), 36, "the core's own kinds");
+    assert_eq!(t.kinds().count(), 37, "the core's own kinds");
 }
 
 #[test]

@@ -88,9 +88,9 @@ a socket.
 
 1. **Read.** A typed line is matched against the phrase table (`packs/base/phrases/`) and the `[[command]]` rows. A match
    runs that command; nothing else is started. The list is in [reference/commands.md](reference/commands.md).
-2. **Route.** Otherwise the line goes to the doer of its thread. With `weigh.on`, a cheap check first sorts it into
-   `answer` (a cheap model, no tools), `light` (a lean session) or `task`. With `lanes = orchestrate`, a read of closed
-   questions decides the kind, whether it goes on, which chat and which doer (`front/read.rs`).
+2. **Route.** Otherwise the line goes as typed to the doer of its thread; no model reads it first. The doer reads it,
+   with J4n's tools (`toolbox.rs`, served by `j4n mcp`) to plan parts, ask the operator, switch a setting or search the
+   history.
 3. **Run.** A task is queued, then runs in its place (`here`, `worktree`, `box`) through its doer's connector. The doer
    streams events: text, tool calls, shell output with its exit code, cost, an end.
 4. **Gate.** Every effect the doer asks for (a write, a shell line, a network call) is checked once (§6). An `ask` verdict

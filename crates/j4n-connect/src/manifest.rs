@@ -421,6 +421,10 @@ pub struct Connector {
     pub dialect: Dialect,
     #[serde(default)]
     pub program: Option<String>,
+    /// How the program is given J4n's toolbox as an MCP server: the arguments put after the program's name, with `{config}` (a file of
+    /// `mcpServers` that starts `j4n mcp` for the task), `{j4n}` (that `j4n`), `{task}` and `{dir}`. Empty: it is not given the toolbox.
+    #[serde(default)]
+    pub mcp: Vec<String>,
     /// The program's name as the operator knows it, where J4n says what runs a task.
     #[serde(default)]
     pub title: Option<String>,
@@ -937,6 +941,8 @@ pub struct Connectors {
     kit_set: crate::kithost::KitSet,
     /// The librarian's shelf, while `librarian.on` is on: the tool `context` is offered where there is a shelf, and nowhere else.
     librarian: Option<Arc<j4n_core::front::librarian::Shelf>>,
+    /// J4n's toolbox: offered in-process to a model with tools, and over MCP to a program whose row says how it takes a server (`mcp`).
+    toolbox: Option<j4n_core::toolbox::Slot>,
     /// The post's mailbox, while `chats.on` is on and a screen uses the chats: the tool `tell` is offered where there is one, and nowhere else.
     post: Option<Arc<j4n_core::front::messages::Mailbox>>,
     /// The tool `chat` is offered beside `tell` where this is set (the word `orchestrate` at the start) and there is a post.
@@ -1016,7 +1022,7 @@ impl Connectors {
                 None => true,
             }
         });
-        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, post: None, scouts: false, envoys: false, access: false, drive: None, desk: None, live: None }, found)
+        (Connectors { list, gate: None, reach: None, guarded: false, kit: false, kit_set: Default::default(), librarian: None, toolbox: None, post: None, scouts: false, envoys: false, access: false, drive: None, desk: None, live: None }, found)
     }
 
     pub fn all(&self) -> &[Connector] {
@@ -1053,6 +1059,10 @@ impl Connectors {
     }
 
     /// The setting `chats.on` is on (and a screen uses the chats): the tool `tell` is offered to a model that has tools, and to the cells of a doer through the bridge.
+    pub fn set_toolbox(&mut self, slot: Option<j4n_core::toolbox::Slot>) {
+        self.toolbox = slot;
+    }
+
     pub fn set_post(&mut self, post: Option<Arc<j4n_core::front::messages::Mailbox>>) {
         self.post = post;
     }
@@ -1128,12 +1138,6 @@ impl Connectors {
     /// The setting `doer.project_settings`: on, a claude child loads the project's own settings files again (see [`Connector::scope`]).
     pub fn set_project_settings(&mut self, on: bool) {
         self.list.iter_mut().for_each(|c| c.project_settings = on);
-    }
-
-    /// The doers a task of `role` is started lean for, and whose `lean` profile says something: the places a `light` line may go to. With the
-    /// setting `profile` at `full`, or a `lean` that is empty, none.
-    pub fn lean_doers(&self, role: &str) -> Vec<String> {
-        self.list.iter().filter(|c| c.dialect == Dialect::ClaudeStream && !(c.profile.lean.args.is_empty() && c.profile.lean.env.is_empty()) && c.pick.lean(&c.profile.lean_for, Some(role))).map(|c| c.id.clone()).collect()
     }
 
     /// What each doer reads of the project's notes by itself, for a task of a role, as the rows say now: a lean task reads what its
@@ -1213,7 +1217,7 @@ impl Connectors {
         for c in self.list.iter().filter(|c| c.is != Is::Service && !matches!(c.dialect, Dialect::Systemone | Dialect::Decisions | Dialect::Builtin | Dialect::Mcp)) {
             if matches!(c.dialect, Dialect::Openai | Dialect::Anthropic) {
                 let kit = if c.tools.iter().any(|t| t == "*" || t == "py") { view(c) } else { None };
-                let doer = model_doer(c, secret, models, self.gate.as_ref(), (self.guarded, kit.clone(), self.librarian.clone(), self.post.clone(), self.scouts, self.envoys, self.access), self.reach.as_ref(), &self.list, (self.key_fn(c), self.why_fn(c)));
+                let doer = model_doer(c, secret, models, self.gate.as_ref(), (self.guarded, kit.clone(), self.librarian.clone(), self.post.clone(), self.scouts, self.envoys, self.access, self.toolbox.clone()), self.reach.as_ref(), &self.list, (self.key_fn(c), self.why_fn(c)));
                 // a model with the tool `py` is offered the loop in its first text when the goal's shape fits
                 doers.push(match kit.filter(|_| crate::py::python_here()) {
                     Some(py) => Arc::new(crate::kitsock::Kitted::offering(doer, py)),
@@ -1228,7 +1232,8 @@ impl Connectors {
                         Some(py) => crate::kitsock::Kitted::new(d, py),
                         None => crate::kitsock::Kitted::plain(d),
                     }
-                    .with_desk(self.desk.clone(), self.gate.clone()),
+                    .with_desk(self.desk.clone(), self.gate.clone())
+                    .with_tools(self.toolbox.clone().filter(|_| !c.mcp.is_empty()), c.mcp.clone(), c.program.clone().unwrap_or_default()),
                 )),
                 Ok(d) => doers.push(d),
                 Err(why) => found.push(Problem::refused(format!("[[connector]] {}", c.id), why)),
@@ -1270,10 +1275,10 @@ fn carried(words: &[String], gate: Option<&Gate>, reach: Option<&Arc<dyn Reach>>
 }
 
 /// What a model's offer is given beside its connector's own tools: whether the guard is on, the kit's tools, the librarian's shelf and the post's mailbox.
-type Offered = (bool, Option<Arc<crate::py::PyTools>>, Option<Arc<j4n_core::front::librarian::Shelf>>, Option<Arc<j4n_core::front::messages::Mailbox>>, bool, bool, bool);
+type Offered = (bool, Option<Arc<crate::py::PyTools>>, Option<Arc<j4n_core::front::librarian::Shelf>>, Option<Arc<j4n_core::front::messages::Mailbox>>, bool, bool, bool, Option<j4n_core::toolbox::Slot>);
 
 #[allow(clippy::too_many_arguments)]
-fn model_doer(c: &Connector, secret: &dyn Fn(&str, &str) -> Result<String, String>, models: &Models, gate: Option<&Gate>, (guarded, kit, more, post, scouts, envoys, access): Offered, reach: Option<&Arc<dyn Reach>>, all: &[Connector], (fresh, why): (Option<crate::model::KeyFn>, Option<crate::model::doer::WhyFn>)) -> Arc<dyn Doer> {
+fn model_doer(c: &Connector, secret: &dyn Fn(&str, &str) -> Result<String, String>, models: &Models, gate: Option<&Gate>, (guarded, kit, more, post, scouts, envoys, access, toolbox): Offered, reach: Option<&Arc<dyn Reach>>, all: &[Connector], (fresh, why): (Option<crate::model::KeyFn>, Option<crate::model::doer::WhyFn>)) -> Arc<dyn Doer> {
     let dialect = if c.dialect == Dialect::Anthropic { ModelDialect::Anthropic } else { ModelDialect::Openai };
     // a model that is given the tool `py` is told how to use the kit: only while `kit.mode` is `on`, and not where there is no python3
     let py = kit.is_some() && (c.tools.iter().any(|t| t == "*" || t == "py")) && crate::py::python_here();
@@ -1305,6 +1310,10 @@ fn model_doer(c: &Connector, secret: &dyn Fn(&str, &str) -> Result<String, Strin
         sets.push(tools);
     }
     sets.extend(have.commands);
+    // J4n's toolbox, the table the MCP server lists to a program: for a model whose row names it (`j4n`), so no other model's offer changes
+    if let Some(slot) = toolbox.filter(|_| named(j4n_core::toolbox::SERVER)) {
+        sets.push(Arc::new(crate::toolboxtool::ToolboxTools(slot)));
+    }
     // the librarian's tool, while its switch is on
     if let Some(shelf) = more {
         sets.push(Arc::new(crate::contexttool::ContextTool(shelf)));

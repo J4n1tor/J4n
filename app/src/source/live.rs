@@ -12,8 +12,9 @@
 //!   sender's connection is in `enter`s that chat first, as J4n takes a line only for the chat in hand. J4n's acks are read
 //!   on a thread of their own, so a slow ack never reads as a failure.
 //!
-//! Every connection goes to the same J4n: the one named with `--project`, else the first served when the window first
-//! connects, kept from then on.
+//! Every connection goes to the same J4n: the one named with `--project`, else the one that serves the folder the app was
+//! started in, kept from then on. With neither, the window attaches to none on its own: it says which projects are served and
+//! the operator picks one ([`choose`]).
 
 use super::conn::{Conn, Stop, Writer};
 use crate::model::Store;
@@ -23,7 +24,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, Entity};
 use j4n_wire::{Client, Link, Place, Server, Topic};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -54,8 +55,9 @@ pub fn servers() -> Vec<(Place, PathBuf, PathBuf)> {
     Place::list(&run_dir())
 }
 
-/// The J4n every connection goes to: `--project`, else the first served found, kept once found. Each thread connects and
-/// reconnects on its own; without this, two J4ns serving would let a `say` reach another J4n than the one the window shows.
+/// The J4n every connection goes to: `--project`, else the one serving the app's folder, else the operator's pick, kept once found.
+/// Each thread connects and reconnects on its own; without this, two J4ns serving would let a `say` reach another J4n than the one
+/// the window shows.
 static ATTACHED: Mutex<Option<String>> = Mutex::new(None);
 
 /// The project the window is attached to: its folder once found (`--project` gives its name until then); none on a fixture.
@@ -63,18 +65,59 @@ pub fn attached() -> Option<String> {
     ATTACHED.lock().ok().and_then(|a| a.clone())
 }
 
-/// The socket and its key of the attached J4n (attaching to the first served when none is yet).
+/// The operator picked the served project `folder`: every connection goes there from the next try on.
+pub fn choose(folder: &str) {
+    if let Ok(mut attached) = ATTACHED.lock() {
+        *attached = Some(folder.to_string());
+    }
+}
+
+/// The folder the app was started in, as the served places name theirs (canonical).
+fn here() -> Option<PathBuf> {
+    std::env::current_dir().ok().and_then(|d| d.canonicalize().ok())
+}
+
+/// Which of the served `all` the window goes to: the one `want` names (its folder, or its last part); with none named, the one whose
+/// folder is `here` or holds it (the nearest). Never another: a window opened in one folder that showed another project's chats would
+/// send the operator's lines there. The index, or why none, naming what is served.
+pub fn pick(all: &[Place], want: Option<&str>, here: Option<&Path>) -> Result<usize, String> {
+    if let Some(name) = want {
+        return all.iter().position(|p| p.project == name || p.project.ends_with(&format!("/{name}"))).ok_or_else(|| {
+            format!("the J4n this window shows serves no data socket in {} now (start `j4n serve` with wire.on)", run_dir().display())
+        });
+    }
+    if all.is_empty() {
+        return Err(format!("no J4n serves a data socket in {} (start `j4n serve` with wire.on)", run_dir().display()));
+    }
+    let holds = |p: &Place| here.is_some_and(|h| h.starts_with(Path::new(&p.project)));
+    let nearest = all.iter().enumerate().filter(|(_, p)| holds(p)).max_by_key(|(_, p)| p.project.len()).map(|(i, _)| i);
+    nearest.ok_or_else(|| {
+        let folder = here.map_or_else(|| "this folder".to_string(), |h| h.display().to_string());
+        let names: Vec<String> = all.iter().map(|p| short(&p.project).to_string()).collect();
+        format!("no J4n serves {folder} · served: {} · pick one in the header", names.join(", "))
+    })
+}
+
+/// A project's folder by its last part, as the header names it.
+pub fn short(folder: &str) -> &str {
+    folder.trim_end_matches('/').rsplit('/').next().unwrap_or(folder)
+}
+
+/// The projects the window could attach to while it is on none: their folders; empty once attached.
+pub fn unpicked() -> Vec<String> {
+    if attached().is_some() {
+        return Vec::new();
+    }
+    servers().into_iter().map(|(p, _, _)| p.project).collect()
+}
+
+/// The socket and its key of the attached J4n (attaching to the one of the app's folder when none is yet).
 fn find() -> Result<(PathBuf, String), String> {
     let want = ATTACHED.lock().map(|a| a.clone()).unwrap_or_default();
     let all = servers();
-    let pick = match want.as_deref() {
-        Some(name) => all.into_iter().find(|(p, _, _)| p.project == name || p.project.ends_with(&format!("/{name}"))),
-        None => all.into_iter().next(),
-    };
-    let (place, sock, key) = pick.ok_or_else(|| match &want {
-        Some(_) => format!("the J4n this window shows serves no data socket in {} now (start `j4n serve` with wire.on)", run_dir().display()),
-        None => format!("no J4n serves a data socket in {} (start `j4n serve` with wire.on)", run_dir().display()),
-    })?;
+    let places: Vec<Place> = all.iter().map(|(p, _, _)| p.clone()).collect();
+    let at = pick(&places, want.as_deref(), here().as_deref())?;
+    let (place, sock, key) = all.into_iter().nth(at).ok_or("the served projects changed while they were read")?;
     let key = std::fs::read_to_string(&key).map_err(|e| format!("{}: {e}", key.display()))?;
     if want.is_none()
         && let Ok(mut attached) = ATTACHED.lock()
@@ -82,6 +125,27 @@ fn find() -> Result<(PathBuf, String), String> {
         attached.get_or_insert(place.project);
     }
     Ok((sock, key.trim().to_string()))
+}
+
+/// The words of a served J4n whose build is not the app's: its version line (`0.1.1 (0123abcd 2026-12-06)`, from the hello) against
+/// the app's commit and date. None when either does not say its build, or both are one.
+pub fn build_note(server: &str, app: Option<(&str, &str)>) -> Option<String> {
+    let (commit, date) = app?;
+    let stamp = server.split_once('(')?.1.trim_end_matches(')');
+    let (theirs, their_date) = stamp.split_once(' ')?;
+    if theirs == commit {
+        return None;
+    }
+    Some(if their_date <= date {
+        format!("this project's J4n runs an older build ({their_date}) — restart it to update")
+    } else {
+        format!("this project's J4n runs a newer build ({their_date}) than this app ({date})")
+    })
+}
+
+/// The app's own build, when it was built in git.
+pub fn app_build() -> Option<(&'static str, &'static str)> {
+    Some((option_env!("J4N_COMMIT")?, option_env!("J4N_DATE")?))
 }
 
 fn connect() -> Result<(Link, j4n_wire::Hello), String> {
@@ -140,6 +204,8 @@ pub fn start(store: Entity<Store>, project: Option<String>, cx: &mut App) {
                     Incoming::Conn(state, why) => {
                         s.shell.conn.state = state;
                         s.shell.conn.why = why;
+                        // on no project yet: what the operator may pick from
+                        s.shell.conn.served = if state == ConnState::NoServer { unpicked() } else { Vec::new() };
                     }
                 }
                 cx.notify();
@@ -556,8 +622,40 @@ fn open_sender(tx: &UnboundedSender<Incoming>) -> Result<Sender, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOVED, enter_for, here_after, log_from};
-    use j4n_wire::Client;
+    use super::{MOVED, build_note, enter_for, here_after, log_from, pick};
+    use j4n_wire::{Client, Place};
+    use std::path::Path;
+
+    fn place(project: &str) -> Place {
+        Place { project: project.into(), pid: 1, api: 1, started_ms: 0 }
+    }
+
+    /// With no `--project` the window goes to the J4n of its own folder (or the nearest one holding it), never to the first served.
+    #[test]
+    fn the_window_attaches_to_the_project_of_its_folder_and_never_to_another_on_its_own() {
+        let all = [place("/home/user/other"), place("/home/user/proj"), place("/home/user/proj/sub")];
+        assert_eq!(pick(&all, None, Some(Path::new("/home/user/proj"))), Ok(1));
+        assert_eq!(pick(&all, None, Some(Path::new("/home/user/proj/src"))), Ok(1), "a folder inside a project is that project's");
+        assert_eq!(pick(&all, None, Some(Path::new("/home/user/proj/sub/x"))), Ok(2), "the nearest one holding the folder");
+        assert_eq!(pick(&all, None, Some(Path::new("/home/user/projects"))).ok(), None, "a name that only starts the same is another folder");
+        let why = pick(&all, None, Some(Path::new("/home/user/elsewhere"))).unwrap_err();
+        assert!(why.contains("/home/user/elsewhere") && why.contains("other, proj, sub") && why.contains("pick one"), "{why}");
+        assert!(pick(&all, None, None).is_err(), "no folder known: none is taken");
+        // `--project` names one by its folder or its last part, wherever the app was started
+        assert_eq!(pick(&all, Some("other"), Some(Path::new("/home/user/proj"))), Ok(0));
+        assert_eq!(pick(&all, Some("/home/user/proj/sub"), None), Ok(2));
+        assert!(pick(&[], None, Some(Path::new("/home/user/proj"))).is_err());
+    }
+
+    #[test]
+    fn a_served_build_that_is_not_the_apps_is_said_in_a_line() {
+        let app = Some(("0123abcd", "2026-12-06"));
+        assert_eq!(build_note("0.1.1 (0123abcd 2026-12-06)", app), None);
+        assert_eq!(build_note("0.1.1 (99999999 2026-12-05)", app).as_deref(), Some("this project's J4n runs an older build (2026-12-05) — restart it to update"));
+        assert!(build_note("0.1.1 (99999999 2026-12-07)", app).is_some_and(|n| n.contains("newer")));
+        assert_eq!(build_note("0.1.1", app), None, "a J4n that does not say its build is not guessed at");
+        assert_eq!(build_note("0.1.1 (99999999 2026-12-05)", None), None);
+    }
 
     fn say(thread: &str) -> Client {
         Client::Say { id: serde_json::json!(1), text: "hi".into(), with: Vec::new(), thread: thread.into() }

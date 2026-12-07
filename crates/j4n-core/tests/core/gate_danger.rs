@@ -129,7 +129,14 @@ fn the_goldens_say_class_writes_compound_and_broad() {
         ("ssh host ls", "write", true, false, true),
         ("env FOO=1 cargo test", "write", true, false, true),
         ("nohup cargo build", "write", true, false, true),
-        ("timeout 5 ls", "write", true, false, true),
+        // a wrapper that only bounds or measures the run is read as the command it wraps; one that changes what runs is not
+        ("timeout 5 ls", "safe", false, false, false),
+        ("time cargo test", "safe", false, false, false),
+        ("nice -n 5 grep -rn x .", "safe", false, false, false),
+        ("stdbuf -oL tail -n 5 log.txt", "safe", false, false, false),
+        ("timeout 60 python3 x.py", "write", true, false, true),
+        // `j4n term run LINE` is judged as LINE is
+        ("j4n term run 'ls -la'", "safe", false, true, true),
         ("bash -c ls", "write", true, true, true),
         ("find . -exec ls {} \\;", "write", true, true, true),
         ("echo $((1+2))", "safe", false, false, false),
@@ -1002,7 +1009,7 @@ fn shell_toml_loads_clean_on_the_core_kinds_with_a_row_for_every_class() {
         assert!(!field(r, "why").is_empty() && !field(r, "doc").is_empty(), "{r:?}");
         assert_eq!(field(r, "on"), "", "`on` is a list");
     }
-    assert_eq!(verdicts, BTreeMap::from([("allow".to_string(), 1), ("ask".to_string(), 19), ("block".to_string(), 8)]));
+    assert_eq!(verdicts, BTreeMap::from([("allow".to_string(), 2), ("ask".to_string(), 19), ("block".to_string(), 8)]));
     for (id, _, when) in rows() {
         assert!(when.check(Some(&["action", "cmd", "path", "host", "target"])).is_empty(), "{id}");
     }
@@ -1137,7 +1144,7 @@ fn a_version_check_a_package_listing_and_a_snippet_that_reads_are_not_writes() {
         let d = danger(line);
         assert!(!d.writes && d.class != "unknown", "`{line}` -> {d:?}");
     }
-    // not `safe`: no row allows them unasked, so outside a read-only step they are what they were
+    // not `safe`: the row `read-lines` allows them, not `safe-lines`
     for line in [
         "python3 --version",
         "pip --version",
@@ -1149,6 +1156,8 @@ fn a_version_check_a_package_listing_and_a_snippet_that_reads_are_not_writes() {
         assert_eq!((d.class.as_str(), d.writes), ("read", false), "`{line}` -> {d:?}");
     }
     // a read beside a plain reader is a read; beside a write it is the write
+    // a wrapper that only measures the run is read as the line it wraps
+    assert_eq!(class("time python3 --version"), "read");
     assert_eq!(class("ls; python3 --version"), "read");
     assert_eq!(class("ls; python3 --version; rm x"), "write");
     assert_eq!(class("ls; python3 --version; rm -rf build"), "delete");
@@ -1164,7 +1173,6 @@ fn what_may_change_something_stays_a_write() {
         "tool --version --write",
         "npm version patch",
         "python3 -v",
-        "time python3 --version",
         // installing is not listing
         "pip install requests",
         "pip3 uninstall requests",

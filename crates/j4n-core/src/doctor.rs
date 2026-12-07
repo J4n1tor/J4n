@@ -211,7 +211,7 @@ pub fn report(f: &Facts) -> Report {
         for (id, v) in &f.full_sets {
             rows.push(row("kept", id, "good", v.clone(), "on because of packs.full · your own row for it wins, Settings › Features shows it"));
         }
-        rows.push(row("kept", "packs.full leaves", "dim", "yours".into(), "contribute.mode, inbox.mode, kit.judge, qc.jev, reflexes.judge, librarian.on, weigh.on and the accounts: each sends text or a line out of the project or acts for you, so each stays as you set it"));
+        rows.push(row("kept", "packs.full leaves", "dim", "yours".into(), "contribute.mode, inbox.mode, kit.judge, qc.jev, reflexes.judge, librarian.on and the accounts: each sends text or a line out of the project or acts for you, so each stays as you set it"));
     }
     for (id, why) in &f.kept {
         rows.push(row("kept", &format!("pack {id}"), "good", "on".into(), &format!("{why} · Settings › Packs › {id}: ⏎ turns it off")));
@@ -277,7 +277,7 @@ const BASIC_OFF: [(&str, &str); 13] = [
 
 /// What is off when the operator has said nothing, and why: `(what, the reason it is off, how to
 /// turn it on)`. A test keeps this list the same as the packs that are not in `ON` and the settings whose default is off.
-const OFF: [(&str, &str, &str); 33] = [
+const OFF: [(&str, &str, &str); 32] = [
     ("pack qc", "marks on code, `qc.on`; not measured yet", "Settings › Packs › qc: ⏎"),
     ("pack shape", "notes under your line, `shape.on`; it has not been shown that they help", "Settings › Packs › shape: ⏎"),
     ("pack bench", "runs cases that spend money; yours to start", "Settings › Packs › bench: ⏎"),
@@ -303,7 +303,6 @@ const OFF: [(&str, &str, &str); 33] = [
     ("brief.plain_answer", "off until an A/B run shows no drop in pass", "Settings › All › brief.plain_answer"),
     ("retry.auto", "acts by itself on a failed turn; off until it is checked on real work", "Settings › All › retry.auto"),
     ("read.big_heads", "only kitty 0.40 and later draws it", "Settings › All › read.big_heads"),
-    ("weigh.on", "routes a line by its weight (a ping to a cheap model); off until it is measured on a drill of mixed lines", "Settings › All › weigh.on"),
     ("librarian.on", "a task's context is made for the task and the doer; off until it is measured against the fixed context", "Settings › All › librarian.on"),
     ("reflexes.on", "commands that run by themselves when your sentence holds, judged by Jev; off until a reflex's precision is measured", "Settings › All › reflexes.on"),
     ("reflexes.judge", "sends the digest of a chat to Jev; per project, yours to allow", "Settings › All › reflexes.judge"),

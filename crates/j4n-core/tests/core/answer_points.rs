@@ -153,7 +153,7 @@ fn the_base_points_hold_their_chains_and_impacts() {
 fn keyless(t: &Tables, p: &AskPoint) -> (AskShape, Answer) {
     let declared = options(t, &p.id);
     let ids: Vec<String> = if declared.is_empty() { vec!["alpha".into(), "none".into()] } else { declared };
-    let opts: Vec<Opt> = ids.iter().map(|id| Opt { id: id.clone(), label: id.clone(), recommended: false }).collect();
+    let opts: Vec<Opt> = ids.iter().map(|id| Opt { id: id.clone(), label: id.clone(), recommended: false, note: String::new() }).collect();
     let shape = match p.shape {
         YesNo => AskShape::YesNo,
         Choice => AskShape::Choice { options: opts },

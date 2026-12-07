@@ -857,7 +857,7 @@ impl Rows {
         r.detail = if why.is_empty() { Vec::new() } else { vec![cell(clip(why, LINE_MAX), Tone::Dim)] };
     }
 
-    /// The plan the intake's planner wrote (`orchestrate.plan`): one row in the place of the rows that said it as it came, its words a line each under it
+    /// The plan a planner wrote (`orchestrate.plan`): one row in the place of the rows that said it as it came, its words a line each under it
     /// for a reader of words, and the whole plan as data (`plan_card`) for a screen that draws it: who planned, the roadmap, the tips and the rest, each
     /// part with its chat and the tasks that worked it, and who joins the parts. A plan that came to nothing has no card: its note says why.
     fn planned(&mut self, ev: &Ev) {

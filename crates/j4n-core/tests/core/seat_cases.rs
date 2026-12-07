@@ -3,7 +3,7 @@
 
 use crate::branch_validate::{A, B, Held, doer};
 use crate::front_cases::{Fx, chatty, fx_placed};
-use crate::split_cases::{LINE, LOOK, answer, brief, chat_tasks, events, say, settings, settle};
+use crate::split_cases::{LOOK, answer, brief, chat_tasks, events, say, settings, settle};
 use j4n_core::crew::{Access, Crew, Seat, narrow};
 use j4n_core::front::{Cfg, Said};
 use j4n_core::front::split::{Brief, Env, take};
@@ -231,17 +231,6 @@ fn with_the_crew_off_a_brief_that_names_a_seat_starts_the_chat_exactly_as_one_th
 }
 
 #[test]
-fn the_planning_prompt_names_the_seats_while_the_crew_is_on_and_not_the_envoy() {
-    let plan = answer(vec![seated("rev", Some("scout"), false, &[], "pi")]);
-    let (f, _) = rig(&plan, true);
-    say(&f);
-    settle(&f);
-    let prompt = f.tasks().into_iter().find(|r| r.spec.role.as_deref() == Some("split")).map(|r| r.spec.goal).unwrap_or_default();
-    assert!(prompt.contains("\"seat\": \"a seat id, or leave it out\"") && prompt.contains("- reviewer: Reads a change") && prompt.contains("- scout: ") && !prompt.contains("- envoy:"), "{prompt}");
-    assert!(prompt.contains(LINE));
-}
-
-#[test]
 fn a_brief_whose_paths_lie_outside_its_seats_is_refused_whole_and_main_works_the_line() {
     let mut s = seat("docs-only", None, &["docs"]);
     s.doer = "pi".into();
@@ -257,7 +246,7 @@ fn a_brief_whose_paths_lie_outside_its_seats_is_refused_whole_and_main_works_the
     });
     say(&f);
     settle(&f);
-    assert!(chat_tasks(&f).is_empty() && f.notes().iter().any(|n| n.starts_with("no split:") && n.contains("none of its paths")), "{:?}", f.notes());
+    assert!(chat_tasks(&f).is_empty() && f.notes().iter().any(|n| (n.starts_with("no split:") || n.starts_with("no plan:")) && n.contains("none of its paths")), "{:?}", f.notes());
 }
 
 #[test]

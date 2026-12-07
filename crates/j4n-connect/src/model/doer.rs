@@ -548,7 +548,7 @@ impl Turns {
             Ok(x) => x,
             Err(why) => return Some(ToolOut { text: why, error: true, ..ToolOut::default() }),
         };
-        let opts = options.iter().enumerate().map(|(i, o)| Opt { id: (i + 1).to_string(), label: o.clone(), recommended: false }).collect();
+        let opts = options.iter().enumerate().map(|(i, o)| Opt { id: (i + 1).to_string(), label: o.clone(), recommended: false, note: String::new() }).collect();
         let spec = AskSpec { local: format!("{}#{}", self.id, call.id), question: clip(&q, 400), shape: AskShape::Choice { options: opts }, inband: true, point: None, act: None };
         let text = match self.ask(spec, steers)? {
             Answer::Pick { id } => id.parse::<usize>().ok().and_then(|n| options.get(n.wrapping_sub(1))).cloned().unwrap_or(id),
@@ -556,6 +556,16 @@ impl Turns {
             other => other.render(),
         };
         Some(ToolOut { text: format!("the operator answered: {text}"), ..ToolOut::default() })
+    }
+
+    /// The toolbox's `ask_operator`: the task's own question, a pick or a text card; the pick comes back as its label.
+    fn ask_operator(&self, call: &Call, steers: &mut Vec<String>) -> Option<ToolOut> {
+        let (spec, labels) = match j4n_core::toolbox::ask_spec(&format!("{}#{}", self.id, call.id), &call.args) {
+            Ok(x) => x,
+            Err(why) => return Some(ToolOut { text: why, error: true, ..ToolOut::default() }),
+        };
+        let answer = self.ask(spec, steers)?;
+        Some(ToolOut { text: j4n_core::toolbox::answered(&labels, &answer), ..ToolOut::default() })
     }
 
     /// Whether the task's tool list leaves `name` in: not denied, and allowed when the list names any.
@@ -574,6 +584,8 @@ impl Turns {
             ToolOut { text: format!("there is no tool `{}` for this task", call.name), error: true, ..ToolOut::default() }
         } else if self.asks && call.name == offer::AskTool::NAME {
             self.question(call, steers)?
+        } else if call.name == "ask_operator" {
+            self.ask_operator(call, steers)?
         } else {
             let gated = self.tools.gate(call, &self.cx_task, &self.site, self.read_only);
             let yes = match gated {

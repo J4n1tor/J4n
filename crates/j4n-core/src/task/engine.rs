@@ -3089,7 +3089,7 @@ impl Engine {
         let Some(crate::gate::inside::Inside::Unsure(why)) = gate.inside(act) else { return None };
         let point = asks.points.get(crate::gate::inside::POINT)?.clone();
         let text = crate::gate::inside::question(&gate.told(act), &why)?;
-        let opt = |id: &str, label: &str| crate::ask::Opt { id: id.into(), label: label.into(), recommended: false };
+        let opt = |id: &str, label: &str| crate::ask::Opt { id: id.into(), label: label.into(), recommended: false, note: String::new() };
         let shape = AskShape::Choice { options: vec![opt("inside", "inside the project, and harmless: J4n lets it run"), opt("ask", "not sure, or it reaches beyond the project: the operator is asked")] };
         Some((point.clone(), Question { ask: ask.to_string(), point: point.id, asker: parent.to_string(), thread: q.thread, text, shape, goal: q.goal, act: None }))
     }

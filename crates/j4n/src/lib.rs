@@ -11,6 +11,7 @@ pub mod cli;
 pub mod doctor;
 pub mod guard;
 pub mod lines;
+pub mod mcp;
 pub mod pack;
 pub mod relay;
 pub mod sock;
@@ -33,7 +34,7 @@ pub fn run(args: Vec<String>) -> i32 {
         }
     };
     // a shell inside a task of a running J4n (the kit's doers): a command that would open that task's own Log is a second writer; say what works
-    if matches!(cmd, Cmd::Run(..) | Cmd::Word(..) | Cmd::Chat(..) | Cmd::Serve(..) | Cmd::Look { .. } | Cmd::Answer { gate: false, .. }) && opens_task_log() {
+    if matches!(cmd, Cmd::Run(..) | Cmd::Word(..) | Cmd::Chat(..) | Cmd::Serve(..) | Cmd::Answer { gate: false, .. }) && opens_task_log() {
         eprintln!("j4n: this folder's Log is held by the running J4n whose task this shell is inside; here only `j4n py -c CODE` works (`import j4n` in the code; `print(j4n.tools())` lists the tools, `help(j4n)` the rest). Another folder runs as usual");
         return 2;
     }
@@ -61,9 +62,9 @@ pub fn run(args: Vec<String>) -> i32 {
         },
         Cmd::Answer { by, gate } => answer(by.as_deref(), gate),
         Cmd::Trust { give, jev, status } => trust_folder(give, jev, status),
-        Cmd::Look { doer, model, line, forced } => look(doer.as_deref(), model.as_deref(), &line, &forced),
         Cmd::Py { task, code, timeout } => py(task.as_deref(), &code, timeout),
         Cmd::Term { task, req } => term(task.as_deref(), &req),
+        Cmd::Mcp { task, via, dir } => mcp::serve(task.as_deref(), via.as_deref(), dir.map(std::path::PathBuf::from)),
         Cmd::Form { spec, ask } => form(&spec, ask.as_deref()),
         Cmd::Relay(argv) => relay::run(&argv),
         // an edit that acts only in a new process: the served J4n starts itself again, as `:restart` does, and the app reconnects
@@ -287,21 +288,6 @@ fn answer(by: Option<&str>, gate: bool) -> i32 {
     }
     let opts = cli::Opts { doer: None, model: None, approval: None, wall: None, usd: None, mode: j4n_core::task::Mode::Write, place: None, shape: false, anywhere: false };
     with_world(&opts, false, &fresh("answer"), |w| go(&|text| j4n_core::front::quiz::answer(w.front.who(), by, text)))
-}
-
-/// `j4n look`: the read on one line, its answer as a JSON object on stdout; 1 when it could not be made (the object is `{error}`).
-fn look(doer: Option<&str>, model: Option<&str>, line: &str, forced: &j4n_core::front::read::Forced) -> i32 {
-    let opts = cli::Opts { doer: None, model: None, approval: None, wall: None, usd: None, mode: j4n_core::task::Mode::Read, place: None, shape: false, anywhere: false };
-    with_world(&opts, false, &fresh("look"), |w| match w.front.look_once(&fresh("look"), line, doer, model, forced) {
-        Ok(said) => {
-            println!("{said}");
-            0
-        }
-        Err(said) => {
-            println!("{said}");
-            1
-        }
-    })
 }
 
 /// `j4n term`: a tab of the app's Terminal panel for the task whose socket is in this folder. No world is opened: the running J4n answers.

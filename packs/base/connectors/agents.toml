@@ -16,6 +16,9 @@ probe = { argv = ["claude", "--version"] }
 # tools that write denied by name, not `plan`: under `plan` the CLI runs another model than the one asked for the settings `haiku` and
 # `opusplan`.
 modes = { read = ["--permission-mode", "default", "--disallowedTools", "Edit,Write,NotebookEdit"], write = ["--permission-mode", "default"] }
+# J4n's toolbox as the one MCP server of the run (the operator's own servers are not started for it); its tools are let through
+# without a question, because the toolbox decides by code what a call may do and the Gate sees what runs.
+mcp = ["--mcp-config", "{config}", "--strict-mcp-config", "--allowedTools", "mcp__j4n"]
 # `~/.claude` stays a writable folder (a token refresh replaces `.credentials.json` by a rename, which a bind of the file alone refuses), and
 # what in it runs later outside the box is read-only inside: settings, notes, rules, plugins, hooks, commands, agents, skills, output styles
 # and each project's memory, made first, empty, when missing; a local install of the program (`local/`) and the status line's script are

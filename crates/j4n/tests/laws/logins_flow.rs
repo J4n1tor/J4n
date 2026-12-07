@@ -195,3 +195,26 @@ fn the_list_of_logins_holds_the_operators_own_login_with_what_its_program_says_a
     assert_eq!(runs["model"], "some-model", "{runs}");
     world.close();
 }
+
+#[test]
+fn a_login_kept_in_the_home_is_pinned_from_a_project_with_the_pack_accounts_off() {
+    let d = Dirs::new("login-use-off");
+    let claude = fake_claude(&d.dir);
+    // the account `work` was made for another project: its folder is in the J4n home, its row in that project's folder only
+    put(&d.j4n_home(), "projects/other/account/work.toml", "api = 1\n[[account]]\nid = \"work\"\nconnector = \"claude\"\n");
+    fs::create_dir_all(d.j4n_home().join("accounts/work/home")).unwrap();
+    put(&d.j4n_home(), "harness.toml", "api = 1\n[[enable]]\nid = \"accounts\"\non = false\n");
+    let world = open(&d, &claude);
+    wait_idle(&world);
+    assert!(!world.front.screen().packs.iter().any(|p| p.id == "accounts" && p.on), "the pack accounts is off here");
+    // what the app's "Use for this project" sends
+    let said = world.front.say("main", ":login use claude/work");
+    assert!(!matches!(said, j4n_core::front::Said::Refused(_)), "pinning a login needs no pack: {said:?}");
+    let end = Instant::now() + crate::support::PATIENCE;
+    while !world.front.accounts_now().iter().any(|(c, a)| c == "claude" && a == "work") {
+        assert!(Instant::now() < end, "the account row never loaded: {:?}", world.front.accounts_now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(here_dir(&d.j4n_home(), &d.project()).join("account/work.toml").is_file(), "the project has the row of the login it is pinned to");
+    world.close();
+}

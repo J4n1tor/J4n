@@ -1,5 +1,6 @@
 //! The chat header: what runs the chat in four parts, `program · model · paid · login`, with the login's dot. A click opens the
-//! logins of that program, each with where it stands; a pick runs the project on it (`:login use <id>`).
+//! logins of that program, each with where it stands; a pick runs the project on it (`:login use <id>`). Under them, how hard a
+//! line is thought on (`lane.effort`), which the next line takes.
 
 use super::ChatView;
 use crate::model::connect::{Login, LoginTone, login_row};
@@ -39,6 +40,7 @@ pub(super) fn header(view: &ChatView, id: &str, cx: &mut Context<ChatView>) -> O
     let logins = of_program(&s.connect.logins, &runs);
     let dot = logins.iter().find(|l| l.label == runs.login).map_or(t.text_faint, |l| tone_colour(&t, l.tone()));
     let rest = runs.rest(theme.private);
+    let effort = s.settings.rows.iter().find(|r| r.key == "lane.effort").and_then(|r| r.value.as_str().map(String::from));
     let chat = id.to_string();
     let chip = div()
         .id("runs-chip")
@@ -67,13 +69,13 @@ pub(super) fn header(view: &ChatView, id: &str, cx: &mut Context<ChatView>) -> O
         }));
     let mut anchor = div().relative().flex_none().child(chip);
     if open {
-        anchor = anchor.child(picker(view, id, &runs, &logins, theme.private, &t));
+        anchor = anchor.child(picker(view, id, &runs, &logins, effort.as_deref(), theme.private, &t));
     }
     Some(div().flex().flex_none().items_center().justify_end().px(px(sp::S16)).pt(px(sp::S8)).child(anchor))
 }
 
 /// The open list: the program's logins, each with its dot, title and where it stands; the one the chat runs on is marked.
-fn picker(view: &ChatView, id: &str, runs: &Runs, logins: &[Login], p: Private, t: &Tokens) -> Div {
+fn picker(view: &ChatView, id: &str, runs: &Runs, logins: &[Login], effort: Option<&str>, p: Private, t: &Tokens) -> Div {
     let store = view.store.clone();
     let close = store.clone();
     let mut list = div()
@@ -125,6 +127,7 @@ fn picker(view: &ChatView, id: &str, runs: &Runs, logins: &[Login], p: Private, 
                 .on_click(move |_, _, cx| pick(&store, &login, &chat, cx)),
         );
     }
+    list = list.child(effort_row(&store, effort, t));
     let to_all = store.clone();
     list = list.child(
         div()
@@ -176,4 +179,39 @@ fn pick(store: &Entity<Store>, login: &Login, chat: &str, cx: &mut gpui::App) {
         }
         s.shell.note = Some(Note { text: format!("{line} (a fixture: nothing was sent)"), bad: false });
     });
+}
+
+/// The efforts the header offers: the setting takes `xhigh` and `max` too, on the Settings page.
+const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+/// How hard the doer thinks on a line: the setting `lane.effort`, one press away. The next line takes it; a chat keeps its session.
+fn effort_row(store: &Entity<Store>, now: Option<&str>, t: &Tokens) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(sp::S6))
+        .mt(px(sp::S4))
+        .px(px(sp::S6))
+        .pt(px(sp::S6))
+        .border_t_1()
+        .border_color(t.border_subtle)
+        .text_size(px(ty::ROW))
+        .child(div().text_color(t.text_faint).child("thinks"))
+        .child(div().flex_1());
+    for e in EFFORTS {
+        let on = now == Some(e);
+        let store = store.clone();
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("effort-{e}")))
+                .px(px(sp::S6))
+                .rounded(px(r::BUTTON))
+                .text_color(if on { t.text } else { t.text_muted })
+                .when(on, |d| d.bg(t.selection).font_weight(FontWeight::SEMIBOLD))
+                .press_with(t, |d| d.text_color(t.text))
+                .child(e)
+                .on_click(move |_, _, cx| crate::screens::settings::set(&store, "lane.effort", serde_json::json!(e), cx)),
+        );
+    }
+    row
 }

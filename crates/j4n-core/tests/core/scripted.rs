@@ -618,7 +618,7 @@ pub fn approval(local: &str, action: &str) -> AskSpec {
 
 /// A question that offers options; `(id, recommended)`.
 pub fn choice(local: &str, question: &str, options: &[(&str, bool)]) -> AskSpec {
-    let options = options.iter().map(|(id, recommended)| Opt { id: id.to_string(), label: id.to_string(), recommended: *recommended });
+    let options = options.iter().map(|(id, recommended)| Opt { id: id.to_string(), label: id.to_string(), recommended: *recommended, note: String::new() });
     AskSpec { local: local.into(), question: question.into(), shape: AskShape::Choice { options: options.collect() }, inband: true, point: None, act: None }
 }
 

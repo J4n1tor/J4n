@@ -264,7 +264,7 @@ fn chat_text(r: &Rig3) -> String {
 #[test]
 fn under_the_star_a_split_runs_as_it_did_and_the_log_holds_no_link_event() {
     let (r, _) = flow(&[&report(None)], &[], |_| {});
-    assert!(matches!(r.f.front.say("main", LINE), Said::Nothing), "{}", r.f.rig.dump());
+    assert!(matches!(crate::split_cases::plan_by_tool(&r.f, LINE), Said::Nothing), "{}", r.f.rig.dump());
     until(&r, "the scout ended", |r| r.item("c1").done());
     let d = events(&r, "orchestrate.digest");
     assert!(d.len() == 1 && d[0]["text"].as_str().unwrap().starts_with("c1 do the part and report · scout reviewed") && d[0]["wake"] == false, "{d:?}");
@@ -278,7 +278,7 @@ fn under_the_star_a_split_runs_as_it_did_and_the_log_holds_no_link_event() {
 /// Main and ten of its Briefs (which hold the section of its chats) read the whole Log after that, and the CPU they took.
 fn steps_of_main_read(tune: fn(&mut Cfg)) -> (u64, std::time::Duration) {
     let (r, _) = flow(&[&report(None)], &[], tune);
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     r.step();
     assert!(r.f.tasks().iter().any(|t| t.spec.thread.as_deref() == Some("main") && t.state == State::Done { ok: true }), "a turn of Main ended well: {}", r.f.rig.dump());
@@ -317,7 +317,7 @@ fn opinions_an_older_log_holds_are_read_once_and_only_the_open_one_reaches_main_
     }
     r.f.rig.log.append(New::of("crew.decided", Actor::Core, json!({ "of": "t0", "opinions": [{ "id": "o1", "chat": "c7", "pick": "keep the retry loop" }], "followed": "o1" })).thread("main")).unwrap();
     r.f.rig.log.sync();
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     let op = events(&r, "crew.opinion");
     assert!(op.len() == 3 && op[2]["id"] == "o3" && op[2]["chat"] == "c1", "the count goes on from the older ones: {op:?}");
@@ -335,21 +335,21 @@ fn opinions_an_older_log_holds_are_read_once_and_only_the_open_one_reaches_main_
 #[test]
 fn a_brief_no_link_carries_is_not_started_and_the_reason_is_in_the_log_and_in_main() {
     let (r, _) = flow(&[&report(None)], &[], |c| c.crew.links = rows(&[("back", "chat", "main", &["report"], 3)]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     assert!(r.f.tasks().iter().all(|t| t.spec.input.get("chat").is_none()), "no chat started: {}", r.f.rig.dump());
     let refused = events(&r, "crew.refused");
     assert!(refused.len() == 1 && refused[0]["carries"] == "brief" && refused[0]["from"] == "main" && refused[0]["why"].as_str().unwrap().starts_with("no link carries a brief from main to"), "{refused:?}");
     assert!(r.f.notes().iter().any(|n| n.contains("was not started: no link carries a brief")), "{:?}", r.f.notes());
     // the seat the brief names is what the row is read against: a row for the reviewer does not carry a brief to a chat with none
     let (r, _) = flow(&[&report(None)], &[], |c| c.crew.links = rows(&[("brief", "main", "reviewer", &["brief"], 0)]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     assert_eq!(events(&r, "crew.refused").len(), 1, "{}", r.f.rig.dump());
 }
 
 #[test]
 fn a_report_no_link_carries_is_not_given_to_main_and_the_operator_is_told_once() {
     let (r, _) = flow(&[&report(None)], &[], |c| c.crew.links = rows(&[("brief", "main", "chat", &["brief"], 0)]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     for _ in 0..3 {
         r.step();
@@ -366,7 +366,7 @@ fn a_report_no_link_carries_is_not_given_to_main_and_the_operator_is_told_once()
 fn a_thread_passes_a_report_link_as_often_as_its_hops_say_and_then_it_stops_and_asks() {
     let hops1 = |c: &mut Cfg| c.crew.links = rows(&[("brief", "main", "chat", &["brief"], 0), ("rep", "chat", "main", &["report"], 1)]);
     let (r, _) = flow(&[&report(None)], &[], hops1);
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     let sent: Vec<Value> = events(&r, "crew.sent");
     assert_eq!(sent.iter().filter(|s| s["link"] == "rep" && s["carries"] == "report").count(), 1, "{sent:?}");
@@ -374,7 +374,7 @@ fn a_thread_passes_a_report_link_as_often_as_its_hops_say_and_then_it_stops_and_
     // the chat has passed the link already: the Log says so, and the report stops
     let (r, _) = flow(&[&report(None)], &[], hops1);
     r.f.rig.log.append(New::of("crew.sent", Actor::Core, json!({ "link": "rep", "carries": "report", "from": "c1", "to": "main" })).thread("c1")).unwrap();
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     let refused = events(&r, "crew.refused");
     assert!(events(&r, "orchestrate.digest").is_empty() && refused.len() == 1, "{}", r.f.rig.dump());
@@ -382,7 +382,7 @@ fn a_thread_passes_a_report_link_as_often_as_its_hops_say_and_then_it_stops_and_
     // the count is the thread's own: what another chat passed is not this chat's
     let (r, _) = flow(&[&report(None)], &[], hops1);
     r.f.rig.log.append(New::of("crew.sent", Actor::Core, json!({ "link": "rep", "carries": "report", "from": "c9", "to": "main" })).thread("c9")).unwrap();
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     assert!(events(&r, "crew.refused").is_empty() && events(&r, "orchestrate.digest").len() == 1, "{}", r.f.rig.dump());
 }
@@ -390,7 +390,7 @@ fn a_thread_passes_a_report_link_as_often_as_its_hops_say_and_then_it_stops_and_
 #[test]
 fn an_opinion_a_link_carries_reaches_main_wakes_it_once_and_what_it_followed_is_written_when_its_turn_ends() {
     let (r, claude) = flow(&[&report(Some(("keep the retry loop", "the loop is what the tests hold")))], &["I take it.\nfollowed: o1"], |_| {});
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     assert!(chat_text(&r).contains("the object may also hold \"opinion\""), "the chat is told it may give one: {}", chat_text(&r));
     let op = events(&r, "crew.opinion");
@@ -418,7 +418,7 @@ fn an_opinion_a_link_carries_reaches_main_wakes_it_once_and_what_it_followed_is_
 fn what_main_followed_is_only_an_opinion_code_gave_out_and_none_is_none() {
     for says in ["It is the wrong pick.\nfollowed: none", "I take it.\nfollowed: o7", "I take it, no line at all"] {
         let (r, _) = flow(&[&report(Some(("keep the retry loop", "the tests hold it")))], &[says], |_| {});
-        r.f.front.say("main", LINE);
+        crate::split_cases::plan_by_tool(&r.f, LINE);
         until(&r, "the scout ended", |r| r.item("c1").done());
         r.until("Main was woken", |r| r.f.tasks().iter().any(|t| t.spec.goal.starts_with("J4n: 1 of your chats need a decision")));
         for t in r.f.tasks() {
@@ -433,7 +433,7 @@ fn what_main_followed_is_only_an_opinion_code_gave_out_and_none_is_none() {
 #[test]
 fn an_opinion_no_link_carries_is_left_out_the_report_still_goes_and_the_chat_is_not_told_it_may_give_one() {
     let (r, _) = flow(&[&report(Some(("keep the retry loop", "the tests hold it")))], &[], |c| c.crew.links = rows(&[("brief", "main", "chat", &["brief"], 0), ("rep", "chat", "main", &["report"], 3)]));
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     assert!(!chat_text(&r).contains("opinion"), "{}", chat_text(&r));
     assert!(events(&r, "crew.opinion").is_empty());
@@ -443,7 +443,7 @@ fn an_opinion_no_link_carries_is_left_out_the_report_still_goes_and_the_chat_is_
     assert!(refused.len() == 1 && refused[0]["carries"] == "opinion", "{refused:?}");
     // with the crew off the report's opinion is data nobody reads, and the brief has no word of it
     let (r, _) = flow(&[&report(Some(("keep the retry loop", "the tests hold it")))], &[], |c| c.crew.on = false);
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     assert!(!chat_text(&r).contains("opinion") && events(&r, "crew.opinion").is_empty() && events(&r, "orchestrate.digest")[0]["wake"] == false);
 }
@@ -561,7 +561,7 @@ fn with_the_crew_off_no_message_is_held_to_a_row() {
         c.crew.on = false;
         c.crew.links = rows(&[]);
     });
-    r.f.front.say("main", LINE);
+    crate::split_cases::plan_by_tool(&r.f, LINE);
     until(&r, "the scout ended", |r| r.item("c1").done());
     assert!(r.f.tasks().iter().any(|t| t.spec.input.get("chat").is_some()) && events(&r, "orchestrate.digest").len() == 1, "{}", r.f.rig.dump());
     for kind in ["crew.sent", "crew.refused", "crew.opinion"] {

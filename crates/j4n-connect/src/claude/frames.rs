@@ -71,6 +71,7 @@ impl Pending {
                 id: self.labels.len().to_string(),
                 label: one_line(&hint.map_or_else(|| label.to_string(), |h| format!("{label} — {h}"))),
                 recommended: first,
+                note: String::new(),
             });
         }
         let shape = if options.is_empty() { AskShape::Text } else { AskShape::Choice { options } };

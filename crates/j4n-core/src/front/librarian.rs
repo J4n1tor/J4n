@@ -220,8 +220,8 @@ impl Front {
     /// Ask Jev which of the skills that fit equally to take (the ask point `librarian`); `None` and how it went when Jev did not choose, and the pick
     /// of code stands.
     pub(super) fn library_choose(&self, thread: &str, line: &str, group: &[(String, String)], how: &std::cell::RefCell<String>) -> Option<String> {
-        let mut options: Vec<Opt> = group.iter().map(|(id, about)| Opt { id: id.clone(), label: format!("{id}: {about}"), recommended: false }).collect();
-        options.push(Opt { id: "none".into(), label: "none of these is better than the others".into(), recommended: true });
+        let mut options: Vec<Opt> = group.iter().map(|(id, about)| Opt { id: id.clone(), label: format!("{id}: {about}"), recommended: false, note: String::new() }).collect();
+        options.push(Opt { id: "none".into(), label: "none of these is better than the others".into(), recommended: true, note: String::new() });
         let q = self.0.who.question("librarian", Some(thread), line, options);
         let Some((pick, by, why, _)) = self.0.who.pick("librarian", Some(thread), &q) else {
             *how.borrow_mut() = "absent: no ask point `librarian`, the pick of code stands".into();

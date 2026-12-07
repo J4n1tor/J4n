@@ -11,7 +11,7 @@
 ├   check.mode        auto    —   How the projec│                                                              │
 ├   cost.show         both    —   The money show│ ⏎        change    Change the row: a switch flips, words     │, or both.
 ├   lane.doer         —       —   The agent a ne│                    open their picker.                        │
-├   lane.model        —       —   The model of t│ space    flip      Flip the switch, or take the next of its  │
+├   lane.model        —       —   The model a ne│ space    flip      Flip the switch, or take the next of its  │
 ├   lanes             single  —   How much J4n d│                    words; at once, as your edit.             │
 ├ 󰔡 tabs.all          on      —   Show every tab│ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │
 ├   theme.marks       icons   —   What the marks│                    Option as Meta or Alt.                    │

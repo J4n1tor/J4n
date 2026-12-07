@@ -216,7 +216,11 @@ fn normal(v: Value) -> String {
             Value::Number(_) => json!("#"),
             Value::String(s) => Value::String(digits(&s)),
             Value::Array(a) => Value::Array(a.into_iter().map(walk).collect()),
-            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, walk(v))).collect()),
+            // the build is the number, then the commit and its date, which change with every commit: the number stays
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| match (k.as_str(), v) {
+                ("version", Value::String(s)) => (k, Value::String(digits(s.split(' ').next().unwrap_or_default()))),
+                (_, v) => (k, walk(v)),
+            }).collect()),
             other => other,
         }
     }

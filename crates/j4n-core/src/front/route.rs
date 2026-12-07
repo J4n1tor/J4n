@@ -26,7 +26,7 @@ fn chat_piece(item: &Item) -> bool {
     item.chat_part()
 }
 
-/// An open plan that runs in chats (a split, or a plan of the intake): a stop stops it as one. A stop in a plan of the main lane's own items stops
+/// An open plan that runs in chats (a split, or a plan of the tool `plan`): a stop stops it as one. A stop in a plan of the main lane's own items stops
 /// the turn, and its item is the next one again.
 fn split(plan: &Plan) -> bool {
     plan.open() && plan.items.iter().any(|i| i.chat)
@@ -66,6 +66,8 @@ impl Front {
         self.decided_step(thread);
         // a settled boundary of a chat takes what waits for it, and a message that wakes it starts its turn
         self.mail_step(thread);
+        // a chat switched for one turn goes back once that turn ended
+        self.once_step(thread);
         // nothing of the thread is open, so what came of it is reported (the ledger makes nothing when no task of it ended since)
         if let Some(ledger) = self.0.cfg().ledger.as_ref().filter(|l| l.on() && !self.0.tasks.book().open().iter().any(|r| r.spec.thread.as_deref() == Some(thread))) {
             ledger.settled(thread);

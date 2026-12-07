@@ -101,7 +101,7 @@ impl Front {
             return self.note(thread, &format!("retry: stopped after {} failures in a row (`retry.max` is {max})", chain.len()), "dim");
         }
         let same = chain.get(1).and_then(|p| failed(p)).is_some_and(|(m, _)| same_words(m) == same_words(message));
-        let options = ["retry", "escalate", "stop"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "stop" }).collect();
+        let options = ["retry", "escalate", "stop"].iter().map(|id| Opt { id: (*id).into(), label: (*id).into(), recommended: *id == "stop", note: String::new() }).collect();
         let mut q = self.0.who.question("retry", Some(thread), &failure_text(chain.len(), message, same, class), options);
         q.goal = last.spec.goal.clone();
         let (pick, by, why) = self.0.who.pick("retry", Some(thread), &q).map_or(("stop".into(), "front".into(), "no ask point `retry`".into()), |(id, by, why, _)| (id, by, why));

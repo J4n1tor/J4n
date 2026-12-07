@@ -285,3 +285,19 @@ fn the_screen_is_sent_the_look_file_when_it_watches_it_and_again_after_a_pass() 
     let again = value(s.ev(&made)).expect("sent again after a pass");
     assert_eq!(again["family"]["zz."], json!({ "glyph": "tool", "role": "fetch" }));
 }
+
+#[test]
+fn an_entry_the_generated_file_holds_twice_loads_once_as_its_last_and_says_nothing() {
+    let path = Scratch::new("made-twice").join("look.generated.toml");
+    let entry = |text: &str| format!("\n[[look]]\nid = \"summary/second.ended\"\ndoc = \"made by decider:jev\"\ntext = \"{text}\"\n");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("api = 1\n{}{}", entry("{data.first}"), entry("{data.last}"))).unwrap();
+    let (tables, found) = Tables::load(vec![lookfile::layer(&path)]);
+    assert!(found.is_empty(), "a double of J4n's own file is no warning: {found:?}");
+    let rows = tables.list::<LookRow>().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text.as_deref(), Some("{data.last}"), "the last one wins");
+    // the file written whole again holds the id once
+    let once = lookfile::once_each(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(once.matches("summary/second.ended").count(), 1, "{once}");
+}

@@ -50,3 +50,11 @@ impl Tools for MemoryTools {
         }
     }
 }
+
+/// The memory as the toolbox's `history_search` asks it: the same search as `recall`, nothing private.
+impl j4n_core::toolbox::Search for MemoryTools {
+    fn search(&self, words: &str, limit: usize) -> Result<Vec<String>, String> {
+        self.index.catch_up(&self.log)?;
+        Ok(self.index.search(words, None, DataClass::Project, limit)?.iter().map(line).collect())
+    }
+}

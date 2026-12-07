@@ -105,7 +105,7 @@ fn point(impact: Impact, shape: ShapeKind, chain: &[&str], fallback: Fallback) -
 }
 
 fn opt(id: &str, recommended: bool) -> Opt {
-    Opt { id: id.into(), label: format!("the {id} way"), recommended }
+    Opt { id: id.into(), label: format!("the {id} way"), recommended, note: String::new() }
 }
 
 fn question(text: &str, shape: AskShape) -> Question {

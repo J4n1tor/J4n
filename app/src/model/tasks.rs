@@ -297,6 +297,28 @@ pub const LOG_CAP: usize = 2000;
 
 /// The `log` topic's events, at most the last [`LOG_CAP`] kept. An event at or before the last one held is one the Log already
 /// gave (a resent batch): it is not added twice.
+/// How old an `app.open` may be and still open its panel.
+const OPEN_FRESH_MS: u64 = 30_000;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The panel or the page a doer's `open` names.
+pub fn opened(store: &mut Store, panel: &str) {
+    use crate::model::panels::Panel;
+    match panel {
+        "terminal" => store.show_panel(Panel::Terminal),
+        "browser" => store.show_panel(Panel::Browser),
+        "tasks" => store.show_panel(Panel::Tasks),
+        "log" => store.show_panel(Panel::Log),
+        "usage" => store.ui.surface = crate::model::Surface::Usage,
+        "settings" => store.ui.surface = crate::model::Surface::Settings,
+        "logins" => store.ui.surface = crate::model::Surface::Connect,
+        _ => {}
+    }
+}
+
 pub fn from_events(store: &mut Store, events: &[Event]) {
     let mut last = store.log.events.last().map(|e| e.seq);
     for e in events {
@@ -304,6 +326,10 @@ pub fn from_events(store: &mut Store, events: &[Event]) {
             continue;
         }
         last = Some(e.seq);
+        // a doer opened a panel for the operator to see (J4n's tool `open`); one replayed after a reconnect is not opened again
+        if e.kind == "app.open" && now_ms().saturating_sub(e.at_ms) < OPEN_FRESH_MS {
+            opened(store, e.data.as_ref().and_then(|d| d["panel"].as_str()).unwrap_or_default());
+        }
         let text = e.data.as_ref().and_then(|d| d.get("text").or_else(|| d.get("line"))).and_then(|v| v.as_str()).unwrap_or("");
         store.log.events.push(LogRow {
             seq: e.seq,
@@ -320,6 +346,16 @@ pub fn from_events(store: &mut Store, events: &[Event]) {
 
 #[cfg(test)]
 mod tests {
+    /// A doer's `open` shows its panel, and a page's `open` goes to the page.
+    #[test]
+    fn a_doers_open_shows_the_panel_it_names() {
+        let mut s = crate::model::Store::default();
+        super::opened(&mut s, "settings");
+        assert_eq!(s.ui.surface, crate::model::Surface::Settings);
+        super::opened(&mut s, "logins");
+        assert_eq!(s.ui.surface, crate::model::Surface::Connect);
+    }
+
     /// Live, K1's Do group is the core's commands: each named by what it does, to its first clause, and run by its name.
     #[test]
     fn the_cores_commands_fill_k1s_do_group() {

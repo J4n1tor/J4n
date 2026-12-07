@@ -641,61 +641,6 @@ fn chat_spoke(f: &Fx, words: &str, chat: &str) {
 }
 
 #[test]
-fn a_line_that_goes_on_from_mains_own_newer_turn_stays_with_main_and_one_after_a_chat_spoke_goes_to_that_chat() {
-    // two chats said a word each, then Main took a turn: "yes do it" goes on from Main's answer, not from the chat that spoke before it
-    let f = fx_deciding(vec![claude(4)], Some(GOES_ON), main_lane);
-    chat_spoke(&f, "ping", "c1");
-    chat_spoke(&f, "ping", "c2");
-    f.turn("plan the move of the proxy settings to the new file");
-    f.rig.clock.advance(1_000);
-    let before = routed(&f).len();
-    let Said::Started { task } = f.say("yes do it") else { panic!("Main did not take the line: {}", f.rig.dump()) };
-    let t = f.rig.finished(&task);
-    assert_eq!(t.spec.thread.as_deref(), Some("main"), "the line is Main's own turn: {}", f.rig.dump());
-    assert_eq!(routed(&f).len(), before, "nothing was routed: {:?}", routed(&f));
-    assert_eq!(of_chat(&f, "c2").len(), 1, "c2 was not sent the line");
-    // the other way: Main spoke, then a chat did; the line goes on from that chat and is sent there
-    let g = fx_deciding(vec![claude(4)], Some(GOES_ON), main_lane);
-    g.turn("plan the move of the proxy settings to the new file");
-    g.rig.clock.advance(1_000);
-    chat_spoke(&g, "ping", "c1");
-    let Said::Started { task } = g.say("yes do it") else { panic!("{}", g.rig.dump()) };
-    assert_eq!(g.rig.finished(&task).spec.thread.as_deref(), Some("c1"), "{}", g.rig.dump());
-    let r = routed(&g).pop().unwrap();
-    assert_eq!((r["to"].as_str(), r["why"].as_str()), (Some("c1"), Some("goes on from c1's last answer")), "{r}");
-}
-
-#[test]
-fn mains_look_and_its_check_are_no_turn_of_mains_and_a_line_that_goes_on_still_goes_to_the_chat_that_spoke_after_its_turn() {
-    // the Decider is not sure the line goes on: the quick model reads it, and its look on Main's thread ends after c1 spoke
-    let f = fx_deciding(vec![claude(4), chatty("cheap", &[r#"{"goes_on": true, "why": "it answers what was just said"}"#])], Some("read:kind=one;read:chat=none;read:asked=none"), |c| {
-        main_lane(c);
-        c.cheap.doer = Some("cheap".into());
-        c.orchestrate.read_model = ["kind", "goes_on", "chat", "asked"].map(String::from).to_vec();
-    });
-    f.turn("plan the move of the proxy settings to the new file");
-    f.rig.clock.advance(1_000);
-    chat_spoke(&f, "ping", "c1");
-    let Said::Started { task } = f.say("yes do it") else { panic!("{}", f.rig.dump()) };
-    assert_eq!(f.rig.finished(&task).spec.thread.as_deref(), Some("c1"), "{}", f.rig.dump());
-    assert!(f.tasks().iter().any(|r| r.spec.role.as_deref() == Some("look") && r.spec.thread.as_deref() == Some("main")), "the model read the line on Main's thread: {}", f.rig.dump());
-    assert_eq!(routed(&f).pop().unwrap()["why"], "goes on from c1's last answer");
-    // the project's check of Main's change ends after c1 spoke: the line still goes on from c1
-    let check = Scripted::with_caps("check", j4n_core::doer::Caps::default(), vec![vec![end("passed")]]);
-    let g = fx_deciding(vec![claude(4), check], Some(GOES_ON), main_lane);
-    let turn = g.turn("plan the move of the proxy settings to the new file");
-    g.rig.clock.advance(1_000);
-    chat_spoke(&g, "ping", "c1");
-    let mut spec = j4n_core::task::TaskSpec::new(&format!("check what {} changed", turn.id), "check");
-    spec.thread = Some("main".into());
-    let id = g.rig.tasks.spawn(spec, j4n_core::change::Actor::Core).expect("the check starts");
-    g.rig.finished(&id);
-    g.rig.clock.advance(1_000);
-    let Said::Started { task } = g.say("yes do it") else { panic!("{}", g.rig.dump()) };
-    assert_eq!(g.rig.finished(&task).spec.thread.as_deref(), Some("c1"), "{}", g.rig.dump());
-}
-
-#[test]
 fn a_check_of_a_chats_turn_that_ends_after_mains_turn_is_no_word_of_that_chat_and_a_line_that_goes_on_stays_with_main() {
     // c1 answered, Main answered after it, then the project's check of c1's turn ended on c1's thread: "yes do it" goes on from Main's answer
     let check = Scripted::with_caps("check", j4n_core::doer::Caps::default(), vec![vec![end("passed")]]);

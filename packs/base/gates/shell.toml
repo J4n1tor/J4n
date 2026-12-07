@@ -254,3 +254,11 @@ on = ["shell"]
 when = "danger(cmd).class == 'safe'"
 verdict = "allow"
 why = "readers and build tools"
+
+[[gate]]
+id = "read-lines"
+doc = "Lines that only read but are no plain reader: a lone `--version`/`--help` of a program, `pip list`/`show`, a `python -c` snippet J4n reads as reading."
+on = ["shell"]
+when = "danger(cmd).class == 'read'"
+verdict = "allow"
+why = "it only reads (a version, a help text, a package list)"

@@ -310,9 +310,6 @@ impl Front {
             let here = self.accounts_now().iter().any(|(d, x)| d == doer && x == a);
             if !here {
                 let kept = self.kept_accounts().into_iter().find(|k| k.connector == doer && k.id == a).ok_or_else(|| format!("`{a}` is not an account of {doer} in this J4n home · Agents › Setup lists the ones there are under {doer}"))?;
-                if !self.screen().packs.iter().any(|p| p.id == "accounts" && p.on) {
-                    return Err(format!("{doer} · {a} needs the pack accounts, which is off · ⏎ on its row in Agents › Setup turns it on"));
-                }
                 let mut row = toml::Table::from_iter([("connector".to_string(), toml::Value::String(kept.connector.clone()))]);
                 if let Some(p) = kept.plan {
                     row.insert("plan".into(), toml::Value::String(p));

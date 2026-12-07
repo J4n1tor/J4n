@@ -353,7 +353,7 @@ fn probe(job: &Job, rows: &[Sniff], link: &Link) -> Result<String, String> {
     if top.ask && link.2.load(Ordering::SeqCst) {
         by = "auto"; // `connect.auto`: the best guess of the rows stands, and the facts say so
     } else if top.ask {
-        let options = ["agent", "tool"].map(|id| Opt { id: id.into(), label: id.into(), recommended: id == top.is });
+        let options = ["agent", "tool"].map(|id| Opt { id: id.into(), label: id.into(), recommended: id == top.is, note: String::new() });
         let short = Path::new(name).file_name().map_or(name, |n| n.to_str().unwrap_or(name));
         let question = format!("`{short}` speaks `{}`. Is it an agent you talk with, or a command run for its output?", top.dialect);
         let spec = AskSpec { local: "is".into(), question, shape: AskShape::Choice { options: options.to_vec() }, inband: true, point: Some("connect:is".into()), act: None };

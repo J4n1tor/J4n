@@ -365,7 +365,7 @@ impl Front {
             Some(false) => return Wake::No { by: "code".into(), why: format!("the note informs, it asks {to} for nothing") },
             None => {}
         }
-        let options = vec![Opt { id: "wake".into(), label: format!("wake {to}: the note asks it to act"), recommended: false }, Opt { id: "sleep".into(), label: format!("leave {to} asleep: the note only informs"), recommended: true }];
+        let options = vec![Opt { id: "wake".into(), label: format!("wake {to}: the note asks it to act"), recommended: false, note: String::new() }, Opt { id: "sleep".into(), label: format!("leave {to} asleep: the note only informs"), recommended: true, note: String::new() }];
         let q = self.0.who.question("chats", Some(&self.0.cfg().thread), &format!("{} wrote to {to}: {} — does it ask {to} to act now, or only inform it?", m.from, crate::text::line(&m.text, 300)), options);
         match self.0.who.pick("chats", Some(&self.0.cfg().thread), &q) {
             Some((pick, by, why, _)) if !by.starts_with("fallback") && matches!(pick.as_str(), "wake" | "sleep") => {

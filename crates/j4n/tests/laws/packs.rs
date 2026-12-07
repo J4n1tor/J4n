@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 /// The keys a `pack.toml` may hold; the Table refuses any other.
-const KEYS: [&str; 9] = ["api", "id", "version", "summary", "use_when", "extends", "needs", "stability", "ready"];
+const KEYS: [&str; 10] = ["api", "id", "version", "summary", "use_when", "extends", "needs", "stability", "ready", "kept_by"];
 /// The keys every `pack.toml` must hold; a pack with no `extends` or `needs` extends and needs nothing.
 const REQUIRED: [&str; 5] = ["api", "id", "version", "summary", "stability"];
 /// The keys that name other packs.

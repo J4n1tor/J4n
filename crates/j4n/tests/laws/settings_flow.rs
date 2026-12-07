@@ -62,7 +62,7 @@ fn the_basic_switches_are_the_features_rows_and_every_switch_is_flipped_in_all_f
     // every other switch is a row of All, from the settings' own types, flipped there with `space`
     let all = rows(&mut serve, "settings");
     let keys: Vec<&str> = all.iter().map(|r| r.key.as_str()).collect();
-    for id in ["chats.on", "look.keys_row", "look.generate", "session.mode", "weigh.on", "librarian.on", "retry.auto", "watch.upstream", "lanes", "work.apply"] {
+    for id in ["chats.on", "look.keys_row", "look.generate", "session.mode", "librarian.on", "retry.auto", "watch.upstream", "lanes", "work.apply"] {
         let r = all.iter().find(|r| r.key == id).unwrap_or_else(|| panic!("{id} is no row of All: {keys:?}"));
         let edit = &r.data.as_ref().unwrap_or_else(|| panic!("{id} carries no editor"))["edit"];
         assert!(matches!(edit["kind"].as_str(), Some("bool" | "enum")), "{id}: {edit}");
@@ -186,7 +186,7 @@ fn packs_full_turns_the_feature_switches_on_and_says_so_in_features_and_the_oper
         assert!(brief.chars().count() <= 100 && !brief.contains('`') && r.detail.first().is_some_and(|d| d.text == *brief), "{id}: one plain line, and the row open says it, not its whole text: {brief:?} {:?}", r.detail);
     }
     // what a pack that acts outside the project keeps: not a row of Features, and not turned on
-    for id in ["contribute.mode", "inbox.mode", "kit.judge", "qc.jev", "reflexes.judge", "librarian.on", "weigh.on"] {
+    for id in ["contribute.mode", "inbox.mode", "kit.judge", "qc.jev", "reflexes.judge", "librarian.on"] {
         assert!(!features.iter().any(|r| r.key == id && r.cells.get(2).is_some_and(|c| c.text == "full")), "{id} is the operator's");
     }
     assert_eq!(world.front.screen().set.pointer("/reflexes/judge"), j4n_core::value::Value::Bool(false));

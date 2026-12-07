@@ -11,7 +11,7 @@
 ├   check.mode        auto  │                    words; at once, as your edit.             │at all.
 ├   cost.show         both  │ ⌥1–9     tabs      Tab n. On a Mac, let the terminal send    │plan, the list price, or bo…
 ├   lane.doer         —     │                    Option as Meta or Alt.                    │t works).
-├   lane.model        —     │ ↑↓       move      The row above or below.                   │
+├   lane.model        —     │ ↑↓       move      The row above or below.                   │t has it).
 ├   lanes             single│ u        undo      Take back your last change of the row     │rate.
 ├ 󰔡 tabs.all          on    │                    (:undo eN).                               │w yet too.
 ├   theme.marks       icons │ /        find      Find in the rows, as you type; ⏎ keeps    │ or words.

@@ -64,10 +64,10 @@ impl Front {
         }
         let would = row.answer.as_deref().and_then(detected);
         let options = vec![
-            Opt { id: "cmd".into(), label: format!("`{}` (from {}:{}): this project's check from now on", hint.cmd(), hint.path, hint.line), recommended: !hint.deploy },
-            Opt { id: "auto".into(), label: would.as_ref().map_or_else(|| "auto: what J4n finds, none here now".to_string(), |d| format!("auto: `{d}`, what J4n finds")), recommended: false },
-            Opt { id: "deploy".into(), label: "deploy: it is checked by deploying it; nothing runs here".into(), recommended: hint.deploy },
-            Opt { id: "off".into(), label: "off: no check runs here".into(), recommended: false },
+            Opt { id: "cmd".into(), label: format!("`{}` (from {}:{}): this project's check from now on", hint.cmd(), hint.path, hint.line), recommended: !hint.deploy, note: String::new() },
+            Opt { id: "auto".into(), label: would.as_ref().map_or_else(|| "auto: what J4n finds, none here now".to_string(), |d| format!("auto: `{d}`, what J4n finds")), recommended: false, note: String::new() },
+            Opt { id: "deploy".into(), label: "deploy: it is checked by deploying it; nothing runs here".into(), recommended: hint.deploy, note: String::new() },
+            Opt { id: "off".into(), label: "off: no check runs here".into(), recommended: false, note: String::new() },
         ];
         self.write(thread, "check.how", Actor::Core, json!({ "task": row.id, "notes": hint.cmd(), "at": format!("{}:{}", hint.path, hint.line), "would": would, "asked": true }));
         let why = format!("the project's notes name `{}`, which is not the check J4n would run; until you pick, a change is not checked", hint.cmd());

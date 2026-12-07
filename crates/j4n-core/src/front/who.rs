@@ -414,7 +414,7 @@ impl Who {
             }
             let roles = self.roles.get(d.id()).filter(|r| !r.is_empty()).map(|r| format!(" (good for {})", r.join(", "))).unwrap_or_default();
             let label = self.docs.get(d.id()).filter(|t| !t.is_empty()).map_or_else(|| d.id().to_string(), |t| format!("{t}{roles}"));
-            ready.push(Opt { id: d.id().into(), label, recommended: false });
+            ready.push(Opt { id: d.id().into(), label, recommended: false, note: String::new() });
         }
         (ready, skipped)
     }

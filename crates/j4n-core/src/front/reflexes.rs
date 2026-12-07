@@ -411,7 +411,7 @@ impl Front {
 
     /// Put the digest to the ask point `reflex`. Only a machine's `fire` is one: whatever else stands is `hold`, and says why.
     fn reflex_judge(&self, thread: &str, digest: &str) -> Judged {
-        let options = vec![Opt { id: "fire".into(), label: "fire".into(), recommended: false }, Opt { id: "hold".into(), label: "hold".into(), recommended: true }];
+        let options = vec![Opt { id: "fire".into(), label: "fire".into(), recommended: false, note: String::new() }, Opt { id: "hold".into(), label: "hold".into(), recommended: true, note: String::new() }];
         let q = self.0.who.question(POINT, Some(thread), digest, options);
         let held = |by: &str, why: String| Judged { fire: false, by: by.into(), model: String::new(), why, usd: Some(0.0), ask: q.ask.clone() };
         let Some(asked) = self.0.who.ask(POINT, Some(thread), &q, None) else { return held("front", format!("there is no ask point `{POINT}`")) };
