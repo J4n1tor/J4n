@@ -210,13 +210,15 @@ pub struct Runs {
     pub model: String,
     pub paid: String,
     pub login: String,
+    /// The login's id (`claude`, `claude/work`): what the model menu marks.
+    pub login_id: String,
 }
 
 impl Runs {
     /// The core's `runs`; none for null or one that names no program (a flow, the operator).
     pub fn of(v: &serde_json::Value) -> Option<Runs> {
         let w = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        let runs = Runs { program: w("program"), model: w("model"), paid: w("paid"), login: w("login") };
+        let runs = Runs { program: w("program"), model: w("model"), paid: w("paid"), login: w("login"), login_id: w("login_id") };
         (!runs.program.is_empty()).then_some(runs)
     }
 

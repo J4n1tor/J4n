@@ -199,9 +199,12 @@ impl Feed {
             Client::Control { id, task, control } => (id, Intent::Control { task, control }),
             Client::Set { id, kind, .. } if kind == "key" => return (vec![error(id, Code::NotHere, "a key is typed where J4n was started")], false),
             Client::Set { id, kind, name, field, value } => (id, Intent::Set { kind, id: name, field, value }),
-            Client::Run { id, command, args } => {
+            Client::Run { id, command, args, thread } => {
                 if let Some(why) = self.not_here(&format!(":{command} {}", args.join(" "))) {
                     return (vec![error(id, Code::NotHere, why)], false);
+                }
+                if !(thread.is_empty() || thread == self.serve.thread()) {
+                    return (vec![error(id, Code::SaidNo, format!("the command is for the chat in hand, {}: enter the chat of `{thread}` first", self.serve.thread()))], false);
                 }
                 (id, Intent::Run { command, args })
             }

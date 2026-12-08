@@ -75,8 +75,12 @@ impl Wire for Openai {
             v["tools"] = req.tools.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.doc, "parameters": t.schema } })).collect();
             v["tool_choice"] = json!("auto");
         }
-        if let Some(e) = req.effort {
-            v["reasoning"] = json!({ "effort": e });
+        // the API's own words: `off` asks for no reasoning, and the words above `high` are its highest
+        match req.effort {
+            Some("off") => v["reasoning"] = json!({ "enabled": false }),
+            Some("xhigh" | "max") => v["reasoning"] = json!({ "effort": "high" }),
+            Some(e) => v["reasoning"] = json!({ "effort": e }),
+            None => {}
         }
         if let Some(h) = req.host {
             v["provider"] = json!({ "order": [h], "allow_fallbacks": false });

@@ -939,6 +939,101 @@ impl Front {
 
     /// A line with the rows the operator kept beside it (`Intent::Say.with`): the line is what was typed, and the rows ride in the
     /// Brief of the turn it starts.
+    /// A command the app runs for a button or a menu (`Client::Run`): typed, never a line of the chat. Nothing is written as said, no question
+    /// of the chat is answered or ended by it, and no model reads it. `pick` and `reset` are the app's own: they work whatever else is set.
+    pub fn run(&self, thread: &str, command: &str, args: &[String]) -> Said {
+        self.0.who.said();
+        let arg = |n: usize| args.get(n).map(String::as_str).unwrap_or_default();
+        match command {
+            "pick" => return self.pick(thread, arg(0), arg(1), arg(2)),
+            "reset" => return self.reset(thread, args.iter().any(|a| a == "clear")),
+            _ => {}
+        }
+        let line = format!(":{command} {}", args.join(" "));
+        let text = line.trim();
+        if self.key_masked(text) {
+            return self.key_stray(thread, text);
+        }
+        let Some(cmd) = self.0.phrases.parse(text).filter(|c| c.name != "ask") else {
+            return self.refuse(thread, self.0.phrases.unknown(text));
+        };
+        if let Some(usage) = self.0.phrases.misuse(text) {
+            return self.refuse(thread, usage);
+        }
+        self.command(thread, cmd)
+    }
+
+    /// The app's model menu: chat `thread` runs on login `login` (`claude`, `claude/work`), with `model` and `effort` when they are given. The
+    /// chat's next line takes it; a chat whose turn runs keeps it until the turn ends.
+    pub fn pick(&self, thread: &str, login: &str, model: &str, effort: &str) -> Said {
+        let (doer, account) = match login.split_once('/') {
+            Some((c, a)) => (c.to_string(), a.to_string()),
+            None => (login.to_string(), String::new()),
+        };
+        if !self.0.doers.iter().any(|d| d.id() == doer) {
+            return self.refuse(thread, format!("there is no program `{doer}` here"));
+        }
+        if let Some(r) = self.in_way(thread) {
+            return self.busy(thread, &r.id, ", or pick again when it ends");
+        }
+        if !effort.is_empty() && effort != self.0.cfg().main_effort {
+            let title = format!("a chat's doer thinks at {effort}");
+            if let Err(why) = self.edit_setting("lane.effort", "lane.toml", toml::Value::String(effort.into()), &title) {
+                return self.refuse(thread, why);
+            }
+        }
+        let main = self.0.cfg().thread.clone();
+        let now = self.binding(thread);
+        let same = now.as_ref().is_some_and(|b| b.doer == doer && self.login_key(&b.doer, b.account.as_deref()).1 == self.login_key(&doer, Some(&account)).1);
+        // Main's login is the project's: it is written down, so the next start runs on it too
+        if thread == main
+            && !same
+            && let Err(why) = self.setup_pick_account(&main, &doer, Some(account.as_str()).filter(|a| !a.is_empty()))
+        {
+            return self.refuse(thread, why);
+        }
+        let model_now = now.as_ref().and_then(|b| b.model.clone()).unwrap_or_default();
+        if (!model.is_empty() && model != model_now) || (thread != main && !same) {
+            let mut args = vec![doer.clone()];
+            args.extend(Some(model.to_string()).filter(|m| !m.is_empty()));
+            args.extend(Some(account.clone()).filter(|a| !a.is_empty()).map(|a| format!("account={a}")));
+            if let Err(why) = self.switch(thread, &args) {
+                return self.refuse(thread, why);
+            }
+        }
+        Said::Command("pick".into())
+    }
+
+    /// The app's reset of a chat: what runs in it is stopped, the next line starts a new session, and with `clear` what the chat shows is emptied (the Log
+    /// keeps it). It works whatever the settings say and while the chat is busy: it is the way out of a chat that is stuck.
+    pub fn reset(&self, thread: &str, clear: bool) -> Said {
+        self.reflex_drop(thread);
+        if self.plan_stop(thread, Ctl::Abort).is_none()
+            && let Some(row) = self.last_task(thread).filter(|r| !r.state.is_terminal()).or_else(|| self.cooling(thread))
+            && let Err(p) = self.0.tasks.ctl(&row.id, Ctl::Abort, Actor::Operator)
+        {
+            self.note(thread, &format!("{} did not stop: {}", row.id, p.msg), "warn");
+        }
+        self.cool_stale(Some(thread));
+        // a new session keeps what the operator picked for the chat (a pick, a switch): only a doer J4n chose is chosen again
+        let picked = self.0.binds.get(thread).filter(|b| b.how == "switch");
+        self.write(thread, "thread.fresh", reflexes::doing(), json!({}));
+        self.forget_moves(thread);
+        if let Some(b) = picked {
+            let mut data = json!({ "doer": b.doer, "model": b.model, "endpoint": b.endpoint, "how": b.how });
+            if let Some(a) = &b.account {
+                data["account"] = json!(a);
+            }
+            self.write(thread, "thread.bound", Actor::Operator, data);
+        }
+        if clear {
+            let _ = self.clear_said(thread);
+        } else {
+            self.note(thread, "a new session · the next line starts cold", "dim");
+        }
+        Said::Command("reset".into())
+    }
+
     pub fn say_with(&self, thread: &str, line: &str, keys: &[String]) -> Said {
         let text = line.trim();
         if text.is_empty() {

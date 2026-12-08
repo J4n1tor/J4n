@@ -150,7 +150,9 @@ fn a_project_pinned_to_a_login_with_no_subscription_runs_once_on_the_next_login_
     let runs = &world.front.chat_here("")["runs"];
     assert_eq!(runs["program"], "Claude Code", "{runs}");
     assert_eq!(runs["paid"], "subscription via login", "{runs}");
-    assert_eq!(runs["login"], "user@example.com", "{runs}");
+    // named by its program and plan, never by its e-mail
+    assert_eq!(runs["login"], "Claude Code max", "{runs}");
+    assert_eq!(runs["login_id"], "claude", "{runs}");
     assert_eq!(runs["model"], "claude-haiku-5-5", "{runs}");
     world.close();
 }
@@ -159,6 +161,8 @@ fn a_project_pinned_to_a_login_with_no_subscription_runs_once_on_the_next_login_
 fn the_list_of_logins_holds_the_operators_own_login_with_what_its_program_says_and_no_account_rows() {
     let d = Dirs::new("login-own");
     let claude = fake_claude(&d.dir);
+    // a model list J4n read from a program in an earlier run, kept in the home's cache: the program's login shows it in the model menu
+    j4n_core::listing::Cache::new(&d.j4n_home()).put("own", 1, &["cached/one".into()]).unwrap();
     let world = open(&d, &claude);
     assert!(events(&world, "edit.applied").is_empty());
     let end = Instant::now() + crate::support::PATIENCE;
@@ -176,8 +180,9 @@ fn the_list_of_logins_holds_the_operators_own_login_with_what_its_program_says_a
     assert_eq!(get(&own, "plan"), Some("max"));
     assert_eq!(get(&own, "org"), Some("Example"));
     assert_eq!(get(&own, "method"), Some("claude.ai"));
-    // the label is the e-mail when nobody named it; a fact the program did not give is not there
-    assert_eq!(get(&own, "label"), Some("user@example.com"));
+    // the label is its program and plan when nobody named it, never the e-mail; a fact the program did not give is not there
+    assert_eq!(get(&own, "label"), Some("Claude Code max"));
+    assert_eq!(get(&own, "name"), Some("Claude Code max"));
     assert_eq!(get(&own, "expires"), None);
     assert!(!world.front.login_rows().iter().any(|r| get(r, "id").is_some_and(|i| i.contains('/'))), "no account row, no account login");
     // a program paid per token is a login too, with no key set here: paid by its key, and no e-mail
@@ -186,6 +191,11 @@ fn the_list_of_logins_holds_the_operators_own_login_with_what_its_program_says_a
     assert_eq!(get(own_agent, "paid"), Some("key"));
     assert_eq!(get(own_agent, "program"), Some("J4n's own agent"));
     assert_eq!(get(own_agent, "email"), None);
+    let models = match own_agent {
+        Value::Map(m) => m.get("models").cloned(),
+        _ => None,
+    };
+    assert!(format!("{models:?}").contains("cached/one"), "a list kept from an earlier run is the login's: {models:?}");
     assert!(rows.iter().any(|r| get(r, "id") == Some("light") && get(r, "paid") == Some("key")), "J4n's own short read is a login");
     // and what runs one of J4n's own reads is said in the same four parts
     let runs = world.front.runs_of("light", "some-model", None);

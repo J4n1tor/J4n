@@ -349,7 +349,7 @@ impl Serve {
             Intent::Leave => return Err((self.leave(), false)),
             Intent::Answer { ask, reply } => self.front.reply(&thread, &ask, reply),
             Intent::Control { task, control } => self.front.control(&thread, &task, control),
-            Intent::Run { command, args } => self.front.say(&thread, &format!(":{command} {}", args.join(" "))),
+            Intent::Run { command, args } => self.front.run(&thread, &command, &args),
             Intent::Set { kind, field, value, .. } if kind == "thread" => {
                 let word = value.as_str().unwrap_or_default().trim().to_string();
                 let named = word.clone();

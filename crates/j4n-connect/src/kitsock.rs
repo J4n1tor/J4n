@@ -196,6 +196,10 @@ impl Serving {
                 // allow runs it, a block refuses it, and anything else is the task's approval, walked as a shell line's is (the Gate's rule
                 // with its grants and `approval.inside`, then the operator). `term_read` only reads a tab this task opened.
                 let line = args["line"].as_str().unwrap_or_default().trim().to_string();
+                // no app, no terminal: said before the operator is asked about a tab nobody would see
+                if !self.desk.as_ref().is_some_and(|d| d.desk.attached()) {
+                    return self.term(&json!({ "do": verb }));
+                }
                 if verb != "read" && let Some(gate) = &self.gate {
                     let act = action(&self.doer, Verb::Shell, &line, &self.task, &self.site, self.read_only);
                     let risk = match gate.check(&act) {

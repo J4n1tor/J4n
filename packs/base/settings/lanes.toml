@@ -132,11 +132,11 @@ default = ""
 
 [[setting]]
 id = "lane.effort"
-doc = "How hard a chat's doer thinks on a line, when nothing else sets it (a plan's part, a chat's own setting): `low`, `medium` (the default), `high`, `xhigh` or `max`, passed to a doer that takes an effort; empty leaves it to the doer. High effort on every plain line is slow and costly; the chat header's picker sets it (`thinks low · medium · high`)."
+doc = "How hard a chat's doer thinks on a line, when nothing else sets it (a plan's part, a chat's own setting): `low`, `medium` (the default), `high`, `xhigh` or `max`, passed to a doer that takes an effort (pi also takes `off` and `minimal`; a word a program does not take is left out); empty leaves it to the doer. High effort on every plain line is slow and costly; the chat header's picker sets it (`thinks low · medium · high`)."
 brief = "How hard a chat's agent thinks on a line (medium)."
 ty = "str"
 default = "medium"
-words = ["", "low", "medium", "high", "xhigh", "max"]
+words = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 # The Setup card at a start: on until it is answered once, in any project of this J4n home. Its `open Setup` writes it off in the home's own
 # layer, which every project reads, so a second project is not asked again; `later` leaves it on.

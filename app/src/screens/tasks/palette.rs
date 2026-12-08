@@ -315,7 +315,7 @@ impl PaletteView {
             }),
             Act::Run(command, args) => {
                 if live {
-                    cx.global::<Outbox>().send(Client::Run { id: source::next_id(), command, args });
+                    cx.global::<Outbox>().send(Client::Run { id: source::next_id(), command, args, thread: String::new() });
                 } else {
                     self.note(format!(":{command} (a fixture: nothing was sent)"), cx);
                 }

@@ -226,8 +226,9 @@ impl Front {
         }
     }
 
-    /// The name a login is shown by: the operator's label, else the e-mail its program gave, else the account's id or "your own <program>
-    /// login". With whether it is the e-mail (which is the operator's, and private).
+    /// The name a login is shown by: the operator's label, else its program with the plan its program gave (`Claude Code max`), else an
+    /// account's id, else the program. Never its e-mail, which is the operator's and private: the app shows that only in an open menu. The
+    /// bool is kept for the notes that carry a name, and is false.
     pub(super) fn login_label(&self, doer: &str, account: &str) -> (String, bool) {
         self.login_label_as(doer, account, true)
     }
@@ -241,14 +242,19 @@ impl Front {
             return (l, false);
         }
         let checked = self.0.login_checks.found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
-        let email = checked.as_ref().and_then(|c| c.get("email")).and_then(Json::as_str).map(str::to_string).or_else(|| fared.said.get("email").cloned());
-        match email.filter(|e| !e.is_empty()) {
-            Some(e) => (e, true),
+        let plan = checked.as_ref().and_then(|c| c.get("plan")).and_then(Json::as_str).map(str::to_string).or_else(|| fared.said.get("plan").cloned()).filter(|p| !p.trim().is_empty());
+        let program = self.program_title(doer);
+        let name = match plan {
+            // the plan may say the program's maker already (`Claude Max`): its words are not said twice
+            Some(p) if !key.1.is_empty() => format!("{} · {p}", key.1),
+            Some(p) if p.to_lowercase().split_whitespace().any(|w| program.to_lowercase().contains(w)) => p,
+            Some(p) => format!("{program} {p}"),
             // a program paid per token runs on a key: that is its login
-            None if key.1.is_empty() && self.paid_kind(doer) == "key" => (format!("{} key", self.program_title(doer)), false),
-            None if key.1.is_empty() => (format!("your own {} login", self.program_title(doer)), false),
-            None => (key.1, false),
-        }
+            None if key.1.is_empty() && self.paid_kind(doer) == "key" => format!("{program} key"),
+            None if key.1.is_empty() => program,
+            None => key.1,
+        };
+        (name, false)
     }
 
     /// What runs a task, in four parts: the program, the model, how it is paid and the login it runs as. Every doer has the four;
@@ -264,7 +270,9 @@ impl Front {
             "key" => "per-token key",
             _ => "unknown",
         };
-        json!({ "program": self.program_title(doer), "model": model, "paid": paid_words, "login": login })
+        let key = self.login_key(doer, account);
+        let id = if key.1.is_empty() { key.0 } else { format!("{}/{}", key.0, key.1) };
+        json!({ "program": self.program_title(doer), "model": model, "paid": paid_words, "login": login, "login_id": id })
     }
 
     /// What runs each lane among `rows`, in four parts, under `data.lane.runs`: every chat row the screen is sent has it, live or read
@@ -462,7 +470,9 @@ impl Front {
         let book: BTreeMap<Key, Fared> = self.login_book().logins.clone();
         let pin = (self.main_pick().unwrap_or_default(), self.0.live.word("lane.account", ""));
         let binds: Vec<(String, Binding)> = self.0.binds.all();
-        self.logins_all()
+        // what each program is known to send, the model-list cache's lists among them (a list read in an earlier run counts)
+        let (known, _) = self.models_known();
+        let rows = self.logins_all()
             .into_iter()
             .map(|l| {
                 let key = l.key();
@@ -516,6 +526,45 @@ impl Front {
                 m.insert("signin".into(), text(&signin));
                 let acts = [("use", format!(":login use {id}")), ("unpin", ":login unpin".to_string()), ("signin", signin), ("rename", format!(":login name {id}")), ("forget", forget), ("check", ":login check".to_string())];
                 m.insert("acts".into(), Value::Map(acts.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), text(v))).collect()));
+                // the models its program has as kept (none is asked for here), and the efforts its row declares, for the app's model menu
+                let raw = self.screen().tables.raw("connector", &l.connector).map(|m| m.fields.clone()).unwrap_or_default();
+                let words = |k: &str| raw.get(k).and_then(toml::Value::as_array).into_iter().flatten().filter_map(toml::Value::as_str).map(str::to_string).collect::<Vec<_>>();
+                let mut models = known.get(&l.connector).cloned().unwrap_or_default();
+                for w in words("models") {
+                    if !models.contains(&w) {
+                        models.insert(0, w);
+                    }
+                }
+                m.insert("models".into(), Value::List(models.iter().map(text).collect()));
+                m.insert("efforts".into(), Value::List(words("efforts").iter().map(text).collect()));
+                (m, l)
+            })
+            .collect::<Vec<_>>();
+        // the name a row is shown by: its label, and where two logins share one, the org its program gave, else a number
+        let label_of = |m: &BTreeMap<String, Value>| match m.get("label") {
+            Some(Value::Str(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let org_of = |m: &BTreeMap<String, Value>| match m.get("org") {
+            Some(Value::Str(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let labels: Vec<String> = rows.iter().map(|(m, _)| label_of(m)).collect();
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        rows.into_iter()
+            .map(|(mut m, _)| {
+                let label = label_of(&m);
+                let shared = labels.iter().filter(|l| **l == label).count() > 1;
+                let n = seen.entry(label.clone()).or_insert(0);
+                *n += 1;
+                let org = org_of(&m);
+                let name = match (shared, org.is_empty()) {
+                    (false, _) => label,
+                    (true, false) => format!("{label} · {org}"),
+                    (true, true) if *n == 1 => label,
+                    (true, true) => format!("{label} · {n}"),
+                };
+                m.insert("name".into(), text(&name));
                 // the whole row as structure, for a screen that draws its own (the view's `data = "{login}"`)
                 let whole = Value::Map(m.clone());
                 m.insert("login".into(), whole);
@@ -571,7 +620,7 @@ impl Front {
                 if let Err(p) = self.log().append(n) {
                     return self.refuse(thread, p.msg);
                 }
-                self.note(thread, if label.is_empty() { "the login is shown by its e-mail again" } else { "the login is named" }, "dim");
+                self.note(thread, if label.is_empty() { "the login is shown by its program and plan again" } else { "the login is named" }, "dim");
                 Said::Nothing
             }
             _ => self.refuse(thread, "`:login` takes `use <login>`, `unpin`, `name <login> <label>` or `check`".into()),

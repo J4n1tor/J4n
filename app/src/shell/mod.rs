@@ -4,6 +4,7 @@
 //! whole width.
 
 pub mod keys;
+mod menu;
 pub mod layout;
 pub mod window;
 
@@ -17,7 +18,6 @@ use crate::parts::{
 };
 use crate::remember::{self, Look, Remembered};
 use crate::screens::{Pane, Registry, Slot};
-use crate::private::{self, Private};
 use crate::theme::{Theme, ThemeExt, Tokens};
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
@@ -126,6 +126,8 @@ pub struct Shell {
     note_seen: Option<(Note, u64)>,
     /// How many cards there were at the store's last change.
     cards_seen: usize,
+    /// The model menu's find field.
+    menu_find: Entity<crate::parts::TextField>,
     _subs: Vec<Subscription>,
 }
 
@@ -237,6 +239,8 @@ impl Shell {
             }
         })
         .detach();
+        let menu_find = cx.new(|cx| crate::parts::TextField::new("find a model or a login", cx));
+        subs.push(cx.observe(&menu_find, |_, _, cx| cx.notify()));
         Shell {
             store,
             reg,
@@ -250,6 +254,7 @@ impl Shell {
             drawer_motion: DockMotion::default(),
             note_seen: None,
             cards_seen: 0,
+            menu_find,
             _subs: subs,
         }
     }
@@ -552,7 +557,7 @@ impl Render for Shell {
         if Panel::ALL.into_iter().any(|p| !lay.drawn(p) && undrawn_focused(p)) {
             cx.defer_in(window, |this, window, cx| window.focus(this.front_focus(cx)));
         }
-        let mut s = self.store.read(cx).clone_view(cx.theme().private);
+        let mut s = self.store.read(cx).clone_view();
         s.keys = Panel::ALL.map(|p| self.panel_focused(p, window, cx));
 
         let chat_area = div()
@@ -721,8 +726,6 @@ struct View {
     /// The folder of the project the window is on.
     attached: Option<String>,
     note: Option<Note>,
-    /// The accounts' usage as the header words it (`app.private` applied).
-    usage: String,
     term_served: bool,
     browser_served: bool,
     notice: Option<Notice>,
@@ -744,7 +747,7 @@ struct TabView {
 }
 
 impl Store {
-    fn clone_view(&self, private: Private) -> View {
+    fn clone_view(&self) -> View {
         let open: Vec<_> =
             self.chats.open(&self.ui.closed).map(|c| TabView { title: c.title.clone(), state: c.state, waiting: c.waiting, place: c.place.clone() }).collect();
         let mut places: Vec<&str> = self.chats.list.iter().map(|c| c.place.label.as_str()).filter(|l| !l.is_empty()).collect();
@@ -768,7 +771,6 @@ impl Store {
             build: self.shell.conn.build.clone(),
             attached: (self.shell.conn.state == ConnState::Live).then(crate::source::live::attached).flatten(),
             note: self.shell.note.clone(),
-            usage: private::header_usage(&self.usage.accounts, private),
             term_served: self.serves("term"),
             browser_served: self.serves("browser"),
             notice: self.run.notice.clone(),
@@ -814,6 +816,7 @@ impl Shell {
     /// `narrow` (the bar's form): the wordmark and `chats Ctrl+K`; the tab strip names the chat.
     fn header(&self, t: &Tokens, narrow: bool, s: &View, cx: &mut Context<Shell>) -> impl IntoElement {
         let fixture = s.conn == ConnState::Fixture;
+        let theme = cx.theme().clone();
         let bar = div()
             .flex()
             .flex_none()
@@ -827,14 +830,17 @@ impl Shell {
             .child(wordmark(t, ty::TITLE));
         let muted = |text: String| div().text_size(px(ty::ROW)).text_color(t.text_muted).whitespace_nowrap().child(SharedString::from(text));
         if narrow {
-            return bar.child(div().flex_1()).when(fixture, |d| d.child(chip(t, "fixture", false))).child(with_key(t, muted("chats".into()), "Ctrl+K"));
+            return bar
+                .child(div().flex_1())
+                .child(menu::top(&self.store, &self.menu_find, &theme, cx))
+                .when(fixture, |d| d.child(chip(t, "fixture", false)))
+                .child(with_key(t, muted("chats".into()), "Ctrl+K"));
         }
         // Parts with nothing to say are left out, not drawn empty.
         let mut counts = count(s.chats.len(), "chat");
         if s.places > 0 {
             counts = format!("{counts} · {}", count(s.places, "place"));
         }
-        let usage = s.usage.clone();
         // the folder the window is on, so a window opened in one folder never shows another's chats unsaid
         let on = s.attached.as_deref().map(|f| crate::source::live::short(f).to_string());
         // on none yet: each served project, a click attaches to it
@@ -866,7 +872,7 @@ impl Shell {
             .when(!picks.is_empty(), |d| d.child(muted("pick a project:".into()).flex_none()).children(picks))
             .when_some(build, |d, b| d.child(div().text_size(px(ty::ROW)).text_color(t.warn).min_w(px(0.0)).truncate().child(SharedString::from(b))))
             .child(div().flex_1())
-            .when(!usage.is_empty(), |d| d.child(muted(usage).min_w(px(0.0)).truncate()))
+            .child(menu::top(&self.store, &self.menu_find, &theme, cx))
             .when(fixture, |d| d.child(chip(t, "fixture", false)))
             .child(with_key(t, muted("go".into()), "Ctrl+K"))
     }
@@ -1472,7 +1478,7 @@ mod tests {
             store.chats.list.push(Chat { id: id.into(), state, ..Chat::default() });
         }
         store.ui.closed.push("a".into());
-        let view = store.clone_view(Private::Off);
+        let view = store.clone_view();
         assert_eq!(view.chats.len(), 2);
         assert_eq!(view.chats_running, 2);
     }

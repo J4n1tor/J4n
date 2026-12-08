@@ -105,11 +105,13 @@ pub enum Client {
         #[serde(default)] field: String,
         #[serde(default)] value: Json,
     },
-    /// A command by name, as the palette runs it.
+    /// A command by name, as the palette runs it. With `thread`, it is for that chat, and the connection enters it first, as for a
+    /// `say`: a command of the model menu (pick, reset) never lands on another chat than the one it was pressed for.
     Run {
         #[serde(default)] id: Json,
         #[serde(default)] command: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] args: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")] thread: String,
     },
     /// The connection's chat in hand; empty is the orchestrator.
     Enter { #[serde(default)] id: Json, #[serde(default)] chat: String },

@@ -89,7 +89,7 @@ pub fn runs_login(login: &str, p: Private) -> String {
 pub fn login_words(l: &Login, nth: usize, p: Private) -> (String, Vec<String>) {
     let expires = (!l.expires.is_empty()).then(|| format!("expires {}", l.expires));
     if p == Private::Off {
-        let title = if l.label.is_empty() { l.id.clone() } else { l.label.clone() };
+        let title = [&l.name, &l.label, &l.id].into_iter().find(|t| !t.is_empty()).cloned().unwrap_or_default();
         let email = (!l.email.is_empty() && l.email != title).then(|| l.email.clone());
         let facts = [email, Some(l.org.clone()), Some(l.plan.clone()), Some(l.method.clone()), expires].into_iter().flatten().filter(|f| !f.is_empty()).collect();
         return (title, facts);

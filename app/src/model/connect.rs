@@ -37,10 +37,16 @@ pub struct Login {
     pub program: String,
     /// `subscription`, `key` or `unknown`.
     pub paid: String,
-    /// What the login is shown as: the operator's name for it, else its e-mail, else its account.
+    /// What the login is shown as: the operator's name for it, else its program and plan, else its account.
     pub label: String,
     /// The operator named it (`:login name`).
     pub named: bool,
+    /// What it is shown by: its label, and where two logins share one, the org or a number (`Claude Max · 2`). Never its e-mail.
+    pub name: String,
+    /// The models its program has, as J4n keeps them (pi's list can be long: the menu finds in it).
+    pub models: Vec<String>,
+    /// How hard its models may think, in its program's own words.
+    pub efforts: Vec<String>,
     pub email: String,
     pub plan: String,
     pub org: String,

@@ -88,7 +88,8 @@ impl OneShot {
         if let Some(m) = cx.spec.tune.model.as_ref().filter(|m| !m.is_empty()) {
             vars.insert("model".into(), m.clone());
         }
-        if let Some(e) = cx.spec.tune.effort.as_ref().filter(|e| !e.is_empty()) {
+        // an effort in the program's own words: one its connector does not declare (`minimal` to claude) is left out, and it thinks as it would
+        if let Some(e) = cx.spec.tune.effort.as_ref().filter(|e| !e.is_empty() && (self.c.efforts.is_empty() || self.c.efforts.contains(e))) {
             vars.insert("effort".into(), e.clone());
         }
         if let Some(r) = cx.resume.as_ref().filter(|r| r.doer == self.c.id && !self.c.resume.is_empty()) {

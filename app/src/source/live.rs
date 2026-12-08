@@ -571,7 +571,7 @@ struct Sender {
 /// The chat a line names (`say {thread}`); none for any other action.
 fn said_in(action: &Client) -> String {
     match action {
-        Client::Say { thread, .. } => thread.clone(),
+        Client::Say { thread, .. } | Client::Run { thread, .. } => thread.clone(),
         _ => String::new(),
     }
 }
@@ -685,7 +685,7 @@ mod tests {
             Some(Client::Enter { chat, .. }) => assert_eq!(chat, ""),
             other => panic!("an enter first, got {other:?}"),
         }
-        let run = Client::Run { id: serde_json::json!(2), command: "new".into(), args: Vec::new() };
+        let run = Client::Run { id: serde_json::json!(2), command: "new".into(), args: Vec::new(), thread: String::new() };
         assert_eq!(here_after(&run, "main".into()), MOVED, "`:new` from Ctrl+K moves it too");
         assert_eq!(here_after(&say("main"), "main".into()), "main", "a plain line leaves it where it was");
     }

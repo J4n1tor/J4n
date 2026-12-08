@@ -839,7 +839,8 @@ impl Front {
                     json!({ "label": label, "doer": book.get(&i.task).map(|r| r.spec.doer).unwrap_or_default(), "runs": runs })
                 })
                 .collect();
-            // a lane's login is shown by its e-mail when nobody named it: then the event is private, as every e-mail is
+            // a lane's login is named by its program and plan, never its e-mail; a name the operator gave may still hold one: then the event
+            // is private, as every e-mail is
             let named = lanes.iter().any(|l| l["runs"]["login"].as_str().is_some_and(|w| w.contains('@')));
             let n = crate::log::New::of("chat.plan", Actor::Core, json!({ "chat": thread, "done": done, "total": total, "lanes": lanes, "key": key })).thread(&top);
             let _ = self.log().append(if named { n.class(crate::schema::DataClass::Private) } else { n });

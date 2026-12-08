@@ -812,6 +812,8 @@ struct Facts {
     named_config: bool,
     /// An earlier `cd` of the line left them: a relative path is no longer the project's.
     cwd_out: bool,
+    /// An earlier `cd` of the line moved at all, inside the project too: a relative script is no longer the one at the project's top.
+    cwd_moved: bool,
     /// The variables the line gives a credentials file's name to (`F=.env`, `for F in .env`), lower case: `cat "$F"` reads it.
     assigned: Vec<String>,
     /// Some command is a remote shell, some command writes a file or a pipe-to-file (so its output is not the line's output), some command is a background job.
@@ -1539,6 +1541,9 @@ fn classify(cmd: &Cmd, nest: usize, f: &mut Facts) {
         if matches!(p, "cd" | "pushd" | "chdir") && plain.first().is_none_or(|d| *d == "-" || f.leaves(d)) {
             f.cwd_out = true;
         }
+        // a `cd` to the project's top (`cd .`, `cd <project>`) leaves a relative script where it was
+        let top = |d: &str| d == "." || f.site.as_deref().is_some_and(|s| d.trim_end_matches('/') == s.trim_end_matches('/'));
+        f.cwd_moved |= p == "popd" || (matches!(p, "cd" | "pushd" | "chdir") && !plain.first().is_some_and(|d| top(d)));
     }
     for (progs, verbs, class) in VERBS {
         if has_word(progs, p) && (verbs.is_empty() || words.iter().any(|w| has_word(verbs, w))) {
@@ -1698,7 +1703,7 @@ fn reach(p: &str, t: &[&str], u: &Un, cmd: &Cmd, f: &mut Facts) {
                     true
                 }
                 // the project's own script (DG2b (g)): read here, taken by `inside` only in a trusted folder, whose tasks run boxed
-                None => match python_file(t, u.args) {
+                None => match python_file(t, u.args, f.site.as_deref(), f.cwd_moved) {
                     Some(file) => {
                         f.reach.runs.push(file);
                         true
@@ -1815,8 +1820,9 @@ fn python_code(t: &[&str], args: &[Word], cmd: &Cmd) -> Option<String> {
 }
 
 /// `python3 [FLAGS] FILE …` where FILE is a script of the project by a plain relative path (`game.py`, `tools/x.py`; no `..`, not absolute, not
-/// `~`, not stdin), every word literal: the file. `-c`, `-m`, `-X`, `-W` or a flag J4n does not know is not this.
-fn python_file(t: &[&str], args: &[Word]) -> Option<String> {
+/// `~`, not stdin) or by its whole path inside the project, every word literal: the file, from the project's top. `-c`, `-m`, `-X`, `-W` or a
+/// flag J4n does not know is not this; nor is a relative path after a `cd` (`moved`), which names another file than the one read.
+fn python_file(t: &[&str], args: &[Word], site: Option<&str>, moved: bool) -> Option<String> {
     if args.iter().any(|a| a.dynamic) {
         return None;
     }
@@ -1827,7 +1833,13 @@ fn python_file(t: &[&str], args: &[Word]) -> Option<String> {
         }
         k += 1;
     }
+    // a file named by its whole path inside the project is that file of the project (a doer names the game it wrote so)
     let file = *t.get(k)?;
+    let whole = site.map(|s| s.trim_end_matches('/')).filter(|s| s.len() > 1).and_then(|s| file.strip_prefix(s)?.strip_prefix('/'));
+    if whole.is_none() && moved {
+        return None;
+    }
+    let file = whole.unwrap_or(file);
     let plain = file.ends_with(".py") && !file.starts_with(['/', '~']) && !file.split('/').any(|c| c == ".." || c.is_empty());
     plain.then(|| file.to_string())
 }

@@ -505,6 +505,13 @@ pub struct Connector {
     pub signin: Option<Signin>,
     #[serde(default)]
     pub models: Vec<String>,
+    /// How hard its models may think, the program's own words for it in order (`low medium high`): what the app's model menu offers
+    /// for a model of it. Empty: it takes no such word.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// The arguments that say the effort to a program started per session (`["--thinking", "{effort}"]`): added when a turn has one of `efforts`.
+    #[serde(default)]
+    pub thinks: Vec<String>,
     /// More models than `models` names, asked of the program: read once a day and when a model word matches none.
     #[serde(default)]
     pub list: Option<ListSpec>,

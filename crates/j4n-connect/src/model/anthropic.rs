@@ -17,8 +17,10 @@ pub struct Anthropic;
 /// How much a model that reasons may think, for each effort.
 fn budget(effort: &str, max: u32) -> u32 {
     let b = match effort {
+        "minimal" => 1024,
         "low" => 2048,
         "high" => 16384,
+        "xhigh" | "max" => 32768,
         _ => 8192,
     };
     b.min(max.saturating_sub(1024)).max(1024)
@@ -71,7 +73,8 @@ impl Wire for Anthropic {
         if !req.tools.is_empty() {
             v["tools"] = req.tools.iter().map(|t| json!({ "name": t.name, "description": t.doc, "input_schema": t.schema })).collect();
         }
-        if let Some(e) = req.effort {
+        // `off`: the model does not think
+        if let Some(e) = req.effort.filter(|e| *e != "off") {
             v["thinking"] = json!({ "type": "enabled", "budget_tokens": budget(e, req.max) });
         }
         v

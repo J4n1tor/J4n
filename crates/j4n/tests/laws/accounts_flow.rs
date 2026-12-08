@@ -492,7 +492,9 @@ fn a_window_is_opened_for_a_link_only_and_one_that_does_not_open_is_said() {
     let mut op = Operator::sit(&world);
     say(&mut op, &world, ":account open work javascript:alert(1)", "is not a link that starts with https://");
     crate::screen_drive::wait_idle(&world);
-    say(&mut op, &world, ":account open work file:///etc/passwd", "is not a link that starts with https://");
+    // the second refusal is waited for by its own words: the first one's are on the screen already, and a wait for them would type the next line
+    // while this one is still being taken
+    say(&mut op, &world, ":account open work file:///etc/passwd", "`file:///etc/passwd` is not a link that starts with https://");
     crate::screen_drive::wait_idle(&world);
     assert_eq!(lab.read("browser.log"), "", "no window was started for either");
     fs::write(lab.out.join("fail"), "").unwrap();

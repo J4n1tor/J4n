@@ -306,7 +306,7 @@ fn leaving_starting_again_and_a_key_are_refused_by_every_road() {
         assert!(refused(run(&mut c, say_line(1, line), now)), "{line}");
     }
     for command in ["quit", "restart", "key"] {
-        assert!(refused(run(&mut c, Client::Run { id: json!(2), command: command.into(), args: Vec::new() }, now)), "{command}");
+        assert!(refused(run(&mut c, Client::Run { id: json!(2), command: command.into(), args: Vec::new(), thread: String::new() }, now)), "{command}");
     }
     let key = Client::Set { id: json!(3), kind: "key".into(), name: "alpha".into(), field: "value".into(), value: Value::from("abc123") };
     assert!(refused(run(&mut c, key, now)));
@@ -675,4 +675,26 @@ fn a_pick_row_that_opens_with_no_event_reaches_a_client_that_watches_the_questio
     let mut out = c.tick(now);
     out.extend(c.flush(now + Duration::from_secs(1)));
     assert!(out.iter().any(|l| matches!(l, Server::Asks { open, .. } if open.iter().any(|a| a.view.ask == id))), "{out:?}");
+}
+
+/// The model menu's buttons, as the app sends them: a typed command for a named chat, with no line written. One for another chat than
+/// the connection is in is refused, never run where the connection happens to be.
+#[test]
+fn the_menus_pick_and_reset_come_as_typed_commands_for_their_own_chat() {
+    let doers = vec![crate::front_cases::chatty("alpha", &["one", "two"]), crate::front_cases::chatty("beta", &["on beta"])];
+    let f = crate::front_cases::fx_proposing(doers, crate::front_cases::pinned("alpha", None));
+    let mut c = feed(&f);
+    let now = Instant::now();
+    let cmd = |id: u64, command: &str, args: &[&str], thread: &str| Client::Run { id: json!(id), command: command.into(), args: args.iter().map(|a| a.to_string()).collect(), thread: thread.into() };
+    let says = f.count("chat.say");
+    let other = run(&mut c, cmd(1, "reset", &[], "c9"), now);
+    assert!(matches!(other.as_slice(), [Server::Error { code: Code::SaidNo, .. }]), "{other:?}");
+    assert_eq!(f.count("thread.fresh"), 0, "nothing was reset for another chat");
+    let picked = run(&mut c, cmd(2, "pick", &["beta", "", ""], "main"), now);
+    assert!(acks(&picked).iter().any(|s| matches!(s, Said::Command { .. })), "{picked:?}");
+    let reset = run(&mut c, cmd(3, "reset", &["clear"], ""), now);
+    assert!(acks(&reset).iter().any(|s| matches!(s, Said::Command { .. })), "{reset:?}");
+    assert_eq!(f.count("thread.fresh"), 1, "{}", f.rig.dump());
+    assert_eq!(f.count("chat.say"), says, "a command from the menu writes no line: {}", f.rig.dump());
+    assert_eq!(f.turn("go on").spec.doer, "beta", "{}", f.rig.dump());
 }

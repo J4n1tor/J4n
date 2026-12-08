@@ -537,12 +537,20 @@ fn the_operators_line_is_the_order_for_what_its_turn_does_inside_the_project() {
     g.grants().clone().apply(&queued(1, "t47", Actor::Operator, serde_json::json!({ "goal": "write a snake game and run it", "doer": "claude", "thread": "main" })));
     g.grants().clone().apply(&queued(2, "t50", Actor::Core, serde_json::json!({ "goal": "read the reply", "doer": "claude", "thread": "main" })));
     g.grants().clone().apply(&queued(3, "t52", Actor::Operator, serde_json::json!({ "goal": "a part", "doer": "claude", "thread": "main", "parent": "t47" })));
-    for a in [write("t47"), line("python3 -m py_compile snake.py && echo ok", "t47"), line("python3 snake.py", "t47"), line(&format!("cd {site} && python3 snake.py"), "t47")] {
+    for a in [
+        write("t47"),
+        line("python3 -m py_compile snake.py && echo ok", "t47"),
+        line("python3 snake.py", "t47"),
+        line(&format!("cd {site} && python3 snake.py"), "t47"),
+        line(&format!("python3 {site}/snake.py"), "t47"),
+        line(&format!("cd sub && python3 {site}/snake.py"), "t47"),
+    ] {
         let read = g.inside(&a).unwrap();
         assert_eq!(read.word(), "inside", "`{}` -> {read:?}", a.target);
         assert!(read.why().ends_with("as your line ordered"), "{read:?}");
     }
-    for l in ["python3 fetch.py", "python3 wipe.py", "python3 out.py", "python3 gone.py", "python3 -m http.server", "rm -rf src", "python3 -m py_compile /etc/x.py"] {
+    for l in ["python3 fetch.py", "python3 wipe.py", "python3 out.py", "python3 gone.py", "python3 -m http.server", "rm -rf src", "python3 -m py_compile /etc/x.py", "cd sub && python3 snake.py"] {
+        // after a `cd` into a folder, `snake.py` is that folder's file, not the one J4n read: it is asked about
         assert_ne!(word(&line(l, "t47")), Some("inside"), "`{l}`");
     }
     // J4n's own read and a part of a plan are not the operator's order

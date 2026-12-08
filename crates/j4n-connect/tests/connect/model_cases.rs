@@ -659,3 +659,17 @@ fn the_time_to_the_first_token_is_counted_from_the_request_not_from_the_status_l
     let quick = openai(&slow).send(&Req::new("m", &[user("hi")]), &mut |_| {}, &no()).unwrap();
     assert!(quick.ttft_ms.is_some_and(|t| t < 250), "{:?}", quick.ttft_ms);
 }
+
+/// An effort is said in each API's own words: `off` is no reasoning, the words above `high` are its highest, and a word the API has no
+/// reasoning for is never sent as it is.
+#[test]
+fn an_effort_is_said_in_the_apis_own_words() {
+    let msgs = [user("hi")];
+    let body = |w: &dyn Wire, e: &str| w.body(&Req { effort: Some(e), ..Req::new("m", &msgs) });
+    assert_eq!(body(&Openai, "medium")["reasoning"], json!({ "effort": "medium" }));
+    assert_eq!(body(&Openai, "max")["reasoning"], json!({ "effort": "high" }));
+    assert_eq!(body(&Openai, "off")["reasoning"], json!({ "enabled": false }));
+    assert!(body(&Anthropic, "off").get("thinking").is_none());
+    assert_eq!(body(&Anthropic, "minimal")["thinking"]["budget_tokens"], json!(1024));
+    assert!(body(&Anthropic, "max")["thinking"]["budget_tokens"].as_u64() > body(&Anthropic, "high")["thinking"]["budget_tokens"].as_u64());
+}

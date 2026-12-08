@@ -305,7 +305,11 @@ impl Front {
             let op = if v.is_empty() { StepOp::Unset(vec!["value".into()]) } else { StepOp::Set(toml::Table::from_iter([("value".to_string(), toml::Value::String(v.into()))])) };
             Step { to: Where::User, file: Some("lane.toml".into()), kind: "setting".into(), id: id.into(), op }
         };
-        let mut steps = vec![setting("lane.doer", doer), setting("lane.account", account.unwrap_or_default())];
+        let mut steps = vec![setting("lane.doer", doer)];
+        // no account named and none held: there is nothing to unset, and an unset of nothing is refused
+        if account.is_some() || !self.0.live.word("lane.account", "").is_empty() {
+            steps.push(setting("lane.account", account.unwrap_or_default()));
+        }
         if let Some(a) = account {
             let here = self.accounts_now().iter().any(|(d, x)| d == doer && x == a);
             if !here {

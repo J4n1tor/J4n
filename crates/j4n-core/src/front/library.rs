@@ -472,6 +472,9 @@ pub fn providers(src: &Src, provider_rows: &[Value], keys: &BTreeMap<String, Str
     out
 }
 
+/// The lists of providers no connector here sends to: `(provider, models)`.
+type Loose = Vec<(String, Vec<String>)>;
+
 impl Front {
     /// What the library is built from now, read from what the front already holds.
     pub fn library_src(&self) -> Src {
@@ -495,14 +498,32 @@ impl Front {
             .collect();
         let doers = cfg.setup.as_ref().map(|c| c.report_for(self.main_pick()).rows).unwrap_or_default().into_iter().filter(|r| r.kind == "doer").map(|r| (r.id, (r.what, r.tone.to_string()))).collect();
         let mut keys = BTreeMap::new();
-        let mut kept = BTreeMap::new();
-        let cache = cfg.listing.as_ref().map(|c| c.read()).unwrap_or_default();
         for c in maps(&connectors) {
             let id = text(c, "id");
             let reference = text(c, "key");
             if !reference.is_empty() {
                 keys.insert(id.clone(), self.key_state(&id, &reference));
             }
+        }
+        let (kept, loose) = self.models_known();
+        let served = self.served_models(now_ms);
+        let pins = [&cfg.planner, &cfg.reviewer, &cfg.cheap, &cfg.main].into_iter().filter_map(|p| Some((p.doer.clone()?, p.model.clone()?))).collect();
+        let uses = self.tasks().book().rows().iter().filter_map(use_of).collect();
+        let limited = self.tasks().windows().into_iter().filter(|w| w.used >= LIMITED).map(|w| w.doer).collect();
+        Src { connectors, models: screen.tables.rows("model"), plans: screen.tables.rows("plan"), accounts, doers, keys, kept, loose, pins, uses, served, limited, now_ms }
+    }
+
+    /// The models each connector is known to send: those this J4n read from it, those the model-list cache keeps for it (read in an
+    /// earlier run), and a provider's list (OpenRouter's) for every connector that provider serves. With the lists of providers no
+    /// connector here sends to.
+    pub(super) fn models_known(&self) -> (BTreeMap<String, Vec<String>>, Loose) {
+        let screen = self.screen();
+        let cfg = self.cfg();
+        let connectors = screen.tables.rows("connector");
+        let mut kept = BTreeMap::new();
+        let cache = cfg.listing.as_ref().map(|c| c.read()).unwrap_or_default();
+        for c in maps(&connectors) {
+            let id = text(c, "id");
             let mut list = cfg.models.kept(&id);
             list.extend(cache.get(&id).map(|l| l.models.clone()).unwrap_or_default());
             list.dedup();
@@ -523,11 +544,7 @@ impl Front {
                 kept.entry(id).or_insert_with(Vec::new).extend(listed.models.clone());
             }
         }
-        let served = self.served_models(now_ms);
-        let pins = [&cfg.planner, &cfg.reviewer, &cfg.cheap, &cfg.main].into_iter().filter_map(|p| Some((p.doer.clone()?, p.model.clone()?))).collect();
-        let uses = self.tasks().book().rows().iter().filter_map(use_of).collect();
-        let limited = self.tasks().windows().into_iter().filter(|w| w.used >= LIMITED).map(|w| w.doer).collect();
-        Src { connectors, models: screen.tables.rows("model"), plans: screen.tables.rows("plan"), accounts, doers, keys, kept, loose, pins, uses, served, limited, now_ms }
+        (kept, loose)
     }
 
     /// Every model `run.served` ever named, over the whole Log: `(times, last at_ms)` by model (the folds `models_served` and `models_last`).

@@ -7,7 +7,6 @@
 
 mod composer;
 mod plan;
-mod runs;
 mod turn;
 
 use super::{Pane, Registry, Slot};
@@ -395,7 +394,6 @@ impl Render for ChatView {
                 .into_any_element()
         };
 
-        let runs_header = runs::header(self, &self.chat_id(cx), cx);
         let message_box = composer::message_box(self, &next_done, &next, &places, picker, compact, cx);
         // Prose and the box sit in one centred column, so a wide pane does not stretch the lines.
         div()
@@ -418,7 +416,6 @@ impl Render for ChatView {
                     .w_full()
                     .max_w(px(COLUMN_MAX))
                     .min_h(px(0.0))
-                    .children(runs_header)
                     .child(body),
             )
             .child(div().flex_none().w_full().max_w(px(COLUMN_MAX)).child(message_box))

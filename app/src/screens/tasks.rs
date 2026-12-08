@@ -33,7 +33,7 @@ pub fn client_of(intent: &serde_json::Value) -> Option<j4n_wire::Client> {
     use j4n_wire::Client;
     match serde_json::from_value::<Intent>(intent.clone()).ok()? {
         Intent::Set { kind, id, field, value } => Some(Client::Set { id: crate::source::next_id(), kind, name: id, field, value }),
-        Intent::Run { command, args } => Some(Client::Run { id: crate::source::next_id(), command, args }),
+        Intent::Run { command, args } => Some(Client::Run { id: crate::source::next_id(), command, args, thread: String::new() }),
         _ => None,
     }
 }

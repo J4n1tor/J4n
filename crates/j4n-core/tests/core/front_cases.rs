@@ -436,7 +436,7 @@ pub fn chatty(id: &str, answers: &[&str]) -> Arc<Scripted> {
     Scripted::new(id, turns)
 }
 
-fn pinned(doer: &'static str, model: Option<&'static str>) -> impl FnOnce(&mut Cfg) {
+pub fn pinned(doer: &'static str, model: Option<&'static str>) -> impl FnOnce(&mut Cfg) {
     move |c| {
         c.doer = Some(doer.into());
         c.model = model.map(String::from);
@@ -1397,4 +1397,34 @@ fn a_yes_in_the_chat_lets_the_retry_run_and_a_no_or_another_line_grants_nothing(
     let Said::Started { task } = f.say("ok, install it") else { panic!("{}", f.rig.dump()) };
     assert_eq!(f.rig.finished(&task).state, State::Done { ok: true }, "{}", f.rig.dump());
     assert_eq!(f.rig.of_kind("ask.said")[0].data["answer"].as_str(), Some("yes"), "{}", f.rig.dump());
+}
+
+/// The app's buttons and menu are typed calls (`Client::Run`), never a line of the chat: a command run so writes no `chat.say` and ends no question;
+/// `reset` stops the chat's running turn and starts a new session whatever is set; `pick` waits for a running turn and then binds the chat.
+#[test]
+fn the_apps_run_is_typed_reset_always_works_and_a_pick_binds_the_chat() {
+    let busy = Scripted::new("alpha", vec![vec![Beat::Session("s1".into()), Beat::Forever], vec![say("again"), end("again")]]);
+    let f = fx_proposing(vec![busy, chatty("beta", &["on beta"])], pinned("alpha", None));
+    let Said::Started { task } = f.say("work on it") else { panic!("{}", f.rig.dump()) };
+    f.rig.until_event("the turn runs", |e| e.kind == "run.started" || e.kind == "task.started");
+    let says = f.count("chat.say");
+    // a command from the app: no line is written, and it is run as typed
+    let said = f.front.run("main", "history", &[]);
+    assert!(!matches!(said, Said::Started { .. }), "{said:?}");
+    assert_eq!(f.count("chat.say"), says, "a typed command writes no line: {}", f.rig.dump());
+    // a pick while the turn runs waits: it is refused, and the binding stays
+    assert!(matches!(f.front.pick("main", "beta", "", ""), Said::Refused(_)), "{}", f.rig.dump());
+    // reset: the running turn is stopped and the next line starts cold
+    assert!(matches!(f.front.reset("main", false), Said::Command(_)), "{}", f.rig.dump());
+    let row = f.rig.finished(&task);
+    assert!(row.state.is_terminal(), "{:?}", row.state);
+    assert_eq!(f.count("thread.fresh"), 1, "{}", f.rig.dump());
+    // now the pick binds the chat to beta
+    assert!(matches!(f.front.pick("main", "beta", "", ""), Said::Command(_)), "{}", f.rig.dump());
+    let r = f.turn("go on");
+    assert_eq!(r.spec.doer, "beta", "{}", f.rig.dump());
+    assert_eq!(f.count("chat.say"), says + 1);
+    // reset with clear: a new session, and what the chat shows is emptied (the Log keeps it)
+    assert!(matches!(f.front.reset("main", true), Said::Command(_)), "{}", f.rig.dump());
+    assert_eq!((f.count("thread.fresh"), f.count("chat.cleared")), (2, 1), "{}", f.rig.dump());
 }

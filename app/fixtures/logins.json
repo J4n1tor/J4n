@@ -2228,6 +2228,6 @@
  "ui": {
   "surface": "connect",
   "split": false,
-  "runs_open": "c1"
+  "runs_open": "menu"
  }
 }

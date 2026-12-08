@@ -30,6 +30,8 @@ login = [
   { path = "~/.claude.json", copy = true },
 ]
 models = ["haiku", "sonnet", "opus"]
+# the efforts claude takes (`--effort`), as the app's model menu offers them
+efforts = ["low", "medium", "high", "xhigh", "max"]
 roles = ["plan", "work", "main", "scout", "review", "validate"]
 # The notes it loads by itself (read in the 2.1.332 binary: AGENTS.md only where there is no CLAUDE.md, and `@` imports anywhere in the text):
 # J4n does not send them again. A project's own `.claude/settings.json` may change it; a wrong row sends notes twice or not at all.
@@ -101,6 +103,9 @@ login = ["~/.pi"]
 start = ["--mode", "rpc"]
 model = ["--model", "{model}"]
 resume = ["--session", "{session}"]
+# pi's thinking levels, said with `--thinking`
+efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+thinks = ["--thinking", "{effort}"]
 oneshot = ["-p", "--mode", "json", "{prompt}"]
 # pi asks nobody before it acts, so a task that only reads is given the one tool that only reads
 modes = { read = ["--tools", "read"] }

@@ -796,7 +796,8 @@ fn pi_is_the_base_row_and_a_home_file_says_where_the_program_is() {
     let o = j4n(&d, &["run", "which is larger?", "--doer", "pi", "--approval", "full"], None, &[]);
     assert_eq!((o.rc, o.out.as_str()), (0, "9.9 is larger.\n"), "{}", o.err);
     let log = read(&d.dir.join("bin/log"));
-    assert!(log.starts_with("start --mode rpc\n") && log.contains("which is larger?"), "{log}");
+    // the work turn's effort (`lane.effort`, medium) is said as pi's thinking level
+    assert!(log.starts_with("start --mode rpc --thinking medium\n") && log.contains("which is larger?"), "{log}");
     // with no doer named, a ready pi is a candidate: it is elected when nothing ranks before it
     let o = j4n(&d, &["run", "again", "--wall", "20s"], None, &[("J4N_CLAUDE", "/no/such/claude")]);
     assert!(o.err.contains("bound to pi (elected)") || o.err.contains("bound to omp (elected)") || o.err.contains("bound to test (elected)"), "{}", o.err);

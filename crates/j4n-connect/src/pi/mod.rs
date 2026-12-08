@@ -52,9 +52,16 @@ impl Pi {
         if let Some(s) = resume {
             vars.insert("session".into(), s.to_string());
         }
+        // an effort the program takes, in its own word: one it does not take is left out, and the program thinks as it would
+        if let Some(e) = cx.spec.tune.effort.as_ref().filter(|e| self.c.efforts.contains(e)) {
+            vars.insert("effort".into(), e.clone());
+        }
         let mut tpl = template.to_vec();
         if vars.contains_key("model") {
             tpl.extend(self.c.model.iter().cloned());
+        }
+        if vars.contains_key("effort") {
+            tpl.extend(self.c.thinks.iter().cloned());
         }
         if resume.is_some() {
             tpl.extend(self.c.resume.iter().cloned());
